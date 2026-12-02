@@ -24,19 +24,19 @@
 ## 拦截修复原理说明
 
 ### 1. 跨屏协同服务 (`com.xiaomi.mirror`) 内部修复
+> 已同时适配旧版及 HyperOS 4 新版 (`18.03+`) R8 混淆签名，自动识别版本并精准 Hook：
 - **绕过锁屏密码误报**：
   新版协同依赖 `com.xiaomi.trustservice`（HyperOS 信任服务）。旧机缺少该服务导致 `localKeyguardStatus` 与 `remoteKeyguardStatus` 为 0。
-  模块拦截 `com.xiaomi.mirror.trust.y` 的 `P()` 和 `K()` 方法强行返回 `false`（代表密码凭证有效），同时拦截 `m4.m`（`ToSetPasswordDialog`），使副屏直接开始推流。
+  模块拦截 `com.xiaomi.mirror.trust.y` 的 `P()` / `K()`（新版 `U0` 的 `S()` / `N()`）强行返回 `false`（代表密码凭证有效），同时拦截 `m4.m` / `q4.n`（`ToSetPasswordDialog`），使副屏直接开始推流。
 - **解决过渡动画就绪检测死循环**：
   新版调用了 Android 13 `services.jar` 中不存在的私有接口 `IWindowManager.getTransitionReadyState()`，导致旧手机作为发射端时陷入 `retry later`。
-  模块 Hook `o4.u0.O()` 强制返回 `true`，直接触发底层任务迁移。
+  模块 Hook `o4.u0.O()`（新版 `s4.t0.P()`）强制返回 `true`，直接触发底层任务迁移。
 - **解除副屏应用白名单限制**：
-  在非特定折叠屏/平板或旧系统上，`W3.c.o()` 返回 `false`，导致 `Y3.d` 判定第三方应用（如 QQ、微信）不支持副屏小窗投屏，导致直接中断连接。
-  模块拦截 `W3.c.o()` 与 `Y3.d` 所有支持校验方法强制返回 `true`，解除副屏应用限制。
+  在非特定折叠屏/平板或旧系统上，`W3.c.o()`（新版 `Z3.c.p()`）返回 `false`，导致 `Y3.d`（新版 `b4.d`）判定第三方应用（如 QQ、微信）不支持副屏小窗投屏，从而直接中断连接。
+  模块拦截上述开关与校验方法强制返回 `true`，解除副屏应用限制。
 - **解决 Android 13 缺失 `ForegroundInfo.mForegroundDisplayId` 导致 NoSuchFieldError 闪退**：
-  新版协同针对 Android 14+ / HyperOS 2.0 增加了多屏感知，在 `G3.h$b.onForegroundInfoChanged` 中直接读取了 `ForegroundInfo.mForegroundDisplayId` 字段。
-  但 Android 13 系统库中无此字段，导致旧手机在响应前台应用变更时在 Binder 线程抛出 `NoSuchFieldError` 并被 `CrashHandler` 强制杀死进程 (`SIG 9`)，表现为“正在连接一会后连接失败”。
-  模块彻底拦截并替换 `onForegroundInfoChanged` 做安全兜底，阻断对缺失字段的访问。
+  新版协同针对 Android 14+ / HyperOS 2.0+ 增加了多屏感知，在 `G3.h$b` / `J3.g$b` 的 `onForegroundInfoChanged` 中直接读取了 `ForegroundInfo.mForegroundDisplayId` 字段。
+  当检测到系统缺失该字段（Android 13）时，模块安全接管并替换为兼容实现，阻断崩溃；在 HyperOS 2~4 / Android 14+ 上则保留原生行为。
 
 ### 2. 系统核心 (`system_server` / `android`) 底层修复
 - **特权权限提权（绕过 `INTERNAL_SYSTEM_WINDOW` 与 `MANAGE_ACTIVITY_TASKS`）**：

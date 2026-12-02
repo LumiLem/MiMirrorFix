@@ -2,6 +2,7 @@ package com.xiaomi.mirror.fix.traditional;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
@@ -18,6 +19,7 @@ import de.robv.android.xposed.XposedHelpers;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 
 public class MilinkHook {
 
@@ -83,16 +85,8 @@ public class MilinkHook {
                                 return false;
                             }
 
-                            // 3. 动态获取当前业务特征 featureName (如 share_launcher, share_unlock 等)
-                            String featureName = "share_launcher";
-                            if (activity != null && activity.getIntent() != null) {
-                                String extraKey = activity.getIntent().getStringExtra("extra_pref_key");
-                                if (extraKey != null && extraKey.startsWith("text_pref_key_")) {
-                                    featureName = extraKey.substring(14);
-                                }
-                            }
-
-                            final String targetFeature = featureName;
+                            // 3. 动态获取当前业务特征 featureName (兼容手机单页、平板/折叠屏分栏 Fragment 及通知流转页)
+                            final String targetFeature = resolveFeatureName(activity);
                             final Context dialogContext = activity != null ? activity : context;
 
                             // 4. 弹出统一视觉风格的确认删除对话框
@@ -109,17 +103,8 @@ public class MilinkHook {
                                             extras
                                     );
 
-                                    // 动态从列表 UI 中移除该项
-                                    try {
-                                        Object parent = XposedHelpers.callMethod(preference, "getParent");
-                                        if (parent != null) {
-                                            XposedHelpers.callMethod(parent, "removePreference", preference);
-                                        } else {
-                                            itemView.setVisibility(View.GONE);
-                                        }
-                                    } catch (Throwable t) {
-                                        itemView.setVisibility(View.GONE);
-                                    }
+                                    // 动态从列表 UI 中移除/隐藏该项
+                                    hideOrRemovePreference(preference, itemView);
 
                                     Toast.makeText(context, "已删除设备: " + deviceName, Toast.LENGTH_SHORT).show();
                                     XposedBridge.log(TAG + "Successfully deleted device: " + deviceId + " (" + deviceName + ") for feature: " + targetFeature);
@@ -144,6 +129,89 @@ public class MilinkHook {
         }
     }
 
+    private static String resolveFeatureName(Activity activity) {
+        if (activity != null) {
+            if (activity.getIntent() != null) {
+                String extraKey = activity.getIntent().getStringExtra("extra_pref_key");
+                if (extraKey != null && extraKey.startsWith("text_pref_key_")) {
+                    return extraKey.substring(14);
+                }
+            }
+
+            String fragmentFeature = resolveFeatureFromFragments(activity);
+            if (fragmentFeature != null) {
+                return fragmentFeature;
+            }
+
+            if (activity.getClass().getName().endsWith("FeatureNotificationActivity")) {
+                return "share_notification";
+            }
+        }
+        return "share_launcher";
+    }
+
+    private static String resolveFeatureFromFragments(Activity activity) {
+        try {
+            Method getSfm = activity.getClass().getMethod("getSupportFragmentManager");
+            Object fm = getSfm.invoke(activity);
+            if (fm == null) return null;
+
+            Method getFragments = fm.getClass().getMethod("getFragments");
+            List<?> fragments = (List<?>) getFragments.invoke(fm);
+            if (fragments == null) return null;
+
+            String fallback = null;
+            for (Object frag : fragments) {
+                if (frag == null) continue;
+                try {
+                    Method getArgs = frag.getClass().getMethod("getArguments");
+                    Bundle args = (Bundle) getArgs.invoke(frag);
+                    if (args != null) {
+                        String extraKey = args.getString("extra_pref_key");
+                        if (extraKey != null && extraKey.startsWith("text_pref_key_")) {
+                            String feature = extraKey.substring(14);
+                            Method isVisible = frag.getClass().getMethod("isVisible");
+                            if (Boolean.TRUE.equals(isVisible.invoke(frag))) {
+                                return feature;
+                            }
+                            fallback = feature;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+            }
+            return fallback;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void hideOrRemovePreference(Object preference, View itemView) {
+        try {
+            Object parent = XposedHelpers.callMethod(preference, "getParent");
+            if (parent != null) {
+                try {
+                    for (Method m : parent.getClass().getMethods()) {
+                        if ("removePreference".equals(m.getName()) && m.getParameterTypes().length == 1) {
+                            m.setAccessible(true);
+                            m.invoke(parent, preference);
+                            return;
+                        }
+                    }
+                } catch (Throwable ignored) {}
+
+                if ("com.miui.circulate.world.ui.connectivitysettings.device.DeviceCategory".equals(parent.getClass().getName())) {
+                    try {
+                        XposedHelpers.callMethod(parent, "setVisible", false);
+                    } catch (Throwable ignored) {}
+                }
+            }
+
+            XposedHelpers.callMethod(preference, "setVisible", false);
+        } catch (Throwable t) {
+            itemView.setVisibility(View.GONE);
+        }
+    }
+
     private static void showDeleteConfirmDialog(Context context, ClassLoader hostCl, String deviceName, Runnable onConfirm) {
         String title = "删除设备";
         String message = "确定要删除设备「" + deviceName + "」吗？\n删除后如需再次使用，重新连接即可恢复。";
@@ -154,77 +222,35 @@ public class MilinkHook {
             if (onConfirm != null) onConfirm.run();
         };
 
-        // 优先使用 MIUI/HyperOS 原生 miuix.appcompat.app.AlertDialog.Builder 呈现 100% 原生系统弹窗
+        // 优先使用宿主内 MIUIX 原生 AlertDialog.Builder（适配 HyperOS 4 及旧版 R8 混淆变体）
         ClassLoader[] loaders = new ClassLoader[]{context.getClassLoader(), hostCl};
-        Class<?> builderClass = null;
-
-        for (ClassLoader cl : loaders) {
-            if (cl == null) continue;
-            // 1. 标准未混淆类名
-            try {
-                builderClass = cl.loadClass("miuix.appcompat.app.AlertDialog$Builder");
-                if (builderClass != null) break;
-            } catch (Throwable ignored) {}
-
-            // 2. com.milink.service 等应用中被 R8/ProGuard 混淆的类名 (miuix.appcompat.app.t$a)
-            try {
-                builderClass = cl.loadClass("miuix.appcompat.app.t$a");
-                if (builderClass != null) break;
-            } catch (Throwable ignored) {}
-
-            // 3. 动态探测 miuix.appcompat.app.[a-z]$a
-            for (char c = 'a'; c <= 'z'; c++) {
-                try {
-                    Class<?> cand = cl.loadClass("miuix.appcompat.app." + c + "$a");
-                    for (Field f : cand.getDeclaredFields()) {
-                        if (f.getType().getName().contains("AlertParams")) {
-                            builderClass = cand;
-                            break;
-                        }
-                    }
-                    if (builderClass != null) break;
-                } catch (Throwable ignored) {}
-            }
-            if (builderClass != null) break;
-        }
+        Class<?> builderClass = findMiuixBuilderClass(loaders);
 
         if (builderClass != null) {
             try {
                 Object builder = builderClass.getConstructor(Context.class).newInstance(context);
 
-                // 设置标题 (setTitle 或混淆名 z)
-                Method setTitleMethod = findMethod(builderClass, new String[]{"setTitle", "z"}, CharSequence.class);
-                if (setTitleMethod != null) setTitleMethod.invoke(builder, title);
+                boolean configured = applyAlertParamsDirectly(builder, title, message, cancelListener, confirmListener);
+                if (!configured) {
+                    configured = applyBuilderMethodsFallback(builderClass, builder, title, message, cancelListener, confirmListener);
+                }
 
-                // 设置内容 (setMessage 或混淆名 m)
-                Method setMessageMethod = findMethod(builderClass, new String[]{"setMessage", "m"}, CharSequence.class);
-                if (setMessageMethod != null) setMessageMethod.invoke(builder, message);
+                if (configured) {
+                    Method createMethod = findCreateMethod(builderClass);
+                    Object dialog = createMethod != null ? createMethod.invoke(builder) : null;
+                    if (dialog != null) {
+                        Method showMethod = dialog.getClass().getMethod("show");
+                        showMethod.invoke(dialog);
 
-                // 设置消极按钮 (setNegativeButton 或混淆名 p)
-                Method setNegativeMethod = findMethod(builderClass, new String[]{"setNegativeButton", "p"}, CharSequence.class, DialogInterface.OnClickListener.class);
-                if (setNegativeMethod != null) setNegativeMethod.invoke(builder, "取消", cancelListener);
-
-                // 设置积极按钮 (setPositiveButton 或混淆名 v)
-                Method setPositiveMethod = findMethod(builderClass, new String[]{"setPositiveButton", "v"}, CharSequence.class, DialogInterface.OnClickListener.class);
-                if (setPositiveMethod != null) setPositiveMethod.invoke(builder, "删除", confirmListener);
-
-                // 创建并展示对话框 (create 或混淆名 a)
-                Method createMethod = findMethod(builderClass, new String[]{"create", "a"});
-                Object dialog = createMethod != null ? createMethod.invoke(builder) : null;
-
-                if (dialog != null) {
-                    Method showMethod = dialog.getClass().getMethod("show");
-                    showMethod.invoke(dialog);
-
-                    // 突出显示“删除”按钮为警示红色
-                    try {
-                        Method getButtonMethod = dialog.getClass().getMethod("getButton", int.class);
-                        Button positiveBtn = (Button) getButtonMethod.invoke(dialog, DialogInterface.BUTTON_POSITIVE);
-                        if (positiveBtn != null) {
-                            positiveBtn.setTextColor(0xFFF44336);
-                        }
-                    } catch (Throwable ignored) {}
-                    return;
+                        try {
+                            Method getButtonMethod = dialog.getClass().getMethod("getButton", int.class);
+                            Button positiveBtn = (Button) getButtonMethod.invoke(dialog, DialogInterface.BUTTON_POSITIVE);
+                            if (positiveBtn != null) {
+                                positiveBtn.setTextColor(0xFFF44336);
+                            }
+                        } catch (Throwable ignored) {}
+                        return;
+                    }
                 }
             } catch (Throwable t) {
                 XposedBridge.log(TAG + "Failed to show miuix dialog, falling back to AOSP dialog: " + t.getMessage());
@@ -248,6 +274,133 @@ public class MilinkHook {
                 positiveBtn.setTextColor(0xFFF44336);
             }
         } catch (Throwable ignored) {}
+    }
+
+    private static Class<?> findMiuixBuilderClass(ClassLoader[] loaders) {
+        String[] knownNames = new String[]{
+                "miuix.appcompat.app.AlertDialog$Builder",
+                "miuix.appcompat.app.u$a",
+                "miuix.appcompat.app.t$a"
+        };
+        for (ClassLoader cl : loaders) {
+            if (cl == null) continue;
+            for (String name : knownNames) {
+                try {
+                    Class<?> cls = cl.loadClass(name);
+                    if (isValidAlertDialogBuilder(cls)) return cls;
+                } catch (Throwable ignored) {}
+            }
+            for (char c = 'a'; c <= 'z'; c++) {
+                try {
+                    Class<?> cls = cl.loadClass("miuix.appcompat.app." + c + "$a");
+                    if (isValidAlertDialogBuilder(cls)) return cls;
+                } catch (Throwable ignored) {}
+            }
+        }
+        return null;
+    }
+
+    private static boolean isValidAlertDialogBuilder(Class<?> cls) {
+        if (cls == null) return false;
+        try {
+            cls.getConstructor(Context.class);
+        } catch (Throwable t) {
+            return false;
+        }
+        for (Field f : cls.getDeclaredFields()) {
+            if (f.getType().getName().endsWith("AlertController$AlertParams")) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean applyAlertParamsDirectly(
+            Object builder,
+            String title,
+            String message,
+            DialogInterface.OnClickListener cancelListener,
+            DialogInterface.OnClickListener confirmListener
+    ) {
+        try {
+            Object alertParams = null;
+            for (Field f : builder.getClass().getDeclaredFields()) {
+                if (f.getType().getName().endsWith("AlertController$AlertParams")) {
+                    f.setAccessible(true);
+                    alertParams = f.get(builder);
+                    break;
+                }
+            }
+            if (alertParams == null) return false;
+
+            Class<?> paramsClass = alertParams.getClass();
+            setField(paramsClass, alertParams, "mTitle", title);
+            setField(paramsClass, alertParams, "mMessage", message);
+            setField(paramsClass, alertParams, "mNegativeButtonText", "取消");
+            setField(paramsClass, alertParams, "mNegativeButtonListener", cancelListener);
+            setField(paramsClass, alertParams, "mPositiveButtonText", "删除");
+            setField(paramsClass, alertParams, "mPositiveButtonListener", confirmListener);
+            setField(paramsClass, alertParams, "mCancelable", true);
+            return true;
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Direct AlertParams injection failed: " + t.getMessage());
+            return false;
+        }
+    }
+
+    private static void setField(Class<?> clazz, Object target, String fieldName, Object value) throws Exception {
+        Class<?> cur = clazz;
+        while (cur != null && cur != Object.class) {
+            try {
+                Field f = cur.getDeclaredField(fieldName);
+                f.setAccessible(true);
+                f.set(target, value);
+                return;
+            } catch (NoSuchFieldException ignored) {
+                cur = cur.getSuperclass();
+            }
+        }
+        throw new NoSuchFieldException(fieldName);
+    }
+
+    private static boolean applyBuilderMethodsFallback(
+            Class<?> builderClass,
+            Object builder,
+            String title,
+            String message,
+            DialogInterface.OnClickListener cancelListener,
+            DialogInterface.OnClickListener confirmListener
+    ) {
+        try {
+            Method setTitle = findMethod(builderClass, new String[]{"setTitle", "C", "z"}, CharSequence.class);
+            Method setMessage = findMethod(builderClass, new String[]{"setMessage", "p", "m"}, CharSequence.class);
+            Method setNegative = findMethod(builderClass, new String[]{"setNegativeButton", "s", "p"}, CharSequence.class, DialogInterface.OnClickListener.class);
+            Method setPositive = findMethod(builderClass, new String[]{"setPositiveButton", "y", "v"}, CharSequence.class, DialogInterface.OnClickListener.class);
+            if (setTitle == null || setMessage == null || setNegative == null || setPositive == null) {
+                return false;
+            }
+            setTitle.invoke(builder, title);
+            setMessage.invoke(builder, message);
+            setNegative.invoke(builder, "取消", cancelListener);
+            setPositive.invoke(builder, "删除", confirmListener);
+            return true;
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
+    private static Method findCreateMethod(Class<?> builderClass) {
+        Method directCreate = findMethod(builderClass, new String[]{"create", "a"});
+        if (directCreate != null && Dialog.class.isAssignableFrom(directCreate.getReturnType())) {
+            return directCreate;
+        }
+        for (Method m : builderClass.getMethods()) {
+            if (m.getParameterTypes().length == 0 && Dialog.class.isAssignableFrom(m.getReturnType())) {
+                m.setAccessible(true);
+                return m;
+            }
+        }
+        return null;
     }
 
     private static Method findMethod(Class<?> clazz, String[] candidateNames, Class<?>... paramTypes) {
