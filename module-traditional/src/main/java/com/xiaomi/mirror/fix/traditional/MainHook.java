@@ -1,16 +1,49 @@
 package com.xiaomi.mirror.fix.traditional;
 
+import android.os.SystemClock;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import de.robv.android.xposed.IXposedHookLoadPackage;
+import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 
 public class MainHook implements IXposedHookLoadPackage {
 
     private static final String TAG = "[MiMirrorFix-Trad] ";
+    private static volatile boolean sConfigInitialized = false;
+    private static volatile long sLastReloadMs = 0L;
+
+    private static synchronized void initConfigReader() {
+        if (sConfigInitialized) return;
+        sConfigInitialized = true;
+        try {
+            final XSharedPreferences prefs = new XSharedPreferences(BridgeProtocol.PKG_TRADITIONAL, FeatureConfig.PREFS_NAME);
+            prefs.makeWorldReadable();
+            FeatureConfig.setReader((key, defVal) -> {
+                long now = SystemClock.uptimeMillis();
+                if (now - sLastReloadMs > 500L) {
+                    sLastReloadMs = now;
+                    try {
+                        prefs.reload();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                try {
+                    return prefs.getBoolean(key, defVal);
+                } catch (Throwable t) {
+                    return defVal;
+                }
+            });
+            XposedBridge.log(TAG + "Initialized XSharedPreferences config reader");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "XSharedPreferences unavailable, using defaults: " + t.getMessage());
+        }
+    }
 
     @Override
     public void handleLoadPackage(LoadPackageParam lpparam) throws Throwable {
+        initConfigReader();
         if (BridgeProtocol.MIRROR_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
             MirrorHook.hook(lpparam.classLoader);

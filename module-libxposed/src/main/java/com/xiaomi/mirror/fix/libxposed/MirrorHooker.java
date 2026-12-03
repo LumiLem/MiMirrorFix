@@ -7,6 +7,7 @@ import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
@@ -74,10 +75,10 @@ public class MirrorHooker {
                 methodN.setAccessible(true);
                 module.hook(methodS)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> false);
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
                 module.hook(methodN)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> false);
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
                 hookedTrust = true;
                 MainModule.log("Hooked com.xiaomi.mirror.trust.U0 S() & N() -> false");
             }
@@ -94,10 +95,10 @@ public class MirrorHooker {
                     methodK.setAccessible(true);
                     module.hook(methodP)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> false);
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
                     module.hook(methodK)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> false);
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
                     MainModule.log("Hooked com.xiaomi.mirror.trust.y P() & K() -> false");
                 }
             } catch (Throwable t) {
@@ -119,14 +120,14 @@ public class MirrorHooker {
             showMethod.setAccessible(true);
             module.hook(showMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> null);
+                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? null : chain.proceed());
 
             for (Method m : dialogClass.getDeclaredMethods()) {
                 if ("d".equals(m.getName()) && m.getReturnType() == void.class) {
                     m.setAccessible(true);
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> null);
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? null : chain.proceed());
                 }
             }
             MainModule.log("Disabled ToSetPasswordDialog (" + className + ".h/d)");
@@ -148,7 +149,7 @@ public class MirrorHooker {
                 pMethod.setAccessible(true);
                 module.hook(pMethod)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> true);
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true) ? true : chain.proceed());
                 MainModule.log("Hooked s4.t0.P() -> true");
                 return;
             }
@@ -163,7 +164,7 @@ public class MirrorHooker {
                 oMethod.setAccessible(true);
                 module.hook(oMethod)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> true);
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true) ? true : chain.proceed());
                 MainModule.log("Hooked o4.u0.O() -> true");
                 return;
             }
@@ -193,7 +194,7 @@ public class MirrorHooker {
                 pMethod.setAccessible(true);
                 module.hook(pMethod)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> true);
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
                 MainModule.log("Hooked Z3.c.p() -> true (enable all apps subscreen)");
 
                 for (Method m : b4d.getDeclaredMethods()) {
@@ -204,7 +205,7 @@ public class MirrorHooker {
                         m.setAccessible(true);
                         module.hook(m)
                             .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                            .intercept(chain -> true);
+                            .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
                         MainModule.log("Hooked b4.d." + m.getName() + "(String) -> true");
                     }
                 }
@@ -227,7 +228,7 @@ public class MirrorHooker {
                             oMethod.setAccessible(true);
                             module.hook(oMethod)
                                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                .intercept(chain -> true);
+                                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
                             MainModule.log("Hooked W3.c.o() -> true (enable all apps subscreen)");
                         }
                     } catch (Throwable t) {
@@ -242,7 +243,7 @@ public class MirrorHooker {
                             m.setAccessible(true);
                             module.hook(m)
                                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                                .intercept(chain -> true);
+                                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
                             MainModule.log("Hooked Y3.d." + m.getName() + "(String) -> true");
                         }
                     }
@@ -277,6 +278,9 @@ public class MirrorHooker {
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
+                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                                return chain.proceed();
+                            }
                             handleSafeForegroundInfoChangedNew(cl);
                             return null;
                         });
@@ -295,6 +299,9 @@ public class MirrorHooker {
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
+                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                                return chain.proceed();
+                            }
                             handleSafeForegroundInfoChangedOld(cl);
                             return null;
                         });

@@ -7,9 +7,9 @@ import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import java.lang.reflect.Method;
@@ -80,8 +80,16 @@ public class MirrorHook {
                     && methodE.getReturnType() == u0Class) {
                 methodS.setAccessible(true);
                 methodN.setAccessible(true);
-                XposedBridge.hookMethod(methodS, XC_MethodReplacement.returnConstant(false));
-                XposedBridge.hookMethod(methodN, XC_MethodReplacement.returnConstant(false));
+                XC_MethodHook returnFalseIfEnabled = new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                            param.setResult(false);
+                        }
+                    }
+                };
+                XposedBridge.hookMethod(methodS, returnFalseIfEnabled);
+                XposedBridge.hookMethod(methodN, returnFalseIfEnabled);
                 hookedTrust = true;
                 XposedBridge.log(TAG + "Hooked com.xiaomi.mirror.trust.U0 S() & N() -> false");
             }
@@ -96,8 +104,16 @@ public class MirrorHook {
                 if (methodP.getReturnType() == boolean.class && methodK.getReturnType() == boolean.class) {
                     methodP.setAccessible(true);
                     methodK.setAccessible(true);
-                    XposedBridge.hookMethod(methodP, XC_MethodReplacement.returnConstant(false));
-                    XposedBridge.hookMethod(methodK, XC_MethodReplacement.returnConstant(false));
+                    XC_MethodHook returnFalseIfEnabled = new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                                param.setResult(false);
+                            }
+                        }
+                    };
+                    XposedBridge.hookMethod(methodP, returnFalseIfEnabled);
+                    XposedBridge.hookMethod(methodK, returnFalseIfEnabled);
                     XposedBridge.log(TAG + "Hooked com.xiaomi.mirror.trust.y P() & K() -> false");
                 }
             } catch (Throwable t) {
@@ -116,12 +132,20 @@ public class MirrorHook {
             dialogClass.getDeclaredMethod("g", Context.class);
             Method showMethod = dialogClass.getDeclaredMethod("h", Context.class, DialogInterface.OnClickListener.class);
             showMethod.setAccessible(true);
-            XposedBridge.hookMethod(showMethod, XC_MethodReplacement.DO_NOTHING);
+            XC_MethodHook doNothingIfEnabled = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                        param.setResult(null);
+                    }
+                }
+            };
+            XposedBridge.hookMethod(showMethod, doNothingIfEnabled);
 
             for (Method m : dialogClass.getDeclaredMethods()) {
                 if ("d".equals(m.getName()) && m.getReturnType() == void.class) {
                     m.setAccessible(true);
-                    XposedBridge.hookMethod(m, XC_MethodReplacement.DO_NOTHING);
+                    XposedBridge.hookMethod(m, doNothingIfEnabled);
                 }
             }
             XposedBridge.log(TAG + "Disabled ToSetPasswordDialog (" + className + ".h/d)");
@@ -140,7 +164,14 @@ public class MirrorHook {
             Method pMethod = cls.getDeclaredMethod("P");
             if (Modifier.isStatic(pMethod.getModifiers()) && pMethod.getReturnType() == boolean.class) {
                 pMethod.setAccessible(true);
-                XposedBridge.hookMethod(pMethod, XC_MethodReplacement.returnConstant(true));
+                XposedBridge.hookMethod(pMethod, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true)) {
+                            param.setResult(true);
+                        }
+                    }
+                });
                 XposedBridge.log(TAG + "Hooked s4.t0.P() -> true");
                 return;
             }
@@ -153,7 +184,14 @@ public class MirrorHook {
             Method oMethod = cls.getDeclaredMethod("O");
             if (Modifier.isStatic(oMethod.getModifiers()) && oMethod.getReturnType() == boolean.class) {
                 oMethod.setAccessible(true);
-                XposedBridge.hookMethod(oMethod, XC_MethodReplacement.returnConstant(true));
+                XposedBridge.hookMethod(oMethod, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true)) {
+                            param.setResult(true);
+                        }
+                    }
+                });
                 XposedBridge.log(TAG + "Hooked o4.u0.O() -> true");
                 return;
             }
@@ -179,7 +217,15 @@ public class MirrorHook {
                     && Modifier.isStatic(iMethod.getModifiers()) && iMethod.getReturnType() == boolean.class
                     && Modifier.isStatic(mMethod.getModifiers())) {
                 pMethod.setAccessible(true);
-                XposedBridge.hookMethod(pMethod, XC_MethodReplacement.returnConstant(true));
+                XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
+                            param.setResult(true);
+                        }
+                    }
+                };
+                XposedBridge.hookMethod(pMethod, subScreenTrueHook);
                 XposedBridge.log(TAG + "Hooked Z3.c.p() -> true (enable all apps subscreen)");
 
                 for (Method m : b4d.getDeclaredMethods()) {
@@ -188,7 +234,7 @@ public class MirrorHook {
                             && m.getParameterTypes().length == 1
                             && m.getParameterTypes()[0] == String.class) {
                         m.setAccessible(true);
-                        XposedBridge.hookMethod(m, XC_MethodReplacement.returnConstant(true));
+                        XposedBridge.hookMethod(m, subScreenTrueHook);
                         XposedBridge.log(TAG + "Hooked b4.d." + m.getName() + "(String) -> true");
                     }
                 }
@@ -203,11 +249,19 @@ public class MirrorHook {
                 Method mMethod = y3d.getDeclaredMethod("m", Context.class);
                 if (Modifier.isStatic(iMethod.getModifiers()) && iMethod.getReturnType() == boolean.class
                         && Modifier.isStatic(mMethod.getModifiers())) {
+                    XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
+                                param.setResult(true);
+                            }
+                        }
+                    };
                     try {
                         Class<?> w3c = cl.loadClass("W3.c");
                         Method oMethod = XposedHelpers.findMethodExactIfExists(w3c, "o");
                         if (oMethod != null && oMethod.getReturnType() == boolean.class) {
-                            XposedBridge.hookMethod(oMethod, XC_MethodReplacement.returnConstant(true));
+                            XposedBridge.hookMethod(oMethod, subScreenTrueHook);
                             XposedBridge.log(TAG + "Hooked W3.c.o() -> true (enable all apps subscreen)");
                         }
                     } catch (Throwable t) {
@@ -219,7 +273,7 @@ public class MirrorHook {
                                 && m.getReturnType() == boolean.class
                                 && m.getParameterTypes().length == 1
                                 && m.getParameterTypes()[0] == String.class) {
-                            XposedBridge.hookMethod(m, XC_MethodReplacement.returnConstant(true));
+                            XposedBridge.hookMethod(m, subScreenTrueHook);
                             XposedBridge.log(TAG + "Hooked Y3.d." + m.getName() + "(String) -> true");
                         }
                     }
@@ -249,11 +303,13 @@ public class MirrorHook {
             for (Method m : jbClass.getDeclaredMethods()) {
                 if ("onForegroundInfoChanged".equals(m.getName())) {
                     m.setAccessible(true);
-                    XposedBridge.hookMethod(m, new XC_MethodReplacement() {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
-                        protected Object replaceHookedMethod(MethodHookParam param) throws Throwable {
-                            handleSafeForegroundInfoChangedNew(cl);
-                            return null;
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                                handleSafeForegroundInfoChangedNew(cl);
+                                param.setResult(null);
+                            }
                         }
                     });
                     XposedBridge.log(TAG + "Hooked J3.g$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
@@ -268,11 +324,13 @@ public class MirrorHook {
             for (Method m : hbClass.getDeclaredMethods()) {
                 if ("onForegroundInfoChanged".equals(m.getName())) {
                     m.setAccessible(true);
-                    XposedBridge.hookMethod(m, new XC_MethodReplacement() {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
-                        protected Object replaceHookedMethod(MethodHookParam param) throws Throwable {
-                            handleSafeForegroundInfoChangedOld(cl);
-                            return null;
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                                handleSafeForegroundInfoChangedOld(cl);
+                                param.setResult(null);
+                            }
                         }
                     });
                     XposedBridge.log(TAG + "Hooked G3.h$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");

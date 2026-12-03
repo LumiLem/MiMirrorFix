@@ -118,6 +118,9 @@ public final class VoiceAssistBridgeHandler {
         }
         String action = extras != null ? extras.getString(BridgeProtocol.EXTRA_ACTION, "") : "";
         String payloadStr = extras != null ? extras.getString(BridgeProtocol.EXTRA_PAYLOAD, "{}") : "{}";
+        if (!"ping".equals(action) && !FeatureConfig.isEnabled(FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE, true)) {
+            return BridgeProtocol.errorBundle("已在模块设置中关闭超级小爱跨设备通知控制桥接");
+        }
         try {
             ensureResolvedFromHilt(context);
             JSONObject payload = (payloadStr == null || payloadStr.trim().isEmpty())

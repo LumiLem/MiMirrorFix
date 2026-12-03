@@ -1,8 +1,8 @@
 package com.xiaomi.mirror.fix.traditional;
 
 import android.os.Binder;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import de.robv.android.xposed.XC_MethodHook;
-import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 import java.lang.reflect.Method;
@@ -31,9 +31,12 @@ public class SystemServerHook {
                 "moveRootTaskToDisplay",
                 int.class,
                 int.class,
-                new XC_MethodReplacement() {
+                new XC_MethodHook() {
                     @Override
-                    protected Object replaceHookedMethod(MethodHookParam param) throws Throwable {
+                    protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                            return;
+                        }
                         int taskId = (Integer) param.args[0];
                         int displayId = (Integer) param.args[1];
 
@@ -53,7 +56,7 @@ public class SystemServerHook {
                         } finally {
                             Binder.restoreCallingIdentity(origId);
                         }
-                        return null;
+                        param.setResult(null);
                     }
                 }
             );
@@ -78,8 +81,10 @@ public class SystemServerHook {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        // 阻止抛出 SecurityException，直接放行
-                        param.setResult(null);
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                            // 阻止抛出 SecurityException，直接放行
+                            param.setResult(null);
+                        }
                     }
                 }
             );
@@ -99,7 +104,14 @@ public class SystemServerHook {
             Class<?> atsClass = XposedHelpers.findClass("com.android.server.wm.ActivityTaskSupervisor", cl);
             for (Method m : atsClass.getDeclaredMethods()) {
                 if ("isCallerAllowedToLaunchOnDisplay".equals(m.getName()) && m.getReturnType() == boolean.class) {
-                    XposedBridge.hookMethod(m, XC_MethodReplacement.returnConstant(true));
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                                param.setResult(true);
+                            }
+                        }
+                    });
                     XposedBridge.log(TAG + "Hooked ActivityTaskSupervisor." + m.getName() + " -> true");
                 }
             }

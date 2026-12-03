@@ -22,8 +22,10 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
+import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.shared.R
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -96,6 +98,7 @@ private fun ControlCenterApp(
     onChangeColorSchemeMode: (ColorSchemeMode) -> Unit
 ) {
     val scope = rememberCoroutineScope()
+    val appContext = LocalContext.current.applicationContext
     val scrollBehavior = MiuixScrollBehavior()
     val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
 
@@ -108,6 +111,14 @@ private fun ControlCenterApp(
     var installedApps by remember { mutableStateOf(emptyList<InstalledAppInfo>()) }
     var launcherVisible by remember { mutableStateOf(client.isLauncherIconVisible()) }
     var busyMessage by remember { mutableStateOf<String?>(null) }
+    var featureStates by remember {
+        mutableStateOf(
+            FeatureConfig.ALL_KEYS.associateWith { key ->
+                FeatureConfig.uiGetBoolean(appContext, key, true)
+            }
+        )
+    }
+    var frameworkSummary by remember { mutableStateOf(FeatureConfig.getUiFrameworkSummary()) }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
     val vaInstalled = remember { client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE) }
@@ -119,6 +130,7 @@ private fun ControlCenterApp(
         scope.launch {
             isRefreshing = true
             try {
+                frameworkSummary = FeatureConfig.getUiFrameworkSummary()
                 mirrorStatus = client.fetchMirrorStatus()
                 milinkStatus = client.fetchMilinkSnapshot()
                 val (vs, pair) = client.fetchVoiceAssistState()
@@ -129,6 +141,7 @@ private fun ControlCenterApp(
                     installedApps = client.loadInstalledApps()
                 }
             } finally {
+                frameworkSummary = FeatureConfig.getUiFrameworkSummary()
                 isRefreshing = false
             }
         }
@@ -367,8 +380,14 @@ private fun ControlCenterApp(
                     milinkInstalled = milinkInstalled,
                     mirrorInstalled = mirrorInstalled,
                     launcherVisible = launcherVisible,
+                    featureStates = featureStates,
+                    frameworkSummary = frameworkSummary,
                     colorSchemeMode = colorSchemeMode,
                     onChangeColorSchemeMode = onChangeColorSchemeMode,
+                    onToggleFeature = { key, enabled ->
+                        FeatureConfig.uiPutBoolean(appContext, key, enabled)
+                        featureStates = featureStates + (key to enabled)
+                    },
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
                         launcherVisible = client.isLauncherIconVisible()

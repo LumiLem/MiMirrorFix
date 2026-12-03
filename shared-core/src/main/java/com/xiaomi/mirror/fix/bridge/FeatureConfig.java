@@ -1,0 +1,125 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/**
+ * 跨进程统一特性开关配置表：
+ * - 宿主进程侧通过 {@link Reader} 读取（LibXposed 使用 RemotePreferences，传统 Xposed 使用 XSharedPreferences）；
+ * - UI 进程侧通过 {@link UiStore} 读写并自动触发跨进程同步。
+ * 所有已有修复项默认均为开启，保持与 v1.x 行为完全兼容，同时支持在 Miuix 控制台内独立启停。
+ */
+public final class FeatureConfig {
+
+    public static final String PREFS_NAME = "mimirror_config";
+
+    // 跨屏协同服务 / 系统框架 (com.xiaomi.mirror & android)
+    public static final String KEY_FIX_LOCK_PASSWORD = "fix_lock_password";
+    public static final String KEY_FIX_TRANSITION_READY = "fix_transition_ready";
+    public static final String KEY_FIX_SUBSCREEN_SUPPORT = "fix_subscreen_support";
+    public static final String KEY_FIX_FOREGROUND_COMPAT = "fix_foreground_compat";
+    public static final String KEY_FIX_SYSTEM_SERVER_TASK = "fix_system_server_task";
+
+    // 设备互联 (com.milink.service)
+    public static final String KEY_FIX_MILINK_DELETE_DEVICE = "fix_milink_delete_device";
+    public static final String KEY_INJECT_MILINK_SETTINGS = "inject_milink_settings_entry";
+
+    // 超级小爱 (com.miui.voiceassist)
+    public static final String KEY_ENABLE_VOICEASSIST_BRIDGE = "enable_voiceassist_bridge";
+
+    public static final String[] ALL_KEYS = new String[]{
+            KEY_FIX_LOCK_PASSWORD,
+            KEY_FIX_TRANSITION_READY,
+            KEY_FIX_SUBSCREEN_SUPPORT,
+            KEY_FIX_FOREGROUND_COMPAT,
+            KEY_FIX_SYSTEM_SERVER_TASK,
+            KEY_FIX_MILINK_DELETE_DEVICE,
+            KEY_INJECT_MILINK_SETTINGS,
+            KEY_ENABLE_VOICEASSIST_BRIDGE
+    };
+
+    public interface Reader {
+        boolean getBoolean(String key, boolean defaultValue);
+    }
+
+    public interface UiStore {
+        boolean getBoolean(String key, boolean defaultValue);
+
+        void putBoolean(String key, boolean value);
+
+        boolean isSyncReady();
+
+        String getFrameworkSummary();
+    }
+
+    private static volatile Reader sReader;
+    private static volatile UiStore sUiStore;
+
+    private FeatureConfig() {
+    }
+
+    public static void setReader(Reader reader) {
+        sReader = reader;
+    }
+
+    public static boolean isEnabled(String key, boolean defaultValue) {
+        Reader r = sReader;
+        if (r != null) {
+            try {
+                return r.getBoolean(key, defaultValue);
+            } catch (Throwable ignored) {
+            }
+        }
+        return defaultValue;
+    }
+
+    public static void setUiStore(UiStore store) {
+        sUiStore = store;
+    }
+
+    public static boolean uiGetBoolean(Context context, String key, boolean defaultValue) {
+        UiStore s = sUiStore;
+        if (s != null) {
+            try {
+                return s.getBoolean(key, defaultValue);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (context != null) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                return prefs.getBoolean(key, defaultValue);
+            } catch (Throwable ignored) {
+            }
+        }
+        return defaultValue;
+    }
+
+    public static void uiPutBoolean(Context context, String key, boolean value) {
+        UiStore s = sUiStore;
+        if (s != null) {
+            try {
+                s.putBoolean(key, value);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        if (context != null) {
+            try {
+                SharedPreferences prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                prefs.edit().putBoolean(key, value).apply();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static boolean isUiSyncReady() {
+        UiStore s = sUiStore;
+        return s != null && s.isSyncReady();
+    }
+
+    public static String getUiFrameworkSummary() {
+        UiStore s = sUiStore;
+        return s != null ? s.getFrameworkSummary() : "";
+    }
+}

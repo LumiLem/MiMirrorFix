@@ -26,6 +26,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
+import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.shared.R
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
@@ -61,8 +62,11 @@ fun ModuleTab(
     milinkInstalled: Boolean,
     mirrorInstalled: Boolean,
     launcherVisible: Boolean,
+    featureStates: Map<String, Boolean>,
+    frameworkSummary: String,
     colorSchemeMode: ColorSchemeMode,
     onChangeColorSchemeMode: (ColorSchemeMode) -> Unit,
+    onToggleFeature: (String, Boolean) -> Unit,
     onToggleLauncherIcon: (Boolean) -> Unit,
     onSwitchTab: (Int) -> Unit,
     onRefreshAll: () -> Unit,
@@ -167,6 +171,68 @@ fun ModuleTab(
                 }
             }
 
+            item { SmallTitle(text = "跨屏协同核心修复开关 (com.xiaomi.mirror / android)") }
+
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        title = "屏蔽「请先设置锁屏密码」误报",
+                        summary = "绕过 RemoteTrustManager 锁屏校验并拦截误判提示弹窗（兼容 18.03+ 与旧版）",
+                        checked = featureStates[FeatureConfig.KEY_FIX_LOCK_PASSWORD] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_LOCK_PASSWORD, it) }
+                    )
+                    SwitchPreference(
+                        title = "修复低版本系统过渡状态卡死",
+                        summary = "放行 getTransitionReadyState 检测，解决旧版 MIUI/HyperOS 跨屏一直转圈",
+                        checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_TRANSITION_READY, it) }
+                    )
+                    SwitchPreference(
+                        title = "解除小窗镜像应用限制 (SupportSubScreen)",
+                        summary = "开启全应用副屏小窗投送，解决从小窗切换后画面消失提示不支持的问题",
+                        checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
+                    )
+                    SwitchPreference(
+                        title = "Android 13 ForegroundInfo 缺失字段兼容",
+                        summary = "兼容缺失 mForegroundDisplayId 的低版本系统（Android 14+ 自动保留原生行为）",
+                        checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, it) }
+                    )
+                    SwitchPreference(
+                        title = "系统框架虚拟屏 Task 迁移与权限绕过",
+                        summary = "接管 ATMS.moveRootTaskToDisplay 与副屏启动权限校验，切换后即时同步或重启生效",
+                        checked = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, it) }
+                    )
+                }
+            }
+
+            item { SmallTitle(text = "设备互联与超级小爱模块增强") }
+
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    SwitchPreference(
+                        title = "修复设备互联删除弹窗空白 / 长按快捷删除",
+                        summary = "在系统「设置 > 设备互联」长按已允许设备弹出原生删除确认框（适配 HyperOS 4）",
+                        checked = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, it) }
+                    )
+                    SwitchPreference(
+                        title = "在「设置 > 设备互联」注入控制台入口",
+                        summary = "在设备互联及通知设置页面底部显示快捷入口，重新打开设置页即刻生效",
+                        checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, it) }
+                    )
+                    SwitchPreference(
+                        title = "启用超级小爱跨设备通知控制桥接",
+                        summary = "允许本控制台读写超级小爱转发规则库与在线设备状态",
+                        checked = featureStates[FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE, it) }
+                    )
+                }
+            }
+
             item { SmallTitle(text = "静态作用域与强行停止重启（点击可跳转应用详情）") }
 
             item {
@@ -246,7 +312,13 @@ fun ModuleTab(
                 Card(modifier = Modifier.fillMaxWidth()) {
                     BasicComponent(
                         title = "修复小米跨设备通知 (MiMirrorFix)",
-                        summary = "包名: $modulePackageName · 版本: $moduleVersionLabel\nUI 框架: Miuix 0.9.4 (HyperOS 风格) · 作者: 柠小芒"
+                        summary = buildString {
+                            append("包名: $modulePackageName · 版本: $moduleVersionLabel\n")
+                            if (frameworkSummary.isNotBlank()) {
+                                append("框架状态: $frameworkSummary\n")
+                            }
+                            append("UI 框架: Miuix 0.9.4 (HyperOS 风格) · 作者: 柠小芒")
+                        }
                     )
                 }
             }

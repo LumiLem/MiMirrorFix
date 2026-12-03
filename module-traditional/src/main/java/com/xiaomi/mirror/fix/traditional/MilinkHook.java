@@ -15,6 +15,7 @@ import android.widget.Button;
 import android.widget.Toast;
 
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MilinkBridgeHandler;
 import com.xiaomi.mirror.fix.bridge.MilinkSettingsEntryHelper;
 
@@ -71,31 +72,55 @@ public class MilinkHook {
     private static void hookSettingsEntries(ClassLoader cl) {
         String[][] fragmentTargets = new String[][]{
                 {"com.miui.circulate.world.ui.connectivitysettings.ConnectivityFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)},
+                {"com.miui.circulate.world.ui.connectivitysettings.GeneralFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)},
                 {"com.miui.circulate.world.ui.connectivitysettings.Notification.SendFragment", String.valueOf(BridgeProtocol.TAB_NOTIFICATION)},
-                {"com.miui.circulate.world.ui.connectivitysettings.GeneralFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)}
+                {"com.miui.circulate.world.ui.connectivitysettings.NotificationMoreFragment", String.valueOf(BridgeProtocol.TAB_NOTIFICATION)}
         };
         for (String[] pair : fragmentTargets) {
             final String clsName = pair[0];
             final int defaultTab = Integer.parseInt(pair[1]);
             try {
                 Class<?> fragCls = cl.loadClass(clsName);
-                XposedHelpers.findAndHookMethod(
-                        fragCls,
-                        "onCreatePreferences",
-                        Bundle.class,
-                        String.class,
-                        new XC_MethodHook() {
-                            @Override
-                            protected void afterHookedMethod(MethodHookParam param) {
-                                MilinkSettingsEntryHelper.injectPreferenceEntry(
-                                        param.thisObject,
-                                        cl,
-                                        BridgeProtocol.PKG_TRADITIONAL,
-                                        defaultTab
-                                );
+                try {
+                    XposedHelpers.findAndHookMethod(
+                            fragCls,
+                            "onCreatePreferences",
+                            Bundle.class,
+                            String.class,
+                            new XC_MethodHook() {
+                                @Override
+                                protected void afterHookedMethod(MethodHookParam param) {
+                                    MilinkSettingsEntryHelper.injectPreferenceEntry(
+                                            param.thisObject,
+                                            cl,
+                                            BridgeProtocol.PKG_TRADITIONAL,
+                                            defaultTab,
+                                            FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true)
+                                    );
+                                }
                             }
-                        }
-                );
+                    );
+                } catch (Throwable ignored) {
+                }
+                try {
+                    XposedHelpers.findAndHookMethod(
+                            fragCls,
+                            "onResume",
+                            new XC_MethodHook() {
+                                @Override
+                                protected void afterHookedMethod(MethodHookParam param) {
+                                    MilinkSettingsEntryHelper.injectPreferenceEntry(
+                                            param.thisObject,
+                                            cl,
+                                            BridgeProtocol.PKG_TRADITIONAL,
+                                            defaultTab,
+                                            FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true)
+                                    );
+                                }
+                            }
+                    );
+                } catch (Throwable ignored) {
+                }
                 XposedBridge.log(TAG + "Hooked settings entry in " + clsName);
             } catch (Throwable ignored) {
             }
@@ -142,6 +167,9 @@ public class MilinkHook {
                     if (itemView == null) return;
 
                     itemView.setOnLongClickListener(v -> {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, true)) {
+                            return false;
+                        }
                         try {
                             // 1. 触发系统触觉震动反馈
                             v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS);

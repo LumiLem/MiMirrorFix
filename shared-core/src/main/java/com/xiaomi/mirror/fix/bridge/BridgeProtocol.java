@@ -95,6 +95,18 @@ public final class BridgeProtocol {
     }
 
     public static boolean launchControlCenter(Context context, String preferredPkg, int initialTab) {
+        if (context == null) return false;
+        if (preferredPkg != null && !preferredPkg.isEmpty()) {
+            try {
+                Intent direct = new Intent();
+                direct.setClassName(preferredPkg, UI_ACTIVITY_CLASS);
+                direct.putExtra(ACTION_EXTRA_INITIAL_TAB, initialTab);
+                direct.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                context.startActivity(direct);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
         String pkg = findInstalledModulePackage(context, preferredPkg);
         if (pkg == null) return false;
         try {

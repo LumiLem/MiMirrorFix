@@ -1,6 +1,7 @@
 package com.xiaomi.mirror.fix.libxposed;
 
 import android.os.Binder;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
@@ -36,6 +37,9 @@ public class SystemServerHooker {
             module.hook(moveMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                        return chain.proceed();
+                    }
                     List<Object> args = chain.getArgs();
                     int taskId = (Integer) args.get(0);
                     int displayId = (Integer) args.get(1);
@@ -80,10 +84,7 @@ public class SystemServerHooker {
 
             module.hook(enforceMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> {
-                    // 放行任务权限检查
-                    return null;
-                });
+                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true) ? null : chain.proceed());
 
             MainModule.log("Hooked ActivityTaskManagerService.enforceTaskPermission successfully.");
         } catch (Throwable t) {
@@ -103,7 +104,7 @@ public class SystemServerHooker {
                     m.setAccessible(true);
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> true);
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true) ? true : chain.proceed());
                     MainModule.log("Hooked ActivityTaskSupervisor." + m.getName() + " -> true");
                 }
             }
