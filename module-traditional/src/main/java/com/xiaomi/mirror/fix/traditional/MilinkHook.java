@@ -3,6 +3,7 @@ package com.xiaomi.mirror.fix.traditional;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.content.ContentProvider;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
@@ -12,6 +13,10 @@ import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.Button;
 import android.widget.Toast;
+
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.MilinkBridgeHandler;
+import com.xiaomi.mirror.fix.bridge.MilinkSettingsEntryHelper;
 
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -27,6 +32,74 @@ public class MilinkHook {
 
     public static void hook(ClassLoader cl) {
         hookDeviceItemLongClick(cl);
+        hookBridgeProviderCall();
+        hookSettingsEntries(cl);
+    }
+
+    private static void hookBridgeProviderCall() {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    ContentProvider.class,
+                    "call",
+                    String.class,
+                    String.class,
+                    Bundle.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            String method = (String) param.args[0];
+                            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                                Bundle handled = MilinkBridgeHandler.handleProviderCall(
+                                        (ContentProvider) param.thisObject,
+                                        method,
+                                        (String) param.args[1],
+                                        (Bundle) param.args[2]
+                                );
+                                if (handled != null) {
+                                    param.setResult(handled);
+                                }
+                            }
+                        }
+                    }
+            );
+            XposedBridge.log(TAG + "Hooked ContentProvider.call bridge in com.milink.service");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook ContentProvider.call in milink: " + t.getMessage());
+        }
+    }
+
+    private static void hookSettingsEntries(ClassLoader cl) {
+        String[][] fragmentTargets = new String[][]{
+                {"com.miui.circulate.world.ui.connectivitysettings.ConnectivityFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)},
+                {"com.miui.circulate.world.ui.connectivitysettings.Notification.SendFragment", String.valueOf(BridgeProtocol.TAB_NOTIFICATION)},
+                {"com.miui.circulate.world.ui.connectivitysettings.GeneralFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)}
+        };
+        for (String[] pair : fragmentTargets) {
+            final String clsName = pair[0];
+            final int defaultTab = Integer.parseInt(pair[1]);
+            try {
+                Class<?> fragCls = cl.loadClass(clsName);
+                XposedHelpers.findAndHookMethod(
+                        fragCls,
+                        "onCreatePreferences",
+                        Bundle.class,
+                        String.class,
+                        new XC_MethodHook() {
+                            @Override
+                            protected void afterHookedMethod(MethodHookParam param) {
+                                MilinkSettingsEntryHelper.injectPreferenceEntry(
+                                        param.thisObject,
+                                        cl,
+                                        BridgeProtocol.PKG_TRADITIONAL,
+                                        defaultTab
+                                );
+                            }
+                        }
+                );
+                XposedBridge.log(TAG + "Hooked settings entry in " + clsName);
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     /**

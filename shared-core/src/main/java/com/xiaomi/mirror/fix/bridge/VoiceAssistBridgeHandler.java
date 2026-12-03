@@ -1,0 +1,663 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.app.NotificationManager;
+import android.content.ComponentName;
+import android.content.ContentProvider;
+import android.content.Context;
+import android.os.Binder;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.InputStreamReader;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * 运行在 com.miui.voiceassist (超级小爱) 进程内的桥接服务端：
+ * 捕获 NotificationSubscriptionStore / NotificationForwardPermissionStore / DeviceService /
+ * ManageNotificationTool / NotificationForwardListener 实例，并提供可视化读/写与权限激活能力。
+ */
+public final class VoiceAssistBridgeHandler {
+
+    public static final String CLS_SUB_STORE = "com.aios.osbot.tools.notification.NotificationSubscriptionStore";
+    public static final String CLS_PERM_STORE = "com.aios.osbot.tools.notification.NotificationForwardPermissionStore";
+    public static final String CLS_MANAGE_TOOL = "com.aios.osbot.tools.notification.ManageNotificationTool";
+    public static final String CLS_LISTENER = "com.aios.osbot.im.service.notification.NotificationForwardListener";
+    public static final String CLS_DEVICE_SERVICE_IMPL = "fm.b";
+
+    private static volatile Object sSubscriptionStore;
+    private static volatile Object sPermissionStore;
+    private static volatile Object sDeviceService;
+    private static volatile Object sManageTool;
+    private static volatile Object sForwardListener;
+    private static volatile Context sAppContext;
+
+    private VoiceAssistBridgeHandler() {
+    }
+
+    public static void captureAppContext(Context context) {
+        if (context != null && sAppContext == null) {
+            sAppContext = context.getApplicationContext();
+        }
+    }
+
+    public static void onSubscriptionStoreCreated(Object store) {
+        if (store != null) sSubscriptionStore = store;
+    }
+
+    public static void onPermissionStoreCreated(Object store) {
+        if (store != null) sPermissionStore = store;
+    }
+
+    public static void onDeviceServiceCreated(Object service) {
+        if (service != null) sDeviceService = service;
+    }
+
+    public static void onManageToolCreated(Object tool, Object[] args) {
+        if (tool != null) sManageTool = tool;
+        if (args == null) return;
+        for (Object arg : args) {
+            if (arg == null) continue;
+            String cn = arg.getClass().getName();
+            if (CLS_SUB_STORE.equals(cn)) {
+                sSubscriptionStore = arg;
+            } else if (CLS_PERM_STORE.equals(cn)) {
+                sPermissionStore = arg;
+            } else if (arg instanceof Context && sAppContext == null) {
+                sAppContext = ((Context) arg).getApplicationContext();
+            } else if (hasMethod(arg.getClass(), "getDeviceList") && hasMethod(arg.getClass(), "getLocalDeviceId")) {
+                sDeviceService = arg;
+            }
+        }
+    }
+
+    public static void onForwardListenerCreated(Object listener) {
+        if (listener == null) return;
+        sForwardListener = listener;
+        for (Field f : listener.getClass().getDeclaredFields()) {
+            try {
+                f.setAccessible(true);
+                Object v = f.get(listener);
+                if (v == null) continue;
+                String cn = v.getClass().getName();
+                if (CLS_SUB_STORE.equals(cn)) {
+                    sSubscriptionStore = v;
+                } else if (hasMethod(v.getClass(), "getDeviceList") && hasMethod(v.getClass(), "getLocalDeviceId")) {
+                    sDeviceService = v;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static Bundle handleProviderCall(ContentProvider provider, String method, String arg, Bundle extras) {
+        if (!BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+            return null;
+        }
+        Context context = provider != null ? provider.getContext() : null;
+        if (context != null) captureAppContext(context);
+        if (!BridgeProtocol.isAuthorizedCaller(context)) {
+            return BridgeProtocol.errorBundle("unauthorized caller");
+        }
+        String action = extras != null ? extras.getString(BridgeProtocol.EXTRA_ACTION, "") : "";
+        String payloadStr = extras != null ? extras.getString(BridgeProtocol.EXTRA_PAYLOAD, "{}") : "{}";
+        try {
+            ensureResolvedFromHilt(context);
+            JSONObject payload = (payloadStr == null || payloadStr.trim().isEmpty())
+                    ? new JSONObject()
+                    : new JSONObject(payloadStr);
+            switch (action) {
+                case "ping":
+                    return BridgeProtocol.okBundle(handlePing(context).toString());
+                case "grant_nls":
+                    return BridgeProtocol.okBundle(handleGrantNls(context).toString());
+                case "list_devices":
+                    return BridgeProtocol.okBundle(handleListDevices(context).toString());
+                case "list_rules":
+                    return BridgeProtocol.okBundle(handleListRules(context).toString());
+                case "upsert_rule":
+                    return BridgeProtocol.okBundle(handleUpsertRule(context, payload).toString());
+                case "delete_rule":
+                    return BridgeProtocol.okBundle(handleDeleteRule(payload).toString());
+                case "clear_rules":
+                    return BridgeProtocol.okBundle(handleClearRules().toString());
+                default:
+                    return BridgeProtocol.errorBundle("unknown voiceassist action: " + action);
+            }
+        } catch (Throwable t) {
+            return BridgeProtocol.errorBundle(t.getClass().getSimpleName() + ": " + t.getMessage());
+        }
+    }
+
+    /**
+     * 若在冷启动瞬间构造函数 Hook 尚未全部触发，则安全扫描 VAApplication 的 Hilt SingletonC 字段中已缓存实例，
+     * 或主动实例化带 fs 参数的 Store（绝不盲目调用重型 Provider）。
+     */
+    private static void ensureResolvedFromHilt(Context context) {
+        if (context == null) return;
+        if (sSubscriptionStore != null && sPermissionStore != null && sDeviceService != null) return;
+        try {
+            Context app = context.getApplicationContext();
+            Method genComp = app.getClass().getMethod("generatedComponent");
+            genComp.setAccessible(true);
+            Object singletonC = genComp.invoke(app);
+            if (singletonC == null) return;
+
+            for (Field f : singletonC.getClass().getDeclaredFields()) {
+                try {
+                    f.setAccessible(true);
+                    Object fieldVal = f.get(singletonC);
+                    if (fieldVal == null) continue;
+                    // Hilt/Dagger DoubleCheck 持有 volatile Object instance 字段
+                    Object resolved = unwrapDaggerDoubleCheck(fieldVal);
+                    if (resolved == null) continue;
+                    String cn = resolved.getClass().getName();
+                    if (sSubscriptionStore == null && CLS_SUB_STORE.equals(cn)) {
+                        sSubscriptionStore = resolved;
+                    } else if (sPermissionStore == null && CLS_PERM_STORE.equals(cn)) {
+                        sPermissionStore = resolved;
+                    } else if (sManageTool == null && CLS_MANAGE_TOOL.equals(cn)) {
+                        sManageTool = resolved;
+                    } else if (sDeviceService == null && hasMethod(resolved.getClass(), "getDeviceList")
+                            && hasMethod(resolved.getClass(), "getLocalDeviceId")) {
+                        sDeviceService = resolved;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Object unwrapDaggerDoubleCheck(Object candidate) {
+        if (candidate == null) return null;
+        String cn = candidate.getClass().getName();
+        if (CLS_SUB_STORE.equals(cn) || CLS_PERM_STORE.equals(cn) || CLS_MANAGE_TOOL.equals(cn)) {
+            return candidate;
+        }
+        // Dagger DoubleCheck 类通常有两个字段: provider + instance(Object)
+        for (Field inner : candidate.getClass().getDeclaredFields()) {
+            if (inner.getType() == Object.class) {
+                try {
+                    inner.setAccessible(true);
+                    Object inst = inner.get(candidate);
+                    if (inst != null && !inst.getClass().getName().contains("UNINITIALIZED")) {
+                        return inst;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        return candidate;
+    }
+
+    private static JSONObject handlePing(Context context) throws Exception {
+        JSONObject res = new JSONObject();
+        res.put("alive", true);
+        res.put("packageName", context.getPackageName());
+        res.put("pid", android.os.Process.myPid());
+        res.put("sdkInt", Build.VERSION.SDK_INT);
+        res.put("hasStore", sSubscriptionStore != null);
+        res.put("hasPermissionStore", sPermissionStore != null);
+        res.put("hasDeviceService", sDeviceService != null);
+        res.put("hasManageTool", sManageTool != null);
+        res.put("hasListener", sForwardListener != null);
+        res.put("nlsGranted", isNlsGranted(context));
+
+        String localId = "";
+        if (sDeviceService != null) {
+            try {
+                Object v = sDeviceService.getClass().getMethod("getLocalDeviceId").invoke(sDeviceService);
+                if (v != null) localId = v.toString();
+            } catch (Throwable ignored) {
+            }
+        }
+        res.put("localDeviceId", localId);
+        res.put("localDeviceName", resolveLocalDeviceName(context));
+        return res;
+    }
+
+    private static JSONObject handleGrantNls(Context context) throws Exception {
+        JSONObject res = new JSONObject();
+        ComponentName cn = new ComponentName(context.getPackageName(), CLS_LISTENER);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (nm == null) {
+            res.put("granted", false);
+            res.put("error", "NotificationManager unavailable");
+            return res;
+        }
+        long token = Binder.clearCallingIdentity();
+        try {
+            Method setGranted = nm.getClass().getMethod("setNotificationListenerAccessGranted", ComponentName.class, boolean.class);
+            setGranted.invoke(nm, cn, true);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                NotificationListenerService.requestRebind(cn);
+            }
+        } catch (Throwable t) {
+            res.put("error", t.getMessage());
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+        res.put("granted", isNlsGranted(context));
+        return res;
+    }
+
+    private static boolean isNlsGranted(Context context) {
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return false;
+            ComponentName cn = new ComponentName(context.getPackageName(), CLS_LISTENER);
+            Method isGranted = nm.getClass().getMethod("isNotificationListenerAccessGranted", ComponentName.class);
+            Object result = isGranted.invoke(nm, cn);
+            return Boolean.TRUE.equals(result);
+        } catch (Throwable t) {
+            String flat = Settings.Secure.getString(context.getContentResolver(), "enabled_notification_listeners");
+            return flat != null && flat.contains(CLS_LISTENER);
+        }
+    }
+
+    private static JSONObject handleListDevices(Context context) throws Exception {
+        JSONObject out = new JSONObject();
+        JSONArray arr = new JSONArray();
+        if (sDeviceService == null) {
+            out.put("devices", arr);
+            out.put("warning", "deviceService 尚未初始化（可先唤醒一次超级小爱后再刷新）");
+            return out;
+        }
+        ClassLoader cl = context.getClassLoader();
+        Class<?> contCls = cl.loadClass("kotlin.coroutines.Continuation");
+        Class<?> emptyCtxCls = cl.loadClass("kotlin.coroutines.EmptyCoroutineContext");
+        final Object emptyCtx = emptyCtxCls.getField("INSTANCE").get(null);
+
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<Object> resultRef = new AtomicReference<>();
+
+        Object continuation = Proxy.newProxyInstance(cl, new Class<?>[]{contCls}, (proxy, method, args) -> {
+            String name = method.getName();
+            if ("getContext".equals(name)) {
+                return emptyCtx;
+            } else if ("resumeWith".equals(name) && args != null && args.length == 1) {
+                resultRef.set(args[0]);
+                latch.countDown();
+                return null;
+            }
+            return null;
+        });
+
+        Method getDeviceList = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+        if (getDeviceList == null) {
+            throw new NoSuchMethodException("getDeviceList(Continuation) not found");
+        }
+        Object syncOrSuspended = getDeviceList.invoke(sDeviceService, continuation);
+        // Kotlin suspend 函数同步返回实际结果（非 COROUTINE_SUSPENDED 哨兵）时直接取用
+        boolean isSuspended = syncOrSuspended != null && "COROUTINE_SUSPENDED".equals(syncOrSuspended.toString());
+        Object listObj;
+        if (!isSuspended && syncOrSuspended instanceof List) {
+            listObj = syncOrSuspended;
+        } else {
+            boolean done = latch.await(6, TimeUnit.SECONDS);
+            if (!done) {
+                throw new IllegalStateException("getDeviceList timed out");
+            }
+            listObj = resultRef.get();
+        }
+
+        if (listObj != null && listObj.getClass().getName().endsWith("Failure")) {
+            throw new IllegalStateException("getDeviceList failed: " + listObj);
+        }
+
+        if (listObj instanceof List) {
+            for (Object dev : (List<?>) listObj) {
+                if (dev == null) continue;
+                JSONObject d = new JSONObject();
+                String id = callString(dev, "getDeviceId");
+                String name = callString(dev, "getName");
+                String source = callString(dev, "getSource");
+                String continuityId = callString(dev, "getContinuityId");
+                boolean current = callBool(dev, "isCurrentDevice");
+                boolean online = callBool(dev, "isOnline");
+                boolean mitalkOnline = false;
+                boolean continuityReachable = false;
+                Object status = callObj(dev, "getStatus");
+                if (status != null) {
+                    mitalkOnline = callBool(status, "getMitalkOnline");
+                    continuityReachable = callBool(status, "getContinuityReachable");
+                    if (!online) online = callBool(status, "isOnline");
+                }
+                boolean granted = false;
+                if (sPermissionStore != null && !id.isEmpty()) {
+                    try {
+                        Method m = sPermissionStore.getClass().getMethod("isGranted", String.class);
+                        granted = Boolean.TRUE.equals(m.invoke(sPermissionStore, id));
+                    } catch (Throwable ignored) {
+                    }
+                }
+                d.put("deviceId", id);
+                d.put("name", name);
+                d.put("source", source);
+                d.put("continuityId", continuityId);
+                d.put("isCurrentDevice", current);
+                d.put("isOnline", online);
+                d.put("mitalkOnline", mitalkOnline);
+                d.put("continuityReachable", continuityReachable);
+                d.put("permissionGranted", granted);
+                arr.put(d);
+            }
+        }
+        out.put("devices", arr);
+        return out;
+    }
+
+    private static JSONObject handleListRules(Context context) throws Exception {
+        JSONObject out = new JSONObject();
+        JSONArray rulesArr = new JSONArray();
+        if (sSubscriptionStore != null) {
+            Method getAll = sSubscriptionStore.getClass().getMethod("getAllRules");
+            Object rules = getAll.invoke(sSubscriptionStore);
+            if (rules instanceof List) {
+                for (Object rule : (List<?>) rules) {
+                    if (rule == null) continue;
+                    rulesArr.put(serializeRule(rule));
+                }
+            }
+            out.put("source", "store");
+        } else {
+            // 磁盘直读兜底
+            File file = findJsonFile(context, "notification-subscriptions.json");
+            if (file != null && file.exists()) {
+                String content = readFileUtf8(file);
+                if (!content.trim().isEmpty()) {
+                    rulesArr = new JSONArray(content);
+                }
+            }
+            out.put("source", "disk_fallback");
+        }
+        out.put("rules", rulesArr);
+
+        JSONObject permMap = new JSONObject();
+        if (sPermissionStore != null) {
+            Method getAll = sPermissionStore.getClass().getMethod("getAll");
+            Object map = getAll.invoke(sPermissionStore);
+            if (map instanceof Map) {
+                for (Map.Entry<?, ?> entry : ((Map<?, ?>) map).entrySet()) {
+                    if (entry.getKey() == null || entry.getValue() == null) continue;
+                    JSONObject pObj = new JSONObject();
+                    pObj.put("deviceName", callString(entry.getValue(), "getDeviceName"));
+                    pObj.put("granted", callBool(entry.getValue(), "getGranted"));
+                    permMap.put(entry.getKey().toString(), pObj);
+                }
+            }
+        } else {
+            File file = findJsonFile(context, "notification-forward-permissions.json");
+            if (file != null && file.exists()) {
+                String content = readFileUtf8(file);
+                if (!content.trim().isEmpty()) {
+                    permMap = new JSONObject(content);
+                }
+            }
+        }
+        out.put("permissions", permMap);
+        return out;
+    }
+
+    private static JSONObject handleUpsertRule(Context context, JSONObject payload) throws Exception {
+        ensureStoreAvailable();
+        ClassLoader cl = context.getClassLoader();
+
+        String sourceId = payload.optString("sourceDeviceId", "");
+        String sourceName = payload.optString("sourceDeviceName", resolveLocalDeviceName(context));
+        if (sourceId.isEmpty() && sDeviceService != null) {
+            sourceId = String.valueOf(sDeviceService.getClass().getMethod("getLocalDeviceId").invoke(sDeviceService));
+        }
+        if (sourceId.isEmpty()) {
+            throw new IllegalStateException("未获取到本机设备 ID，请确认设备互联与小爱连接服务已初始化");
+        }
+
+        String targetId = payload.getString("targetDeviceId");
+        String targetName = payload.optString("targetDeviceName", targetId);
+        String ruleText = payload.optString("ruleText", "自定义通知转发规则");
+
+        Class<?> deviceRefCls = cl.loadClass("com.aios.osbot.tools.notification.DeviceRef");
+        Constructor<?> deviceRefCtor = deviceRefCls.getConstructor(String.class, String.class);
+        Object sourceRef = deviceRefCtor.newInstance(sourceId, sourceName);
+        Object targetRef = deviceRefCtor.newInstance(targetId, targetName);
+
+        // 先授予目标设备转发授权
+        if (sPermissionStore != null) {
+            Method grant = sPermissionStore.getClass().getMethod("grant", deviceRefCls);
+            grant.invoke(sPermissionStore, targetRef);
+        }
+
+        // 构造 NotificationRuleFilter(List<AndGroup>, String ruleText)
+        Class<?> condCls = cl.loadClass("com.aios.osbot.tools.notification.Condition");
+        Constructor<?> condCtor = condCls.getConstructor(String.class, String.class, String.class);
+        Class<?> andGroupCls = cl.loadClass("com.aios.osbot.tools.notification.AndGroup");
+        Constructor<?> andGroupCtor = andGroupCls.getConstructor(List.class);
+        Class<?> filterCls = cl.loadClass("com.aios.osbot.tools.notification.NotificationRuleFilter");
+        Constructor<?> filterCtor = filterCls.getConstructor(List.class, String.class);
+
+        List<Object> andGroupObjects = new ArrayList<>();
+        JSONArray groupsArr = payload.optJSONArray("andGroups");
+        if (groupsArr != null) {
+            for (int g = 0; g < groupsArr.length(); g++) {
+                JSONObject groupJson = groupsArr.getJSONObject(g);
+                JSONArray branchesArr = groupJson.optJSONArray("branches");
+                List<List<Object>> branchList = new ArrayList<>();
+                if (branchesArr != null) {
+                    for (int b = 0; b < branchesArr.length(); b++) {
+                        JSONArray condArr = branchesArr.getJSONArray(b);
+                        List<Object> condList = new ArrayList<>();
+                        for (int c = 0; c < condArr.length(); c++) {
+                            JSONObject cj = condArr.getJSONObject(c);
+                            condList.add(condCtor.newInstance(
+                                    cj.getString("field"),
+                                    cj.getString("op"),
+                                    cj.getString("value")
+                            ));
+                        }
+                        if (!condList.isEmpty()) {
+                            branchList.add(condList);
+                        }
+                    }
+                }
+                if (!branchList.isEmpty()) {
+                    andGroupObjects.add(andGroupCtor.newInstance(branchList));
+                }
+            }
+        }
+
+        Object filterObj = filterCtor.newInstance(andGroupObjects, ruleText);
+        Method setRule = sSubscriptionStore.getClass().getMethod("setRule", deviceRefCls, deviceRefCls, filterCls);
+        String ruleId = String.valueOf(setRule.invoke(sSubscriptionStore, sourceRef, targetRef, filterObj));
+
+        // 顺手确保 NotificationForwardListener 通知监听权限已就绪
+        boolean nlsGranted = isNlsGranted(context);
+        if (!nlsGranted) {
+            handleGrantNls(context);
+            nlsGranted = isNlsGranted(context);
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("ruleId", ruleId);
+        out.put("nlsGranted", nlsGranted);
+        return out;
+    }
+
+    private static JSONObject handleDeleteRule(JSONObject payload) throws Exception {
+        ensureStoreAvailable();
+        String ruleId = payload.optString("ruleId", "");
+        boolean deleted;
+        if (!ruleId.isEmpty()) {
+            Method removeRule = sSubscriptionStore.getClass().getMethod("removeRule", String.class);
+            deleted = Boolean.TRUE.equals(removeRule.invoke(sSubscriptionStore, ruleId));
+        } else {
+            String src = payload.getString("sourceDeviceId");
+            String dst = payload.getString("targetDeviceId");
+            Method deleteByTarget = sSubscriptionStore.getClass().getMethod("deleteByTarget", String.class, String.class);
+            deleted = Boolean.TRUE.equals(deleteByTarget.invoke(sSubscriptionStore, src, dst));
+        }
+        String revokeTargetId = payload.optString("revokeTargetId", "");
+        if (!revokeTargetId.isEmpty() && sPermissionStore != null) {
+            Method revoke = sPermissionStore.getClass().getMethod("revoke", String.class);
+            revoke.invoke(sPermissionStore, revokeTargetId);
+        }
+        JSONObject out = new JSONObject();
+        out.put("deleted", deleted);
+        return out;
+    }
+
+    private static JSONObject handleClearRules() throws Exception {
+        ensureStoreAvailable();
+        sSubscriptionStore.getClass().getMethod("clearAll").invoke(sSubscriptionStore);
+        JSONObject out = new JSONObject();
+        out.put("cleared", true);
+        return out;
+    }
+
+    private static void ensureStoreAvailable() {
+        if (sSubscriptionStore == null) {
+            throw new IllegalStateException("NotificationSubscriptionStore 尚未加载，请先打开/唤醒一次超级小爱或稍后重试");
+        }
+    }
+
+    private static JSONObject serializeRule(Object rule) throws Exception {
+        JSONObject obj = new JSONObject();
+        obj.put("ruleId", callString(rule, "getRuleId"));
+        obj.put("status", callString(rule, "getStatus"));
+        Object src = callObj(rule, "getSource");
+        if (src != null) {
+            JSONObject s = new JSONObject();
+            s.put("deviceId", callString(src, "getDeviceId"));
+            s.put("deviceName", callString(src, "getDeviceName"));
+            obj.put("source", s);
+        }
+        Object dst = callObj(rule, "getTarget");
+        if (dst != null) {
+            JSONObject t = new JSONObject();
+            t.put("deviceId", callString(dst, "getDeviceId"));
+            t.put("deviceName", callString(dst, "getDeviceName"));
+            obj.put("target", t);
+        }
+        Object filter = callObj(rule, "getFilter");
+        if (filter != null) {
+            JSONObject fj = new JSONObject();
+            fj.put("ruleText", callString(filter, "getRuleText"));
+            JSONArray groupsArr = new JSONArray();
+            Object groups = callObj(filter, "getAndGroups");
+            if (groups instanceof List) {
+                for (Object g : (List<?>) groups) {
+                    if (g == null) continue;
+                    JSONObject gj = new JSONObject();
+                    JSONArray branchesArr = new JSONArray();
+                    Object branches = callObj(g, "getBranches");
+                    if (branches instanceof List) {
+                        for (Object branch : (List<?>) branches) {
+                            if (!(branch instanceof List)) continue;
+                            JSONArray condsArr = new JSONArray();
+                            for (Object c : (List<?>) branch) {
+                                if (c == null) continue;
+                                JSONObject cj = new JSONObject();
+                                cj.put("field", callString(c, "getField"));
+                                cj.put("op", callString(c, "getOp"));
+                                cj.put("value", callString(c, "getValue"));
+                                condsArr.put(cj);
+                            }
+                            branchesArr.put(condsArr);
+                        }
+                    }
+                    gj.put("branches", branchesArr);
+                    groupsArr.put(gj);
+                }
+            }
+            fj.put("andGroups", groupsArr);
+            obj.put("filter", fj);
+        }
+        return obj;
+    }
+
+    private static String resolveLocalDeviceName(Context context) {
+        try {
+            String market = Settings.Global.getString(context.getContentResolver(), "device_name");
+            if (market != null && !market.isEmpty()) return market;
+        } catch (Throwable ignored) {
+        }
+        return Build.MODEL;
+    }
+
+    private static File findJsonFile(Context context, String fileName) {
+        if (context == null) return null;
+        File[] candidates = new File[]{
+                new File(context.getFilesDir(), fileName),
+                new File(context.getFilesDir(), "osbot/" + fileName)
+        };
+        for (File f : candidates) {
+            if (f.exists()) return f;
+        }
+        return candidates[0];
+    }
+
+    private static String readFileUtf8(File file) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static boolean hasMethod(Class<?> cls, String name) {
+        for (Method m : cls.getMethods()) {
+            if (name.equals(m.getName())) return true;
+        }
+        return false;
+    }
+
+    private static Method findMethodByName(Class<?> cls, String name, int paramCount) {
+        for (Method m : cls.getMethods()) {
+            if (name.equals(m.getName()) && m.getParameterTypes().length == paramCount) {
+                m.setAccessible(true);
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static Object callObj(Object target, String method) {
+        try {
+            Method m = target.getClass().getMethod(method);
+            m.setAccessible(true);
+            return m.invoke(target);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static String callString(Object target, String method) {
+        Object v = callObj(target, method);
+        return v != null ? v.toString() : "";
+    }
+
+    private static boolean callBool(Object target, String method) {
+        Object v = callObj(target, method);
+        return Boolean.TRUE.equals(v);
+    }
+}

@@ -1,0 +1,385 @@
+package com.xiaomi.mirror.fix.ui
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Bundle
+import android.provider.Settings
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+
+class BridgeClient(private val context: Context) {
+
+    data class BridgeResult(
+        val ok: Boolean,
+        val data: JSONObject = JSONObject(),
+        val error: String = ""
+    )
+
+    private val connectivityMeta = listOf(
+        Triple("share_notification", "跨设备通知开关 (传统/Lyra)", "同步通知到已登录同账号的平板与电脑 (pref_key_connectivity_share_notification_state)"),
+        Triple("connection_service", "互联服务总开关", "HyperOS 跨设备互联基础发现与连接总控 (connection_service)"),
+        Triple("share_launcher", "妙享桌面开关", "允许在平板/电脑打开手机应用窗口或镜像桌面 (share_launcher)"),
+        Triple("share_clipboard", "跨设备剪贴板开关", "同账号设备间无缝同步文本与图片剪贴板 (share_clipboard)"),
+        Triple("share_camera", "跨设备相机开关", "将手机摄像头共享给平板或电脑作为协同相机 (share_camera)"),
+        Triple("relay_app", "应用接力开关", "在靠近的设备间接续当前运行的应用会话 (relay_app)"),
+        Triple("share_file", "跨设备文件开关", "允许通过设备互联快速互传或跨端访问文件 (share_file)"),
+        Triple("corp_network", "通信共享开关", "允许平板/电脑自动连接并共享本机蜂窝移动网络 (corp_network)"),
+        Triple("corp_network_auto_share", "通信共享自动连接", "同账号靠近时免确认自动接入移动网络共享 (corp_network_auto_share)"),
+        Triple("corp_phone", "跨设备通话开关", "支持在平板/电脑上接听或回拨手机来电 (corp_phone)")
+    )
+
+    suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
+        callProviderList(BridgeProtocol.MILINK_AUTHORITIES, action, payload)
+
+    suspend fun callVoiceAssist(action: String, payload: JSONObject = JSONObject()): BridgeResult =
+        callProviderList(BridgeProtocol.VOICEASSIST_AUTHORITIES, action, payload)
+
+    suspend fun callMirror(action: String, payload: JSONObject = JSONObject()): BridgeResult =
+        callProviderList(BridgeProtocol.MIRROR_AUTHORITIES, action, payload)
+
+    suspend fun fetchMirrorStatus(): MirrorStatus = withContext(Dispatchers.IO) {
+        val ping = callMirror("ping")
+        if (!ping.ok) {
+            return@withContext MirrorStatus(alive = false, error = ping.error)
+        }
+        MirrorStatus(
+            alive = true,
+            pid = ping.data.optInt("pid", 0),
+            sdkInt = ping.data.optInt("sdkInt", 0)
+        )
+    }
+
+    private suspend fun callProviderList(
+        authorities: Array<String>,
+        action: String,
+        payload: JSONObject
+    ): BridgeResult = withContext(Dispatchers.IO) {
+        val extras = Bundle().apply {
+            putString(BridgeProtocol.EXTRA_ACTION, action)
+            putString(BridgeProtocol.EXTRA_PAYLOAD, payload.toString())
+        }
+        var lastError = "未找到可用的 Hook Bridge（请确认在 LSPosed 中已启用模块并勾选对应作用域后重启目标应用）"
+        for (auth in authorities) {
+            try {
+                val res = context.contentResolver.call(
+                    Uri.parse("content://$auth"),
+                    BridgeProtocol.CALL_METHOD_BRIDGE,
+                    null,
+                    extras
+                )
+                if (res != null && res.containsKey(BridgeProtocol.EXTRA_OK)) {
+                    val ok = res.getBoolean(BridgeProtocol.EXTRA_OK, false)
+                    return@withContext if (ok) {
+                        val jsonStr = res.getString(BridgeProtocol.EXTRA_DATA, "{}")
+                        BridgeResult(ok = true, data = JSONObject(jsonStr))
+                    } else {
+                        BridgeResult(
+                            ok = false,
+                            error = res.getString(BridgeProtocol.EXTRA_ERROR, "桥接调用失败")
+                        )
+                    }
+                }
+            } catch (t: Throwable) {
+                lastError = "${t.javaClass.simpleName}: ${t.message}"
+            }
+        }
+        BridgeResult(ok = false, error = lastError)
+    }
+
+    suspend fun fetchMilinkSnapshot(): MilinkStatusSnapshot = withContext(Dispatchers.IO) {
+        val ping = callMilink("ping")
+        if (!ping.ok) {
+            return@withContext MilinkStatusSnapshot(alive = false, error = ping.error)
+        }
+        val pid = ping.data.optInt("pid", 0)
+        val sdkInt = ping.data.optInt("sdkInt", 0)
+
+        val settingsRes = callMilink("get_all_settings")
+        if (!settingsRes.ok) {
+            return@withContext MilinkStatusSnapshot(
+                alive = true,
+                pid = pid,
+                sdkInt = sdkInt,
+                error = settingsRes.error
+            )
+        }
+        val root = settingsRes.data
+        val connJson = root.optJSONObject("connectivity") ?: JSONObject()
+        val connectivityList = connectivityMeta.map { (key, title, desc) ->
+            val obj = connJson.optJSONObject(key)
+            val success = obj?.optBoolean("success", false) ?: false
+            val rawMsg = obj?.optString("raw", "") ?: ""
+            val secureVal = obj?.optInt("secureValue", -1) ?: -1
+            val parsedVal = when {
+                obj?.has("value") == true -> obj.optString("value").let { it == "true" || it == "1" }
+                rawMsg.contains("\"value\":true") -> true
+                rawMsg.contains("\"value\":false") -> false
+                secureVal == 1 -> true
+                else -> false
+            }
+            val category = when (key) {
+                "share_notification", "connection_service" -> "核心状态"
+                "share_launcher", "share_clipboard", "share_camera", "relay_app", "share_file" -> "跨端协同能力"
+                else -> "通信共享"
+            }
+            ConnectivitySwitchState(
+                key = key,
+                title = title,
+                summary = desc,
+                category = category,
+                checked = parsedVal,
+                supported = success || secureVal >= 0,
+                secureValue = secureVal,
+                rawMessage = rawMsg
+            )
+        }
+
+        val castJson = root.optJSONObject("cast") ?: JSONObject()
+        val castList = listOf(
+            "screen_projection" to ("电视投屏开关" to "查看或结束当前正在进行的电视投屏"),
+            "private_projection" to ("隐私投屏开关" to "投屏时隐藏通知与来电悬浮弹窗")
+        ).map { (k, meta) ->
+            val obj = castJson.optJSONObject(k)
+            val raw = obj?.optString("raw", "") ?: ""
+            val active = obj?.optString("value")?.let { it == "true" || it == "1" }
+                ?: raw.contains("\"value\":true")
+            CastSettingState(k, meta.first, meta.second, active, raw)
+        }
+
+        val posObj = root.optJSONObject("desktopPosition")
+        val posRaw = posObj?.optString("raw", "") ?: ""
+        val posVal = when {
+            posObj?.has("value") == true -> posObj.optString("value")
+            posRaw.contains("left", ignoreCase = true) -> "left"
+            posRaw.contains("right", ignoreCase = true) -> "right"
+            else -> "unknown"
+        }
+
+        val deskDevicesRaw = root.optJSONObject("desktopDevices")?.optString("raw", "") ?: ""
+        val unlockRaw = root.optJSONObject("unlockDevices")?.optString("raw", "") ?: ""
+
+        MilinkStatusSnapshot(
+            alive = true,
+            pid = pid,
+            sdkInt = sdkInt,
+            connectivity = connectivityList,
+            castSettings = castList,
+            desktopPosition = posVal,
+            desktopPositionSupported = posObj?.optBoolean("success", false) ?: false,
+            desktopDevicesRaw = deskDevicesRaw,
+            unlockDevicesRaw = unlockRaw,
+            lyraUserSetCrossNotify = root.optInt("lyraUserSetCrossNotify", -1)
+        )
+    }
+
+    suspend fun fetchVoiceAssistState(): Pair<VoiceAssistStatus, Pair<List<RemoteDeviceInfo>, List<ForwardRuleInfo>>> =
+        withContext(Dispatchers.IO) {
+            val ping = callVoiceAssist("ping")
+            if (!ping.ok) {
+                return@withContext Triple(
+                    VoiceAssistStatus(alive = false, error = ping.error),
+                    emptyList<RemoteDeviceInfo>(),
+                    emptyList<ForwardRuleInfo>()
+                ).let { it.first to (it.second to it.third) }
+            }
+            val d = ping.data
+            val status = VoiceAssistStatus(
+                alive = true,
+                pid = d.optInt("pid", 0),
+                hasStore = d.optBoolean("hasStore", false),
+                hasPermissionStore = d.optBoolean("hasPermissionStore", false),
+                hasDeviceService = d.optBoolean("hasDeviceService", false),
+                hasManageTool = d.optBoolean("hasManageTool", false),
+                hasListener = d.optBoolean("hasListener", false),
+                nlsGranted = d.optBoolean("nlsGranted", false),
+                localDeviceId = d.optString("localDeviceId", ""),
+                localDeviceName = d.optString("localDeviceName", "")
+            )
+
+            val devices = mutableListOf<RemoteDeviceInfo>()
+            val devRes = callVoiceAssist("list_devices")
+            if (devRes.ok) {
+                val arr = devRes.data.optJSONArray("devices") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    devices.add(
+                        RemoteDeviceInfo(
+                            deviceId = obj.optString("deviceId"),
+                            name = obj.optString("name"),
+                            source = obj.optString("source"),
+                            continuityId = obj.optString("continuityId"),
+                            isCurrentDevice = obj.optBoolean("isCurrentDevice", false),
+                            isOnline = obj.optBoolean("isOnline", false),
+                            mitalkOnline = obj.optBoolean("mitalkOnline", false),
+                            continuityReachable = obj.optBoolean("continuityReachable", false),
+                            permissionGranted = obj.optBoolean("permissionGranted", false)
+                        )
+                    )
+                }
+            }
+
+            val rules = mutableListOf<ForwardRuleInfo>()
+            val ruleRes = callVoiceAssist("list_rules")
+            if (ruleRes.ok) {
+                val arr = ruleRes.data.optJSONArray("rules") ?: JSONArray()
+                for (i in 0 until arr.length()) {
+                    val r = arr.optJSONObject(i) ?: continue
+                    val src = r.optJSONObject("source")
+                    val dst = r.optJSONObject("target")
+                    val flt = r.optJSONObject("filter")
+                    val gArr = flt?.optJSONArray("andGroups") ?: JSONArray()
+                    val groups = mutableListOf<AndGroupModel>()
+                    for (gi in 0 until gArr.length()) {
+                        val gObj = gArr.optJSONObject(gi) ?: continue
+                        val bArr = gObj.optJSONArray("branches") ?: JSONArray()
+                        val branches = mutableListOf<List<ConditionModel>>()
+                        for (bi in 0 until bArr.length()) {
+                            val cArr = bArr.optJSONArray(bi) ?: continue
+                            val conds = mutableListOf<ConditionModel>()
+                            for (ci in 0 until cArr.length()) {
+                                val cObj = cArr.optJSONObject(ci) ?: continue
+                                conds.add(
+                                    ConditionModel(
+                                        field = cObj.optString("field"),
+                                        op = cObj.optString("op"),
+                                        value = cObj.optString("value")
+                                    )
+                                )
+                            }
+                            if (conds.isNotEmpty()) branches.add(conds)
+                        }
+                        if (branches.isNotEmpty()) groups.add(AndGroupModel(branches))
+                    }
+                    rules.add(
+                        ForwardRuleInfo(
+                            ruleId = r.optString("ruleId"),
+                            status = r.optString("status", "active"),
+                            sourceId = src?.optString("deviceId", "") ?: "",
+                            sourceName = src?.optString("deviceName", "") ?: "",
+                            targetId = dst?.optString("deviceId", "") ?: "",
+                            targetName = dst?.optString("deviceName", "") ?: "",
+                            ruleText = flt?.optString("ruleText", "") ?: "",
+                            andGroups = groups
+                        )
+                    )
+                }
+            }
+            status to (devices to rules)
+        }
+
+    suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val list = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        list.asSequence()
+            .filter { it.packageName !in PresetAppCatalog.blockedPackages }
+            .filter {
+                val isSys = (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                !isSys || it.packageName in PresetAppCatalog.defaultImPackages ||
+                    it.packageName in PresetAppCatalog.defaultIslandPackages ||
+                    it.packageName == PresetAppCatalog.SMS_PACKAGE
+            }
+            .map {
+                val label = try {
+                    it.loadLabel(pm).toString()
+                } catch (_: Throwable) {
+                    it.packageName
+                }
+                val isSys = (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                InstalledAppInfo(it.packageName, label, isSys)
+            }
+            .sortedWith(
+                compareByDescending<InstalledAppInfo> {
+                    it.packageName in PresetAppCatalog.defaultImPackages ||
+                        it.packageName in PresetAppCatalog.defaultIslandPackages ||
+                        it.packageName == PresetAppCatalog.SMS_PACKAGE
+                }.thenBy { it.label.lowercase() }
+            )
+            .toList()
+    }
+
+    fun isPackageInstalled(pkg: String): Boolean {
+        return try {
+            context.packageManager.getPackageInfo(pkg, 0)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun isLauncherIconVisible(): Boolean {
+        val state = context.packageManager.getComponentEnabledSetting(
+            ComponentName(context.packageName, BridgeProtocol.LAUNCHER_ALIAS_CLASS)
+        )
+        return state != PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+    }
+
+    fun setLauncherIconVisible(visible: Boolean) {
+        val newState = if (visible) {
+            PackageManager.COMPONENT_ENABLED_STATE_ENABLED
+        } else {
+            PackageManager.COMPONENT_ENABLED_STATE_DISABLED
+        }
+        context.packageManager.setComponentEnabledSetting(
+            ComponentName(context.packageName, BridgeProtocol.LAUNCHER_ALIAS_CLASS),
+            newState,
+            PackageManager.DONT_KILL_APP
+        )
+    }
+
+    fun openSystemNotificationListenerSettings() {
+        try {
+            val intent = Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun openMilinkSettingsPage() {
+        try {
+            val launch = Intent().apply {
+                setClassName(
+                    BridgeProtocol.MILINK_PACKAGE,
+                    "com.miui.circulate.world.ui.connectivitysettings.ConnectivityActivity"
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(launch)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun openAppDetailsSettings(pkg: String) {
+        try {
+            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+                data = Uri.fromParts("package", pkg, null)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (_: Throwable) {
+        }
+    }
+
+    fun getModuleVersionLabel(): String {
+        return try {
+            val info = context.packageManager.getPackageInfo(context.packageName, 0)
+            val code = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P) {
+                info.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                info.versionCode.toLong()
+            }
+            "v${info.versionName ?: "2.0"} ($code)"
+        } catch (_: Throwable) {
+            "v2.0"
+        }
+    }
+}

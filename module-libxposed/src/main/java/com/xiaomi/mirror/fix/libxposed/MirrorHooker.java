@@ -1,9 +1,13 @@
 package com.xiaomi.mirror.fix.libxposed;
 
 import android.content.ComponentName;
+import android.content.ContentProvider;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.os.Bundle;
 import android.os.Handler;
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
 import io.github.libxposed.api.XposedInterface;
 import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Method;
@@ -13,10 +17,38 @@ import java.util.List;
 public class MirrorHooker {
 
     public static void hook(XposedModule module, ClassLoader cl) {
+        hookBridgeProviderCall(module);
         hookLockPasswordCheck(module, cl);
         hookTransitionReadyState(module, cl);
         hookSupportSubScreen(module, cl);
         hookForegroundInfoCompat(module, cl);
+    }
+
+    private static void hookBridgeProviderCall(XposedModule module) {
+        try {
+            Method callMethod = ContentProvider.class.getDeclaredMethod(
+                    "call", String.class, String.class, Bundle.class
+            );
+            callMethod.setAccessible(true);
+            module.hook(callMethod)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        String method = (String) chain.getArgs().get(0);
+                        if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                            ContentProvider provider = (ContentProvider) chain.getThisObject();
+                            String arg = (String) chain.getArgs().get(1);
+                            Bundle extras = (Bundle) chain.getArgs().get(2);
+                            Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
+                            if (handled != null) {
+                                return handled;
+                            }
+                        }
+                        return chain.proceed();
+                    });
+            MainModule.log("Hooked ContentProvider.call bridge in com.xiaomi.mirror");
+        } catch (Throwable t) {
+            MainModule.log("Failed to hook ContentProvider.call in mirror: " + t.getMessage());
+        }
     }
 
     /**

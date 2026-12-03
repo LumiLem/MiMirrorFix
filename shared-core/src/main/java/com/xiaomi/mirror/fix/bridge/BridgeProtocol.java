@@ -1,0 +1,125 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.os.Binder;
+import android.os.Bundle;
+
+/**
+ * 宿主进程与 MiMirrorFix UI 进程之间的跨进程桥接协议与权限校验工具。
+ * 保持纯 Android SDK + org.json 实现，避免在宿主进程引入 Compose/Kotlin/AndroidX 依赖。
+ */
+public final class BridgeProtocol {
+
+    public static final String CALL_METHOD_BRIDGE = "com.xiaomi.mirror.fix.BRIDGE_CALL";
+
+    public static final String EXTRA_ACTION = "action";
+    public static final String EXTRA_PAYLOAD = "payload";
+    public static final String EXTRA_OK = "ok";
+    public static final String EXTRA_DATA = "data";
+    public static final String EXTRA_ERROR = "error";
+
+    public static final String ACTION_EXTRA_INITIAL_TAB = "initial_tab";
+    public static final int TAB_NOTIFICATION = 0;
+    public static final int TAB_INTERCONNECT = 1;
+    public static final int TAB_MODULE = 2;
+
+    public static final String PKG_LIBXPOSED = "com.xiaomi.mirror.fix.libxposed";
+    public static final String PKG_TRADITIONAL = "com.xiaomi.mirror.fix.traditional";
+    public static final String UI_ACTIVITY_CLASS = "com.xiaomi.mirror.fix.ui.MainActivity";
+    public static final String LAUNCHER_ALIAS_CLASS = "com.xiaomi.mirror.fix.LauncherAlias";
+
+    public static final String MILINK_PACKAGE = "com.milink.service";
+    public static final String VOICEASSIST_PACKAGE = "com.miui.voiceassist";
+    public static final String MIRROR_PACKAGE = "com.xiaomi.mirror";
+
+    public static final String[] MILINK_AUTHORITIES = new String[]{
+            "com.milink.data.SettingSearchProvider",
+            "com.milink.service.mirrorservice"
+    };
+
+    public static final String[] VOICEASSIST_AUTHORITIES = new String[]{
+            "com.xiaomi.SpeechProvider.search.VaSettingsSearchProvider",
+            "com.miui.voiceassist.DeviceInfoProvider"
+    };
+
+    public static final String[] MIRROR_AUTHORITIES = new String[]{
+            "com.xiaomi.mirror.apps.fileprovider",
+            "com.xiaomi.mirror.callprovider"
+    };
+
+    private BridgeProtocol() {
+    }
+
+    /**
+     * 严格校验跨进程调用方是否为 MiMirrorFix 自身应用，防止任意第三方应用越权访问系统开关或小爱工具。
+     */
+    public static boolean isAuthorizedCaller(Context context) {
+        if (context == null) return false;
+        int callingUid = Binder.getCallingUid();
+        if (callingUid == android.os.Process.myUid()) {
+            return true;
+        }
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm == null) return false;
+            String[] packages = pm.getPackagesForUid(callingUid);
+            if (packages == null) return false;
+            for (String pkg : packages) {
+                if (PKG_LIBXPOSED.equals(pkg) || PKG_TRADITIONAL.equals(pkg)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    public static String findInstalledModulePackage(Context context, String preferredPkg) {
+        if (context == null) return null;
+        PackageManager pm = context.getPackageManager();
+        if (pm == null) return null;
+        String[] candidates = preferredPkg != null
+                ? new String[]{preferredPkg, PKG_LIBXPOSED, PKG_TRADITIONAL}
+                : new String[]{PKG_LIBXPOSED, PKG_TRADITIONAL};
+        for (String pkg : candidates) {
+            if (pkg == null) continue;
+            try {
+                pm.getPackageInfo(pkg, 0);
+                return pkg;
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    public static boolean launchControlCenter(Context context, String preferredPkg, int initialTab) {
+        String pkg = findInstalledModulePackage(context, preferredPkg);
+        if (pkg == null) return false;
+        try {
+            Intent intent = new Intent();
+            intent.setClassName(pkg, UI_ACTIVITY_CLASS);
+            intent.putExtra(ACTION_EXTRA_INITIAL_TAB, initialTab);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static Bundle okBundle(String jsonData) {
+        Bundle b = new Bundle();
+        b.putBoolean(EXTRA_OK, true);
+        b.putString(EXTRA_DATA, jsonData != null ? jsonData : "{}");
+        return b;
+    }
+
+    public static Bundle errorBundle(String message) {
+        Bundle b = new Bundle();
+        b.putBoolean(EXTRA_OK, false);
+        b.putString(EXTRA_ERROR, message != null ? message : "unknown error");
+        return b;
+    }
+}

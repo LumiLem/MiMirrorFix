@@ -1,9 +1,14 @@
 package com.xiaomi.mirror.fix.traditional;
 
 import android.content.ComponentName;
+import android.content.ContentProvider;
 import android.content.Context;
 import android.content.DialogInterface;
+import android.os.Bundle;
 import android.os.Handler;
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
+import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XC_MethodReplacement;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
@@ -15,10 +20,43 @@ public class MirrorHook {
     private static final String TAG = "[MiMirrorFix-Trad] ";
 
     public static void hook(ClassLoader cl) {
+        hookBridgeProviderCall();
         hookLockPasswordCheck(cl);
         hookTransitionReadyState(cl);
         hookSupportSubScreen(cl);
         hookForegroundInfoCompat(cl);
+    }
+
+    private static void hookBridgeProviderCall() {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    ContentProvider.class,
+                    "call",
+                    String.class,
+                    String.class,
+                    Bundle.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            String method = (String) param.args[0];
+                            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                                Bundle handled = MirrorBridgeHandler.handleProviderCall(
+                                        (ContentProvider) param.thisObject,
+                                        method,
+                                        (String) param.args[1],
+                                        (Bundle) param.args[2]
+                                );
+                                if (handled != null) {
+                                    param.setResult(handled);
+                                }
+                            }
+                        }
+                    }
+            );
+            XposedBridge.log(TAG + "Hooked ContentProvider.call bridge in com.xiaomi.mirror");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook ContentProvider.call in mirror: " + t.getMessage());
+        }
     }
 
     /**

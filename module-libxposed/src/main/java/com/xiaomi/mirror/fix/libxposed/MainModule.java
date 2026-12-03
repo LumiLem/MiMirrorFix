@@ -1,6 +1,7 @@
 package com.xiaomi.mirror.fix.libxposed;
 
 import android.util.Log;
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam;
 
@@ -23,15 +24,18 @@ public class MainModule extends XposedModule {
         String packageName = param.getPackageName();
         ClassLoader classLoader = param.getDefaultClassLoader();
 
-        if ("com.xiaomi.mirror".equals(packageName)) {
-            log("Target loaded: com.xiaomi.mirror");
+        if (BridgeProtocol.MIRROR_PACKAGE.equals(packageName)) {
+            log("Target loaded: " + packageName);
             MirrorHooker.hook(this, classLoader);
         } else if ("android".equals(packageName)) {
             log("Target loaded: android (system_server)");
             SystemServerHooker.hook(this, classLoader);
-        } else if ("com.milink.service".equals(packageName)) {
-            log("Target loaded: com.milink.service");
+        } else if (BridgeProtocol.MILINK_PACKAGE.equals(packageName)) {
+            log("Target loaded: " + packageName);
             MilinkHooker.hook(this, classLoader);
+        } else if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(packageName)) {
+            log("Target loaded: " + packageName);
+            VoiceAssistHooker.hook(this, classLoader);
         }
     }
 }

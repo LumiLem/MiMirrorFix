@@ -1,0 +1,385 @@
+package com.xiaomi.mirror.fix.ui
+
+import android.content.Context
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.res.vectorResource
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol
+import com.xiaomi.mirror.fix.shared.R
+import kotlinx.coroutines.launch
+import org.json.JSONObject
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
+import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
+import top.yukonga.miuix.kmp.basic.NavigationBar
+import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.theme.ThemeController
+
+class MainActivity : ComponentActivity() {
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        val initialTab = intent?.getIntExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, 0) ?: 0
+        val client = BridgeClient(applicationContext)
+        val prefs = getSharedPreferences("mimirror_ui_prefs", Context.MODE_PRIVATE)
+        val savedModeName = prefs.getString("color_scheme_mode", ColorSchemeMode.System.name)
+        val initialMode = runCatching {
+            ColorSchemeMode.valueOf(savedModeName ?: ColorSchemeMode.System.name)
+        }.getOrDefault(ColorSchemeMode.System)
+
+        setContent {
+            var colorSchemeMode by remember { mutableStateOf(initialMode) }
+            val systemInDark = isSystemInDarkTheme()
+            val useDarkSystemBars = when (colorSchemeMode) {
+                ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> false
+                ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> true
+                else -> systemInDark
+            }
+            SideEffect {
+                val barStyle = if (useDarkSystemBars) {
+                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+            }
+            val themeController = remember(colorSchemeMode) {
+                ThemeController(colorSchemeMode = colorSchemeMode)
+            }
+
+            MiuixTheme(controller = themeController) {
+                ControlCenterApp(
+                    client = client,
+                    modulePackageName = packageName,
+                    initialTab = initialTab.coerceIn(0, 2),
+                    colorSchemeMode = colorSchemeMode,
+                    onChangeColorSchemeMode = { mode ->
+                        colorSchemeMode = mode
+                        prefs.edit().putString("color_scheme_mode", mode.name).apply()
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ControlCenterApp(
+    client: BridgeClient,
+    modulePackageName: String,
+    initialTab: Int,
+    colorSchemeMode: ColorSchemeMode,
+    onChangeColorSchemeMode: (ColorSchemeMode) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    val scrollBehavior = MiuixScrollBehavior()
+    val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
+
+    var isRefreshing by remember { mutableStateOf(false) }
+    var milinkStatus by remember { mutableStateOf(MilinkStatusSnapshot()) }
+    var vaStatus by remember { mutableStateOf(VoiceAssistStatus()) }
+    var mirrorStatus by remember { mutableStateOf(MirrorStatus()) }
+    var remoteDevices by remember { mutableStateOf(emptyList<RemoteDeviceInfo>()) }
+    var forwardRules by remember { mutableStateOf(emptyList<ForwardRuleInfo>()) }
+    var installedApps by remember { mutableStateOf(emptyList<InstalledAppInfo>()) }
+    var launcherVisible by remember { mutableStateOf(client.isLauncherIconVisible()) }
+    var busyMessage by remember { mutableStateOf<String?>(null) }
+
+    val moduleVersionLabel = remember { client.getModuleVersionLabel() }
+    val vaInstalled = remember { client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE) }
+    val milinkInstalled = remember { client.isPackageInstalled(BridgeProtocol.MILINK_PACKAGE) }
+    val mirrorInstalled = remember { client.isPackageInstalled(BridgeProtocol.MIRROR_PACKAGE) }
+
+    fun refreshAll() {
+        if (isRefreshing) return
+        scope.launch {
+            isRefreshing = true
+            try {
+                mirrorStatus = client.fetchMirrorStatus()
+                milinkStatus = client.fetchMilinkSnapshot()
+                val (vs, pair) = client.fetchVoiceAssistState()
+                vaStatus = vs
+                remoteDevices = pair.first
+                forwardRules = pair.second
+                if (installedApps.isEmpty()) {
+                    installedApps = client.loadInstalledApps()
+                }
+            } finally {
+                isRefreshing = false
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshAll()
+    }
+
+    val pageTitle = when (pagerState.currentPage) {
+        0 -> "跨设备通知"
+        1 -> "设备互联"
+        else -> "模块设置"
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = pageTitle,
+                scrollBehavior = scrollBehavior,
+                actions = {
+                    IconButton(onClick = { refreshAll() }) {
+                        Icon(
+                            imageVector = ImageVector.vectorResource(id = R.drawable.ic_refresh),
+                            contentDescription = "刷新",
+                            tint = MiuixTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            )
+        },
+        bottomBar = {
+            NavigationBar(modifier = Modifier.fillMaxWidth()) {
+                NavigationBarItem(
+                    selected = pagerState.currentPage == 0,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
+                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_notify),
+                    label = "跨设备通知"
+                )
+                NavigationBarItem(
+                    selected = pagerState.currentPage == 1,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
+                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_devices),
+                    label = "设备互联"
+                )
+                NavigationBarItem(
+                    selected = pagerState.currentPage == 2,
+                    onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
+                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_module),
+                    label = "模块"
+                )
+            }
+        }
+    ) { innerPadding ->
+        HorizontalPager(
+            state = pagerState,
+            modifier = Modifier.fillMaxSize()
+        ) { page ->
+            when (page) {
+                0 -> NotificationsTab(
+                    innerPadding = innerPadding,
+                    scrollBehavior = scrollBehavior,
+                    isRefreshing = isRefreshing,
+                    vaStatus = vaStatus,
+                    milinkStatus = milinkStatus,
+                    devices = remoteDevices,
+                    rules = forwardRules,
+                    installedApps = installedApps,
+                    busyMessage = busyMessage,
+                    onRefresh = { refreshAll() },
+                    onGrantNls = {
+                        scope.launch {
+                            val res = client.callVoiceAssist("grant_nls")
+                            busyMessage = if (res.ok && res.data.optBoolean("granted", false)) {
+                                "通知监听权限已自动授予并触发重绑"
+                            } else {
+                                "自动授权未生效: ${res.data.optString("error", res.error)}"
+                            }
+                            val (vs, pair) = client.fetchVoiceAssistState()
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                        }
+                    },
+                    onOpenNlsSettings = { client.openSystemNotificationListenerSettings() },
+                    onToggleLegacyShareNotification = { newVal ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("target", "share_notification")
+                                .put("value", newVal)
+                                .put("forceSecure", true)
+                            val res = client.callMilink("set_connectivity", payload)
+                            busyMessage = if (res.ok) {
+                                "传统跨设备通知已${if (newVal) "开启" else "关闭"}"
+                            } else {
+                                "操作失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onUpsertRule = { target, mode, selectedApps, excludedApps, onlyIsland, includeSms, senderRegex, includeText, excludeText, ruleText ->
+                        scope.launch {
+                            val (groups, desc) = PresetAppCatalog.buildAndGroupsForPreset(
+                                mode = mode,
+                                selectedApps = selectedApps,
+                                excludedApps = excludedApps,
+                                onlyIslandForCustom = onlyIsland,
+                                includeSmsVerifyCode = includeSms,
+                                senderRegex = senderRegex,
+                                includeTextRegex = includeText,
+                                excludeTextRegex = excludeText
+                            )
+                            val payload = JSONObject().apply {
+                                put("sourceDeviceId", vaStatus.localDeviceId)
+                                put("sourceDeviceName", vaStatus.localDeviceName)
+                                put("targetDeviceId", target.deviceId)
+                                put("targetDeviceName", target.name)
+                                put("andGroups", groups)
+                                put("ruleText", ruleText.ifBlank { desc })
+                            }
+                            val res = client.callVoiceAssist("upsert_rule", payload)
+                            busyMessage = if (res.ok) {
+                                "规则已写入超级小爱 (ID: ${res.data.optString("ruleId")})"
+                            } else {
+                                "写入规则失败: ${res.error}"
+                            }
+                            val (vs, pair) = client.fetchVoiceAssistState()
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                        }
+                    },
+                    onDeleteRule = { rule ->
+                        scope.launch {
+                            val payload = JSONObject().apply {
+                                put("ruleId", rule.ruleId)
+                                put("sourceDeviceId", rule.sourceId)
+                                put("targetDeviceId", rule.targetId)
+                            }
+                            val res = client.callVoiceAssist("delete_rule", payload)
+                            busyMessage = if (res.ok) {
+                                "已移除转发规则 ${rule.ruleId}"
+                            } else {
+                                "删除失败: ${res.error}"
+                            }
+                            val (vs, pair) = client.fetchVoiceAssistState()
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                        }
+                    }
+                )
+
+                1 -> InterconnectTab(
+                    innerPadding = innerPadding,
+                    scrollBehavior = scrollBehavior,
+                    isRefreshing = isRefreshing,
+                    milinkStatus = milinkStatus,
+                    busyMessage = busyMessage,
+                    onRefresh = { refreshAll() },
+                    onToggleConnectivity = { key, newVal, forceSecure ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("target", key)
+                                .put("value", newVal)
+                                .put("forceSecure", forceSecure)
+                            val res = client.callMilink("set_connectivity", payload)
+                            busyMessage = if (res.ok) {
+                                "$key -> ${if (newVal) "开启" else "关闭"} (${res.data.optString("raw")})"
+                            } else {
+                                "设置失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onToggleCast = { key, newVal ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("target", key)
+                                .put("value", newVal)
+                            val res = client.callMilink("set_cast", payload)
+                            busyMessage = if (res.ok) {
+                                "投屏设置已更新: ${res.data.optString("raw")}"
+                            } else {
+                                "操作失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onSetDesktopPosition = { pos ->
+                        scope.launch {
+                            val payload = JSONObject().put("position", pos)
+                            val res = client.callMilink("set_desktop_position", payload)
+                            busyMessage = if (res.ok) {
+                                "妙享桌面默认位置已设为 $pos"
+                            } else {
+                                "设置失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onRunAdvancedHandler = { handler, payload ->
+                        scope.launch {
+                            val action = when (handler) {
+                                "desktopDevice" -> "desktop_device_action"
+                                "unlock" -> "unlock_action"
+                                else -> "invoke_handler"
+                            }
+                            val req = JSONObject(payload.toString()).apply {
+                                if (action == "invoke_handler") put("handler", handler)
+                            }
+                            val res = client.callMilink(action, req)
+                            busyMessage = if (res.ok) {
+                                "$handler 返回: ${res.data.optString("raw", res.data.toString())}"
+                            } else {
+                                "$handler 调用失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onOpenMilinkSettings = { client.openMilinkSettingsPage() }
+                )
+
+                else -> ModuleTab(
+                    innerPadding = innerPadding,
+                    scrollBehavior = scrollBehavior,
+                    isRefreshing = isRefreshing,
+                    modulePackageName = modulePackageName,
+                    moduleVersionLabel = moduleVersionLabel,
+                    vaStatus = vaStatus,
+                    milinkStatus = milinkStatus,
+                    mirrorStatus = mirrorStatus,
+                    remoteDevices = remoteDevices,
+                    rules = forwardRules,
+                    vaInstalled = vaInstalled,
+                    milinkInstalled = milinkInstalled,
+                    mirrorInstalled = mirrorInstalled,
+                    launcherVisible = launcherVisible,
+                    colorSchemeMode = colorSchemeMode,
+                    onChangeColorSchemeMode = onChangeColorSchemeMode,
+                    onToggleLauncherIcon = { visible ->
+                        client.setLauncherIconVisible(visible)
+                        launcherVisible = client.isLauncherIconVisible()
+                        busyMessage = if (visible) "已恢复桌面图标" else "已隐藏桌面图标（可从 LSPosed 或系统设备互联进入）"
+                    },
+                    onSwitchTab = { tab -> scope.launch { pagerState.animateScrollToPage(tab) } },
+                    onRefreshAll = { refreshAll() },
+                    onOpenMilinkSettings = { client.openMilinkSettingsPage() },
+                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
+                )
+            }
+        }
+    }
+}

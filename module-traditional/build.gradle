@@ -4,14 +4,15 @@ plugins {
 
 android {
     namespace 'com.xiaomi.mirror.fix.traditional'
-    compileSdk 34
+    compileSdk 36
 
     defaultConfig {
         applicationId "com.xiaomi.mirror.fix.traditional"
         minSdk 26
-        targetSdk 34
-        versionCode 5
-        versionName "1.4"
+        targetSdk 36
+        versionCode 6
+        def versionSuffix = project.findProperty("versionSuffix") ?: ""
+        versionName "2.0${versionSuffix}"
     }
 
     signingConfigs {
@@ -52,6 +53,7 @@ android {
 }
 
 dependencies {
+    implementation project(':shared-core')
     compileOnly 'de.robv.android.xposed:api:82'
 }
 
