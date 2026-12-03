@@ -74,12 +74,12 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Setup Gradle 8.13
+      - name: Setup Gradle 9.9.0
         run: |
-          curl -fsSL --retry 3 "https://github.com/gradle/gradle-distributions/releases/download/v8.13.0/gradle-8.13-bin.zip" -o /tmp/gradle-8.13-bin.zip
-          sudo unzip -q /tmp/gradle-8.13-bin.zip -d /opt
-          rm -f /tmp/gradle-8.13-bin.zip
-          echo "/opt/gradle-8.13/bin" >> "$GITHUB_PATH"
+          curl -fsSL --retry 3 "https://github.com/gradle/gradle-distributions/releases/download/v9.9.0/gradle-9.9.0-bin.zip" -o /tmp/gradle-9.9.0-bin.zip
+          sudo unzip -q /tmp/gradle-9.9.0-bin.zip -d /opt
+          rm -f /tmp/gradle-9.9.0-bin.zip
+          echo "/opt/gradle-9.9.0/bin" >> "$GITHUB_PATH"
 
       - name: Decode Keystore
         env:
