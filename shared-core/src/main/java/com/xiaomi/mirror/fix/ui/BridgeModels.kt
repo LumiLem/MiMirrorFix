@@ -141,6 +141,176 @@ object PresetAppCatalog {
 
     const val SMS_PACKAGE = "com.android.mms"
 
+    data class ParsedRuleConfig(
+        val mode: RulePresetMode = RulePresetMode.DEFAULT_SMART,
+        val selectedApps: List<String> = defaultImPackages.keys.toList(),
+        val excludedApps: List<String> = emptyList(),
+        val onlyIsland: Boolean = false,
+        val includeSmsVerifyCode: Boolean = true,
+        val senderRegex: String = "",
+        val includeTextRegex: String = "",
+        val excludeTextRegex: String = "",
+        val hasMixedCustomBranches: Boolean = false
+    )
+
+    fun parseExistingRule(rule: ForwardRuleInfo?): ParsedRuleConfig {
+        if (rule == null) return ParsedRuleConfig()
+
+        val excluded = linkedSetOf<String>()
+        var sender = ""
+        var includeText = ""
+        var excludeText = ""
+
+        val nonSmsAppBranches = mutableListOf<Pair<Set<String>, Boolean>>()
+        var hasSmsVerifyBranch = false
+        var hasGlobalIslandBranch = false
+
+        for (group in rule.andGroups) {
+            for (branch in group.branches) {
+                if (branch.isEmpty()) continue
+
+                val branchApps = linkedSetOf<String>()
+                var isIslandBranch = false
+                var isVerifyCodeBranch = false
+                var hasScopeCondition = false
+
+                for (cond in branch) {
+                    when (cond.field) {
+                        "app" -> when (cond.op) {
+                            "in" -> {
+                                parsePackageArray(cond.value, branchApps)
+                                hasScopeCondition = true
+                            }
+                            "eq" -> {
+                                if (cond.value.isNotBlank()) branchApps.add(cond.value.trim())
+                                hasScopeCondition = true
+                            }
+                            "not_in" -> parsePackageArray(cond.value, excluded)
+                            "not_eq" -> if (cond.value.isNotBlank()) excluded.add(cond.value.trim())
+                        }
+                        "isIsland" -> {
+                            if (cond.op == "is" && cond.value.equals("true", ignoreCase = true)) {
+                                isIslandBranch = true
+                                hasScopeCondition = true
+                            }
+                        }
+                        "isVerifyCode" -> {
+                            if (cond.op == "is" && cond.value.equals("true", ignoreCase = true)) {
+                                isVerifyCodeBranch = true
+                                hasScopeCondition = true
+                            }
+                        }
+                        "sender" -> {
+                            if (cond.op in setOf("regex", "contains", "eq") && cond.value.isNotBlank()) {
+                                sender = cond.value
+                            }
+                        }
+                        "text" -> {
+                            when (cond.op) {
+                                "regex", "contains" -> if (cond.value.isNotBlank()) includeText = cond.value
+                                "not_regex", "not_contains" -> if (cond.value.isNotBlank()) excludeText = cond.value
+                            }
+                        }
+                    }
+                }
+
+                if (!hasScopeCondition) continue
+
+                if (isVerifyCodeBranch && (branchApps == setOf(SMS_PACKAGE) || branchApps.isEmpty())) {
+                    hasSmsVerifyBranch = true
+                } else if (branchApps.isEmpty() && isIslandBranch && !isVerifyCodeBranch) {
+                    hasGlobalIslandBranch = true
+                } else if (branchApps.isNotEmpty()) {
+                    nonSmsAppBranches.add(branchApps to isIslandBranch)
+                }
+            }
+        }
+
+        val imKeys = defaultImPackages.keys.toSet()
+        val islandKeys = defaultIslandPackages.keys.toSet()
+        val matchesDefaultSmart = hasSmsVerifyBranch &&
+            nonSmsAppBranches.any { (apps, isIsl) -> !isIsl && apps == imKeys } &&
+            nonSmsAppBranches.any { (apps, isIsl) -> isIsl && apps == islandKeys } &&
+            nonSmsAppBranches.all { (apps, isIsl) ->
+                (!isIsl && apps == imKeys) || (isIsl && apps == islandKeys)
+            }
+
+        return when {
+            matchesDefaultSmart -> ParsedRuleConfig(
+                mode = RulePresetMode.DEFAULT_SMART,
+                selectedApps = defaultImPackages.keys.toList(),
+                excludedApps = excluded.toList(),
+                onlyIsland = false,
+                includeSmsVerifyCode = true,
+                senderRegex = sender,
+                includeTextRegex = includeText,
+                excludeTextRegex = excludeText
+            )
+            nonSmsAppBranches.isNotEmpty() -> {
+                val allApps = nonSmsAppBranches.flatMap { it.first }.distinct()
+                val allIsland = nonSmsAppBranches.all { it.second }
+                val anyIsland = nonSmsAppBranches.any { it.second }
+                ParsedRuleConfig(
+                    mode = RulePresetMode.CUSTOM_APPS,
+                    selectedApps = allApps,
+                    excludedApps = excluded.toList(),
+                    onlyIsland = allIsland,
+                    includeSmsVerifyCode = hasSmsVerifyBranch,
+                    senderRegex = sender,
+                    includeTextRegex = includeText,
+                    excludeTextRegex = excludeText,
+                    hasMixedCustomBranches = anyIsland && !allIsland
+                )
+            }
+            hasGlobalIslandBranch -> ParsedRuleConfig(
+                mode = RulePresetMode.ISLAND_ONLY,
+                selectedApps = defaultImPackages.keys.toList(),
+                excludedApps = excluded.toList(),
+                onlyIsland = false,
+                includeSmsVerifyCode = hasSmsVerifyBranch,
+                senderRegex = sender,
+                includeTextRegex = includeText,
+                excludeTextRegex = excludeText
+            )
+            hasSmsVerifyBranch -> ParsedRuleConfig(
+                mode = RulePresetMode.VERIFY_CODE_ONLY,
+                selectedApps = defaultImPackages.keys.toList(),
+                excludedApps = excluded.toList(),
+                onlyIsland = false,
+                includeSmsVerifyCode = true,
+                senderRegex = sender,
+                includeTextRegex = includeText,
+                excludeTextRegex = excludeText
+            )
+            else -> ParsedRuleConfig(
+                mode = RulePresetMode.ALL_NOTIFICATIONS,
+                selectedApps = defaultImPackages.keys.toList(),
+                excludedApps = excluded.toList(),
+                onlyIsland = false,
+                includeSmsVerifyCode = true,
+                senderRegex = sender,
+                includeTextRegex = includeText,
+                excludeTextRegex = excludeText
+            )
+        }
+    }
+
+    private fun parsePackageArray(raw: String, out: MutableSet<String>) {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return
+        try {
+            val arr = JSONArray(trimmed)
+            for (i in 0 until arr.length()) {
+                val pkg = arr.optString(i).trim()
+                if (pkg.isNotEmpty()) out.add(pkg)
+            }
+        } catch (_: Throwable) {
+            if (!trimmed.startsWith("[")) {
+                out.add(trimmed)
+            }
+        }
+    }
+
     val blockedPackages = setOf(
         "com.miui.bugreport",
         "com.xiaomi.mi_connect_service",

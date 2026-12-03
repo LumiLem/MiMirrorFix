@@ -24,7 +24,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import org.json.JSONArray
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
@@ -372,30 +371,46 @@ private fun RuleEditorDialog(
     ) -> Unit
 ) {
     val dev = device
-    var mode by remember(dev?.deviceId, existingRule?.ruleId) {
-        mutableStateOf(RulePresetMode.DEFAULT_SMART)
+    val ruleKey = existingRule?.let { "${it.ruleId}:${it.ruleText}:${it.andGroups.hashCode()}" } ?: "new"
+    val parsed = remember(dev?.deviceId, ruleKey) {
+        PresetAppCatalog.parseExistingRule(existingRule)
     }
-    var selectedApps by remember(dev?.deviceId, existingRule?.ruleId) {
-        val initial = extractInitialApps(existingRule)
-        mutableStateOf(
-            if (initial.isNotEmpty()) initial else PresetAppCatalog.defaultImPackages.keys.toList()
-        )
+
+    var mode by remember(dev?.deviceId, ruleKey) {
+        mutableStateOf(parsed.mode)
     }
-    var excludedApps by remember(dev?.deviceId, existingRule?.ruleId) {
-        mutableStateOf(emptyList<String>())
+    var selectedApps by remember(dev?.deviceId, ruleKey) {
+        mutableStateOf(parsed.selectedApps)
     }
-    var onlyIsland by remember(dev?.deviceId) { mutableStateOf(false) }
-    var includeSmsVerifyCode by remember(dev?.deviceId) { mutableStateOf(true) }
-    var senderRegex by remember(dev?.deviceId) { mutableStateOf("") }
-    var includeTextRegex by remember(dev?.deviceId) { mutableStateOf("") }
-    var excludeTextRegex by remember(dev?.deviceId) { mutableStateOf("") }
+    var excludedApps by remember(dev?.deviceId, ruleKey) {
+        mutableStateOf(parsed.excludedApps)
+    }
+    var onlyIsland by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.onlyIsland) }
+    var includeSmsVerifyCode by remember(dev?.deviceId, ruleKey) {
+        mutableStateOf(parsed.includeSmsVerifyCode)
+    }
+    var senderRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.senderRegex) }
+    var includeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.includeTextRegex) }
+    var excludeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.excludeTextRegex) }
     var showAppPicker by remember { mutableStateOf(false) }
     var pickingExcluded by remember { mutableStateOf(false) }
+    val appLabelMap = remember(installedApps) {
+        buildMap {
+            putAll(PresetAppCatalog.defaultImPackages)
+            putAll(PresetAppCatalog.defaultIslandPackages)
+            put(PresetAppCatalog.SMS_PACKAGE, "短信")
+            installedApps.forEach { put(it.packageName, it.label) }
+        }
+    }
 
     OverlayDialog(
         show = dev != null,
         title = if (dev != null) "配置通知转发 → ${dev.name}" else "",
-        summary = "直接写入超级小爱 NotificationSubscriptionStore，实时生效",
+        summary = if (existingRule != null && existingRule.ruleText.isNotBlank()) {
+            "当前规则: ${existingRule.ruleText}"
+        } else {
+            "直接写入超级小爱 NotificationSubscriptionStore，实时生效"
+        },
         insideMargin = DpSize(0.dp, 24.dp),
         onDismissRequest = onDismiss
     ) {
@@ -414,6 +429,14 @@ private fun RuleEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     item {
+                        if (parsed.hasMixedCustomBranches) {
+                            Text(
+                                text = "提示：原规则同时包含普通应用与仅焦点应用分组，已自动合并为所选应用；保存后将按当前「仅焦点通知」开关统一生效。",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
+                            )
+                        }
                         Text(
                             text = "转发范围模板",
                             fontWeight = FontWeight.SemiBold,
@@ -436,9 +459,14 @@ private fun RuleEditorDialog(
 
                     if (mode == RulePresetMode.CUSTOM_APPS) {
                         item {
+                            val selectedSummary = selectedApps
+                                .take(5)
+                                .joinToString("、") { appLabelMap[it] ?: it }
+                                .let { if (selectedApps.size > 5) "$it 等 ${selectedApps.size} 个应用" else it }
+                                .ifBlank { "点击选择已安装应用" }
                             ArrowPreference(
                                 title = "选择要转发的应用 (${selectedApps.size} 个已选)",
-                                summary = selectedApps.take(5).joinToString(", ").ifBlank { "点击选择已安装应用" },
+                                summary = selectedSummary,
                                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                                 onClick = {
                                     pickingExcluded = false
@@ -467,9 +495,15 @@ private fun RuleEditorDialog(
                     }
 
                     item {
+                        val excludedSummary = if (excludedApps.isEmpty()) {
+                            "点击选择不希望转发的应用"
+                        } else {
+                            excludedApps.take(5).joinToString("、") { appLabelMap[it] ?: it } +
+                                if (excludedApps.size > 5) " 等 ${excludedApps.size} 个" else ""
+                        }
                         ArrowPreference(
                             title = "全局排除应用 (${excludedApps.size} 个)",
-                            summary = if (excludedApps.isEmpty()) "点击选择不希望转发的应用" else excludedApps.joinToString(", "),
+                            summary = excludedSummary,
                             insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                             onClick = {
                                 pickingExcluded = true
@@ -725,25 +759,4 @@ private fun ManualDeviceDialog(
             }
         }
     }
-}
-
-private fun extractInitialApps(rule: ForwardRuleInfo?): List<String> {
-    if (rule == null) return emptyList()
-    val result = linkedSetOf<String>()
-    for (g in rule.andGroups) {
-        for (b in g.branches) {
-            for (c in b) {
-                if (c.field == "app" && c.op == "in") {
-                    try {
-                        val arr = JSONArray(c.value)
-                        for (i in 0 until arr.length()) {
-                            result.add(arr.optString(i))
-                        }
-                    } catch (_: Throwable) {
-                    }
-                }
-            }
-        }
-    }
-    return result.toList()
 }
