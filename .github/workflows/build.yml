@@ -32,6 +32,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
 
     steps:
       - name: Checkout Repository
@@ -73,10 +74,12 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
-        with:
-          gradle-version: '8.13'
+      - name: Setup Gradle 8.13
+        run: |
+          curl -fsSL --retry 3 "https://github.com/gradle/gradle-distributions/releases/download/v8.13.0/gradle-8.13-bin.zip" -o /tmp/gradle-8.13-bin.zip
+          sudo unzip -q /tmp/gradle-8.13-bin.zip -d /opt
+          rm -f /tmp/gradle-8.13-bin.zip
+          echo "/opt/gradle-8.13/bin" >> "$GITHUB_PATH"
 
       - name: Decode Keystore
         env:
@@ -92,7 +95,7 @@ jobs:
           SIGNING_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           SIGNING_KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
-        run: gradle assembleRelease -PversionSuffix="${{ steps.meta.outputs.version_suffix }}"
+        run: gradle assembleRelease --no-daemon -PversionSuffix="${{ steps.meta.outputs.version_suffix }}"
 
       - name: Cleanup Keystore
         if: always()
