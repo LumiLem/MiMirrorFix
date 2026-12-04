@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.bridge;
 
+import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.ContentProvider;
 import android.content.Context;
@@ -97,6 +98,7 @@ public final class MilinkBridgeHandler {
         }
     }
 
+    @SuppressWarnings("deprecation")
     private static Bundle handleGetSettingsPendingIntent(Context context) {
         Intent launch = new Intent();
         launch.setClassName(
@@ -104,12 +106,29 @@ public final class MilinkBridgeHandler {
                 "com.miui.circulate.world.ui.connectivitysettings.ConnectivityActivity"
         );
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi = PendingIntent.getActivity(
-                context,
-                1001,
-                launch,
-                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-        );
+        PendingIntent pi;
+        if (Build.VERSION.SDK_INT >= 34) {
+            int mode = Build.VERSION.SDK_INT >= 36
+                    ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                    : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+            Bundle opts = ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(mode)
+                    .toBundle();
+            pi = PendingIntent.getActivity(
+                    context,
+                    1002,
+                    launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
+                    opts
+            );
+        } else {
+            pi = PendingIntent.getActivity(
+                    context,
+                    1002,
+                    launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+        }
         Bundle b = BridgeProtocol.okBundle("{\"ready\":true}");
         b.putParcelable("pendingIntent", pi);
         return b;

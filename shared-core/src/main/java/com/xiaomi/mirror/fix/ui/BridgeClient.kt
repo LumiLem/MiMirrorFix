@@ -1,6 +1,7 @@
 package com.xiaomi.mirror.fix.ui
 
 import android.app.Activity
+import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -350,17 +351,43 @@ class BridgeClient(private val context: Context) {
         // 1. 通过已挂载的 com.milink.service 签发 PendingIntent，合法绕过 miui.permission.USE_INTERNAL_GENERAL_API 限制直达 ConnectivityActivity
         val pi = fetchMilinkPendingIntent("get_settings_pending_intent")
         if (pi != null) {
+            val optionsBundle = if (Build.VERSION.SDK_INT >= 34) {
+                val mode = if (Build.VERSION.SDK_INT >= 36) {
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                } else {
+                    @Suppress("DEPRECATION")
+                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+                }
+                ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(mode)
+                    .toBundle()
+            } else {
+                null
+            }
             val launched = withContext(Dispatchers.Main) {
                 try {
                     if (activity != null && !activity.isFinishing) {
-                        activity.startIntentSender(pi.intentSender, null, 0, 0, 0)
+                        activity.startIntentSender(
+                            pi.intentSender,
+                            null,
+                            0,
+                            0,
+                            0,
+                            optionsBundle
+                        )
+                    } else if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
+                        pi.send(optionsBundle)
                     } else {
                         pi.send()
                     }
                     true
                 } catch (_: Throwable) {
                     try {
-                        pi.send()
+                        if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
+                            pi.send(optionsBundle)
+                        } else {
+                            pi.send()
+                        }
                         true
                     } catch (_: Throwable) {
                         false
