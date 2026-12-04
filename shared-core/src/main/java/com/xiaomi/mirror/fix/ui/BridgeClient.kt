@@ -1,11 +1,14 @@
 package com.xiaomi.mirror.fix.ui
 
+import android.app.Activity
+import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
@@ -343,18 +346,88 @@ class BridgeClient(private val context: Context) {
         }
     }
 
-    fun openMilinkSettingsPage() {
-        try {
-            val launch = Intent().apply {
-                setClassName(
-                    BridgeProtocol.MILINK_PACKAGE,
-                    "com.miui.circulate.world.ui.connectivitysettings.ConnectivityActivity"
-                )
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    suspend fun openMilinkSettingsPage(activity: Activity? = null): String? = withContext(Dispatchers.IO) {
+        // 1. 通过已挂载的 com.milink.service 签发 PendingIntent，合法绕过 miui.permission.USE_INTERNAL_GENERAL_API 限制直达 ConnectivityActivity
+        val pi = fetchMilinkPendingIntent("get_settings_pending_intent")
+        if (pi != null) {
+            val launched = withContext(Dispatchers.Main) {
+                try {
+                    if (activity != null && !activity.isFinishing) {
+                        activity.startIntentSender(pi.intentSender, null, 0, 0, 0)
+                    } else {
+                        pi.send()
+                    }
+                    true
+                } catch (_: Throwable) {
+                    try {
+                        pi.send()
+                        true
+                    } catch (_: Throwable) {
+                        false
+                    }
+                }
             }
-            context.startActivity(launch)
-        } catch (_: Throwable) {
+            if (launched) return@withContext null
         }
+
+        // 2. Bridge 未挂载时的降级方案：打开无权限限制的设备互联主页 (CirculateWorldActivity)
+        val launchedFallback = withContext(Dispatchers.Main) {
+            try {
+                val intent = Intent().apply {
+                    setClassName(
+                        BridgeProtocol.MILINK_PACKAGE,
+                        "com.miui.circulate.world.CirculateWorldActivity"
+                    )
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(intent)
+                true
+            } catch (_: Throwable) {
+                false
+            }
+        }
+        if (launchedFallback) {
+            return@withContext "设备互联 Bridge 未连接，已改为打开小米互联主页；若要直达设备互联设置页请在 LSPosed 启用 com.milink.service 后重启。"
+        }
+
+        // 3. 兜底跳转系统设置主页
+        withContext(Dispatchers.Main) {
+            try {
+                context.startActivity(
+                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            } catch (_: Throwable) {
+            }
+        }
+        "未检测到设备互联页面，已打开系统设置，请手动进入「更多连接 / 设备互联」"
+    }
+
+    private fun fetchMilinkPendingIntent(action: String): PendingIntent? {
+        val extras = Bundle().apply {
+            putString(BridgeProtocol.EXTRA_ACTION, action)
+            putString(BridgeProtocol.EXTRA_PAYLOAD, "{}")
+        }
+        for (auth in BridgeProtocol.MILINK_AUTHORITIES) {
+            try {
+                val res = context.contentResolver.call(
+                    Uri.parse("content://$auth"),
+                    BridgeProtocol.CALL_METHOD_BRIDGE,
+                    null,
+                    extras
+                )
+                if (res != null && res.getBoolean(BridgeProtocol.EXTRA_OK, false)) {
+                    val pi = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        res.getParcelable("pendingIntent", PendingIntent::class.java)
+                    } else {
+                        @Suppress("DEPRECATION")
+                        res.getParcelable("pendingIntent") as? PendingIntent
+                    }
+                    if (pi != null) return pi
+                }
+            } catch (_: Throwable) {
+            }
+        }
+        return null
     }
 
     fun openAppDetailsSettings(pkg: String) {

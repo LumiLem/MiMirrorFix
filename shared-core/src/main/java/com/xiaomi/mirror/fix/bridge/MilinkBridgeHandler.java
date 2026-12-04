@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.bridge;
 
+import android.app.PendingIntent;
 import android.content.ContentProvider;
 import android.content.Context;
 import android.content.Intent;
@@ -86,12 +87,32 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(handleInvokeRaw(context, cl, payload).toString());
                 case "delete_allowed_device":
                     return BridgeProtocol.okBundle(handleDeleteAllowedDevice(context, payload).toString());
+                case "get_settings_pending_intent":
+                    return handleGetSettingsPendingIntent(context);
                 default:
                     return BridgeProtocol.errorBundle("unknown milink action: " + action);
             }
         } catch (Throwable t) {
             return BridgeProtocol.errorBundle(t.getClass().getSimpleName() + ": " + t.getMessage());
         }
+    }
+
+    private static Bundle handleGetSettingsPendingIntent(Context context) {
+        Intent launch = new Intent();
+        launch.setClassName(
+                context.getPackageName(),
+                "com.miui.circulate.world.ui.connectivitysettings.ConnectivityActivity"
+        );
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi = PendingIntent.getActivity(
+                context,
+                1001,
+                launch,
+                PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+        );
+        Bundle b = BridgeProtocol.okBundle("{\"ready\":true}");
+        b.putParcelable("pendingIntent", pi);
+        return b;
     }
 
     private static JSONObject handlePing(Context context) throws Exception {

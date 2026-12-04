@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.ui
 
+import android.app.Activity
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
@@ -98,7 +99,9 @@ private fun ControlCenterApp(
     onChangeColorSchemeMode: (ColorSchemeMode) -> Unit
 ) {
     val scope = rememberCoroutineScope()
-    val appContext = LocalContext.current.applicationContext
+    val localContext = LocalContext.current
+    val appContext = localContext.applicationContext
+    val activity = localContext as? Activity
     val scrollBehavior = MiuixScrollBehavior()
     val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
 
@@ -362,7 +365,12 @@ private fun ControlCenterApp(
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
-                    onOpenMilinkSettings = { client.openMilinkSettingsPage() }
+                    onOpenMilinkSettings = {
+                        scope.launch {
+                            val msg = client.openMilinkSettingsPage(activity)
+                            if (msg != null) busyMessage = msg
+                        }
+                    }
                 )
 
                 else -> ModuleTab(
@@ -395,7 +403,12 @@ private fun ControlCenterApp(
                     },
                     onSwitchTab = { tab -> scope.launch { pagerState.animateScrollToPage(tab) } },
                     onRefreshAll = { refreshAll() },
-                    onOpenMilinkSettings = { client.openMilinkSettingsPage() },
+                    onOpenMilinkSettings = {
+                        scope.launch {
+                            val msg = client.openMilinkSettingsPage(activity)
+                            if (msg != null) busyMessage = msg
+                        }
+                    },
                     onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
             }

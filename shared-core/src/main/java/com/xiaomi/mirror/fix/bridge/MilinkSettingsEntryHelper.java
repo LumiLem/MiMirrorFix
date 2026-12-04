@@ -1,21 +1,25 @@
 package com.xiaomi.mirror.fix.bridge;
 
 import android.content.Context;
+import android.content.Intent;
+import android.util.Log;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.List;
 
 /**
  * 在系统“设置 > 设备互联”页面中注入直达 MiMirrorFix Miuix 控制台的入口。
- * 同时兼容 R8 混淆版 (HyperOS 4 设备互联 18.2+) 与未混淆旧版，
- * 支持 ConnectivityFragment / GeneralFragment / SendFragment / NotificationMoreFragment。
+ * 同时兼容 R8 混淆版 (HyperOS 4 设备互联 18.2+，PreferenceGroup.addPreference->l, OnPreferenceClickListener->Preference$d)
+ * 与未混淆旧版，支持 ConnectivityFragment / GeneralFragment / SendFragment / NotificationMoreFragment。
  */
 public final class MilinkSettingsEntryHelper {
 
     public static final String PREF_KEY_ENTRY = "mimirrorfix_control_center_entry";
+    private static final String TAG = "MiMirrorFix-Entry";
 
     private MilinkSettingsEntryHelper() {
     }
@@ -53,7 +57,10 @@ public final class MilinkSettingsEntryHelper {
 
             ClassLoader targetCl = cl != null ? cl : fragment.getClass().getClassLoader();
             Object pref = createPreference(context, targetCl);
-            if (pref == null) return;
+            if (pref == null) {
+                Log.w(TAG, "Failed to instantiate Preference for " + fragment.getClass().getName());
+                return;
+            }
 
             invokeSet(pref, "setKey", String.class, PREF_KEY_ENTRY);
             invokeSet(pref, "setTitle", CharSequence.class, "跨设备通知与互联控制台");
@@ -61,24 +68,68 @@ public final class MilinkSettingsEntryHelper {
             invokeSet(pref, "setOrder", int.class, 9999);
             invokeSet(pref, "setPersistent", boolean.class, false);
 
-            Class<?> clickListenerCls = targetCl.loadClass("androidx.preference.Preference$OnPreferenceClickListener");
-            Object listener = java.lang.reflect.Proxy.newProxyInstance(
+            if (preferredModulePkg != null && !preferredModulePkg.isEmpty()) {
+                Intent launchIntent = new Intent();
+                launchIntent.setClassName(preferredModulePkg, BridgeProtocol.UI_ACTIVITY_CLASS);
+                launchIntent.putExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, defaultTab);
+                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                invokeSet(pref, "setIntent", Intent.class, launchIntent);
+            }
+
+            attachClickListenerCompat(pref, targetCl, context, preferredModulePkg, defaultTab);
+
+            boolean added = addPreferenceCompat(fragment, prefScreen, pref, targetCl);
+            Log.i(TAG, "Inject entry into " + fragment.getClass().getSimpleName() + ": " + added);
+        } catch (Throwable t) {
+            Log.w(TAG, "injectPreferenceEntry error: " + t.getMessage());
+        }
+    }
+
+    private static void attachClickListenerCompat(
+            Object pref,
+            ClassLoader targetCl,
+            Context context,
+            String preferredModulePkg,
+            int defaultTab
+    ) {
+        try {
+            Method setOnClickMethod = null;
+            for (Method m : pref.getClass().getMethods()) {
+                if ("setOnPreferenceClickListener".equals(m.getName())
+                        && m.getParameterTypes().length == 1
+                        && m.getParameterTypes()[0].isInterface()) {
+                    setOnClickMethod = m;
+                    break;
+                }
+            }
+            if (setOnClickMethod == null) return;
+
+            Class<?> clickListenerCls = setOnClickMethod.getParameterTypes()[0];
+            Object listener = Proxy.newProxyInstance(
                     targetCl,
                     new Class<?>[]{clickListenerCls},
                     (proxy, method, args) -> {
-                        if ("onPreferenceClick".equals(method.getName())) {
-                            BridgeProtocol.launchControlCenter(context, preferredModulePkg, defaultTab);
-                            return true;
+                        String mName = method.getName();
+                        if ("equals".equals(mName) && args != null && args.length == 1) {
+                            return proxy == args[0];
+                        }
+                        if ("hashCode".equals(mName)) {
+                            return System.identityHashCode(proxy);
+                        }
+                        if ("toString".equals(mName)) {
+                            return "MiMirrorFixClickListener";
+                        }
+                        // 兼容未混淆 onPreferenceClick(Preference) 与 R8 混淆 p(Preference):Z
+                        if (method.getReturnType() == boolean.class && method.getParameterTypes().length == 1) {
+                            return BridgeProtocol.launchControlCenter(context, preferredModulePkg, defaultTab);
                         }
                         return false;
                     }
             );
-            Method setOnClick = pref.getClass().getMethod("setOnPreferenceClickListener", clickListenerCls);
-            setOnClick.setAccessible(true);
-            setOnClick.invoke(pref, listener);
-
-            addPreferenceCompat(fragment, prefScreen, pref, targetCl);
-        } catch (Throwable ignored) {
+            setOnClickMethod.setAccessible(true);
+            setOnClickMethod.invoke(pref, listener);
+        } catch (Throwable t) {
+            Log.w(TAG, "attachClickListenerCompat failed: " + t.getMessage());
         }
     }
 
@@ -92,21 +143,17 @@ public final class MilinkSettingsEntryHelper {
         }
     }
 
-    private static void addPreferenceCompat(Object fragment, Object prefScreen, Object pref, ClassLoader cl) {
-        // 1. 优先尝试未混淆标准方法
+    private static boolean addPreferenceCompat(Object fragment, Object prefScreen, Object pref, ClassLoader cl) {
         try {
             Class<?> basePrefCls = cl.loadClass("androidx.preference.Preference");
             try {
                 Method m = prefScreen.getClass().getMethod("addPreference", basePrefCls);
                 m.setAccessible(true);
                 m.invoke(prefScreen, pref);
-                if (findPreferenceOnFragment(fragment, PREF_KEY_ENTRY) != null) return;
+                if (findPreferenceOnFragment(fragment, PREF_KEY_ENTRY) != null) return true;
             } catch (Throwable ignored) {
             }
 
-            // 2. 兼容 R8 混淆后的 PreferenceGroup.addPreference(Preference): boolean
-            //    18.2+ 为 l(Preference):Z；旧版为 k(Preference):Z。
-            //    先按常见名字尝试，再遍历所有 public boolean (Preference) 方法并通过 findPreference 确认写入成功。
             List<Method> candidates = new ArrayList<>();
             for (String commonName : new String[]{"l", "k"}) {
                 try {
@@ -131,13 +178,14 @@ public final class MilinkSettingsEntryHelper {
                     m.setAccessible(true);
                     Object res = m.invoke(prefScreen, pref);
                     if (Boolean.TRUE.equals(res) && findPreferenceOnFragment(fragment, PREF_KEY_ENTRY) != null) {
-                        return;
+                        return true;
                     }
                 } catch (Throwable ignored) {
                 }
             }
         } catch (Throwable ignored) {
         }
+        return false;
     }
 
     private static Object createPreference(Context context, ClassLoader cl) {
