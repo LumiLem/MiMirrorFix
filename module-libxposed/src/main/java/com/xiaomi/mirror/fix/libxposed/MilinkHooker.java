@@ -164,6 +164,29 @@ public class MilinkHooker {
         // 6. 发送端：去除亮屏解锁限制 + 第三方常驻条抑制 + 缺失标题/正文补全
         try {
             Class<?> handlerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_HANDLER);
+            try {
+                Method isNotifValid = handlerCls.getDeclaredMethod(
+                        "isNotificationValid", StatusBarNotification.class);
+                isNotifValid.setAccessible(true);
+                module.hook(isNotifValid).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            boolean orig = Boolean.TRUE.equals(chain.proceed());
+                            if (orig) {
+                                return true;
+                            }
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN, false)) {
+                                Boolean bypassed = MilinkNotificationHelper.evaluateNotificationValidBypassLockScreen(
+                                        chain.getThisObject(),
+                                        (StatusBarNotification) chain.getArg(0));
+                                if (bypassed != null) {
+                                    return bypassed;
+                                }
+                            }
+                            return false;
+                        });
+                MainModule.log("Hooked NotificationHandler.isNotificationValid");
+            } catch (Throwable ignored) {
+            }
             Class<?> subInfoCls = cl.loadClass(MilinkNotificationHelper.CLS_DEVICE_SUB_INFO);
             Method isDevSupported = handlerCls.getDeclaredMethod(
                     "isDeviceSupported", StatusBarNotification.class, subInfoCls);
@@ -193,11 +216,11 @@ public class MilinkHooker {
             module.hook(filterMethod).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                         boolean orig = Boolean.TRUE.equals(chain.proceed());
-                        if (orig) {
+                        if (!orig) {
                             Context ctx = (Context) ctxField.get(chain.getThisObject());
                             StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
                             if (MilinkNotificationHelper.shouldSkipUnknownOngoing(ctx, cl, sbn)) {
-                                return false;
+                                return true;
                             }
                         }
                         return orig;

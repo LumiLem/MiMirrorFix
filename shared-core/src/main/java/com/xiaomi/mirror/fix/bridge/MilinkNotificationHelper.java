@@ -212,6 +212,62 @@ public final class MilinkNotificationHelper {
     }
 
     /**
+     * 拦截 NotificationHandler.isNotificationValid（兼容 17.x 旧版互联服务将锁屏校验放在该方法中的逻辑），
+     * 在开启亮屏转发时保留分身、空通知、汇总通知、标题正文、应用过滤器及 Key 校验，仅绕过锁屏与亮屏限制。
+     */
+    public static Boolean evaluateNotificationValidBypassLockScreen(Object handler, StatusBarNotification sbn) {
+        if (handler == null || sbn == null) return null;
+        if (!isNativeNotifyUnlockedForCurrentDevice()) return null;
+        try {
+            Notification n = sbn.getNotification();
+            if (n == null) {
+                return false;
+            }
+            int cloneUserId = 999;
+            try {
+                Field cloneField = handler.getClass().getDeclaredField("CLONE_APP_USERID");
+                cloneField.setAccessible(true);
+                cloneUserId = cloneField.getInt(null);
+            } catch (Throwable ignored) {
+            }
+            try {
+                if (sbn.getUser() != null && sbn.getUser().hashCode() == cloneUserId) {
+                    return false;
+                }
+            } catch (Throwable ignored) {
+            }
+            if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) {
+                return false;
+            }
+            Bundle extras = n.extras;
+            CharSequence title = extras != null ? extras.getCharSequence(Notification.EXTRA_TITLE) : null;
+            CharSequence text = extras != null ? extras.getCharSequence(Notification.EXTRA_TEXT) : null;
+            if (TextUtils.isEmpty(title) || TextUtils.isEmpty(text)) {
+                return false;
+            }
+            if (TextUtils.isEmpty(sbn.getKey())) {
+                return false;
+            }
+            try {
+                Field filterField = handler.getClass().getDeclaredField("mAppNotificationFilter");
+                filterField.setAccessible(true);
+                Object filter = filterField.get(handler);
+                if (filter != null) {
+                    Method filterMethod = filter.getClass().getMethod("filter", StatusBarNotification.class);
+                    filterMethod.setAccessible(true);
+                    if (Boolean.TRUE.equals(filterMethod.invoke(filter, sbn))) {
+                        return false;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            return true;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
      * 拦截 NotificationHandler.isDeviceSupported，在开启亮屏转发时保留设备开关与包名过滤校验，仅移除锁屏条件。
      */
     public static Boolean evaluateDeviceSupportedBypassLockScreen(Object handler, StatusBarNotification sbn, Object deviceSubInfo) {
