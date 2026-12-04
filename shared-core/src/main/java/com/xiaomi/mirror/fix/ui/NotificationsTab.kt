@@ -81,9 +81,11 @@ fun NotificationsTab(
     nativeBidirectional: Boolean,
     onToggleNativeBidirectional: (Boolean) -> Unit,
     onTogglePadReceiveState: (Boolean) -> Unit,
+    onGrantNativeNls: () -> Unit,
     onStartNativeDiscovery: () -> Unit,
     onOpenNativeNotificationSettings: () -> Unit,
     onSaveNativeSubscription: (deviceId: String, packages: List<String>) -> Unit,
+    onSetNativeDeviceSwitch: (feature: String, deviceId: String, enabled: Boolean) -> Unit,
     onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit,
     onRefresh: () -> Unit,
     onGrantNls: () -> Unit,
@@ -99,6 +101,7 @@ fun NotificationsTab(
     var showManualTargetDialog by remember { mutableStateOf(false) }
     var editingNativeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var showManualNativeDialog by remember { mutableStateOf(false) }
+    var editingSendTarget by remember { mutableStateOf<NativeSubscriptionEntry?>(null) }
     var showTabletVaRulesExpanded by remember { mutableStateOf(false) }
 
     val isTablet = remember(nativeNotifyState.isTablet) {
@@ -265,6 +268,8 @@ fun NotificationsTab(
                     nativeBidirectional = nativeBidirectional,
                     onToggleUnlockPadNativeNotify = onToggleUnlockPadNativeNotify,
                     onTogglePadReceiveState = onTogglePadReceiveState,
+                    onGrantNativeNls = onGrantNativeNls,
+                    onOpenNlsSettings = onOpenNlsSettings,
                     onToggleNativeBypassLockScreen = onToggleNativeBypassLockScreen,
                     onToggleNativeAllApps = onToggleNativeAllApps,
                     onToggleNativeBidirectional = onToggleNativeBidirectional,
@@ -273,7 +278,7 @@ fun NotificationsTab(
                     onStartNativeDiscovery = onStartNativeDiscovery,
                     onShowManualNativeDialog = { showManualNativeDialog = true },
                     onEditNativeTarget = { editingNativeTarget = it },
-                    onRemoveNativeSubscription = onRemoveNativeSubscription
+                    onEditSendTarget = { editingSendTarget = it }
                 )
             }
 
@@ -329,6 +334,9 @@ fun NotificationsTab(
         installedApps = installedApps,
         nativeAllAppsEnabled = nativeAllApps,
         onDismiss = { editingNativeTarget = null },
+        onToggleReceiveSwitch = { deviceId, enabled ->
+            onSetNativeDeviceSwitch("notification_receive_feature", deviceId, enabled)
+        },
         onSave = { deviceId, packages ->
             onSaveNativeSubscription(deviceId, packages)
             editingNativeTarget = null
@@ -336,6 +344,21 @@ fun NotificationsTab(
         onRemove = { deviceId ->
             onRemoveNativeSubscription("notification_receive_feature", deviceId)
             editingNativeTarget = null
+        }
+    )
+
+    NativeSendTargetDialog(
+        entry = editingSendTarget?.let { cur ->
+            nativeNotifyState.sendSubscriptions.find { it.deviceId == cur.deviceId } ?: cur
+        },
+        appLabelMap = appLabelMap,
+        onDismiss = { editingSendTarget = null },
+        onToggleSwitch = { deviceId, enabled ->
+            onSetNativeDeviceSwitch("notification_trans_feature", deviceId, enabled)
+        },
+        onRemove = { deviceId ->
+            onRemoveNativeSubscription("notification_trans_feature", deviceId)
+            editingSendTarget = null
         }
     )
 
@@ -362,6 +385,8 @@ private fun LazyListScope.nativeNotifySection(
     nativeBidirectional: Boolean,
     onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
     onTogglePadReceiveState: (Boolean) -> Unit,
+    onGrantNativeNls: () -> Unit,
+    onOpenNlsSettings: () -> Unit,
     onToggleNativeBypassLockScreen: (Boolean) -> Unit,
     onToggleNativeAllApps: (Boolean) -> Unit,
     onToggleNativeBidirectional: (Boolean) -> Unit,
@@ -370,7 +395,7 @@ private fun LazyListScope.nativeNotifySection(
     onStartNativeDiscovery: () -> Unit,
     onShowManualNativeDialog: () -> Unit,
     onEditNativeTarget: (Pair<String, String>) -> Unit,
-    onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit
+    onEditSendTarget: (NativeSubscriptionEntry) -> Unit
 ) {
     item { SmallTitle(text = "小米原生通知 · 通用与解锁 (com.milink.service)") }
 
@@ -440,6 +465,15 @@ private fun LazyListScope.nativeNotifySection(
                 checked = nativeAllApps,
                 onCheckedChange = onToggleNativeAllApps
             )
+
+            if (legacyNotifySwitch != null) {
+                SwitchPreference(
+                    title = "系统跨设备通知总开关",
+                    summary = "控制跨设备通知整体能力 (share_notification: ${if (legacyNotifySwitch.checked) "开启" else "关闭"})",
+                    checked = legacyNotifySwitch.checked,
+                    onCheckedChange = onToggleLegacyShareNotification
+                )
+            }
 
             ArrowPreference(
                 title = "打开系统原生通知设置页",
@@ -515,8 +549,11 @@ private fun LazyListScope.nativeNotifySection(
                             else "离线/缓存" to BadgeTone.NEUTRAL
                         )
                         add(
-                            if (subCount > 0) "已订阅 $subCount 应用" to BadgeTone.SUCCESS
-                            else "未订阅" to BadgeTone.WARNING
+                            when {
+                                subCount <= 0 -> "未订阅" to BadgeTone.WARNING
+                                sub?.deviceSwitch == 0 -> "已暂停 $subCount 应用" to BadgeTone.NEUTRAL
+                                else -> "已订阅 $subCount 应用" to BadgeTone.SUCCESS
+                            }
                         )
                     }
                     val previewApps = sub?.apps?.take(4)
@@ -569,16 +606,20 @@ private fun LazyListScope.nativeNotifySection(
                 summary = if (nativeNotifyState.nlsEnabled) {
                     "已授权：NotifTransListenerService 可向外转发本机通知"
                 } else {
-                    "未授权：请进入系统「跨设备通知」设置开启通知使用权"
+                    "未授权：无法捕获并向外发送本机通知"
                 }
             )
 
-            if (legacyNotifySwitch != null) {
-                SwitchPreference(
-                    title = "允许向外发送本机通知",
-                    summary = "系统开关 (share_notification): ${if (legacyNotifySwitch.checked) "开启" else "关闭"}",
-                    checked = legacyNotifySwitch.checked,
-                    onCheckedChange = onToggleLegacyShareNotification
+            if (nativeNotifyState.alive && !nativeNotifyState.nlsEnabled) {
+                ArrowPreference(
+                    title = "一键授予通知监听权",
+                    summary = "自动启用 NotifTransListenerService 并重绑监听",
+                    onClick = onGrantNativeNls
+                )
+                ArrowPreference(
+                    title = "前往系统通知使用权设置页",
+                    summary = "若系统限制自动授权，可手动勾选「设备互联」",
+                    onClick = onOpenNlsSettings
                 )
             }
 
@@ -617,10 +658,8 @@ private fun LazyListScope.nativeNotifySection(
                                 (if (entry.deviceSwitch == 1) BadgeTone.SUCCESS else BadgeTone.NEUTRAL),
                             "${entry.apps.size} 应用" to BadgeTone.PRIMARY
                         ),
-                        subtitle = "已订阅本机: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""}（点击移除）",
-                        onClick = {
-                            onRemoveNativeSubscription("notification_trans_feature", entry.deviceId)
-                        }
+                        subtitle = "已订阅本机: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""} · 点击管理或暂停/移除",
+                        onClick = { onEditSendTarget(entry) }
                     )
                     if (idx < nativeNotifyState.sendSubscriptions.lastIndex) {
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -1605,7 +1644,7 @@ private fun ManualDeviceDialog(
     OverlayDialog(
         show = show,
         title = "手动添加目标设备",
-        summary = "输入平板的 Xiaomi 设备 ID 与显示名称",
+        summary = "输入目标设备的 Xiaomi 设备 ID 与显示名称",
         onDismissRequest = onDismiss
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1620,7 +1659,7 @@ private fun ManualDeviceDialog(
             TextField(
                 value = deviceName,
                 onValueChange = { deviceName = it },
-                label = "设备备注名（如 Xiaomi Pad）",
+                label = "设备备注名（如 小米手机 / Xiaomi Pad）",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -1653,6 +1692,7 @@ private fun NativeSubscriptionEditorDialog(
     installedApps: List<InstalledAppInfo>,
     nativeAllAppsEnabled: Boolean,
     onDismiss: () -> Unit,
+    onToggleReceiveSwitch: (deviceId: String, enabled: Boolean) -> Unit,
     onSave: (deviceId: String, packages: List<String>) -> Unit,
     onRemove: (deviceId: String) -> Unit
 ) {
@@ -1740,7 +1780,7 @@ private fun NativeSubscriptionEditorDialog(
                         TextField(
                             value = extraPkgInput,
                             onValueChange = { extraPkgInput = it },
-                            label = "追加手机端独有包名（如 com.example.app）",
+                            label = "追加发送端独有包名（如 com.example.app）",
                             useLabelAsPlaceholder = true,
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -1758,15 +1798,29 @@ private fun NativeSubscriptionEditorDialog(
                     }
                 } else {
                     Text(
-                        text = "提示：开启上方「突破 6 应用白名单限制」开关后，可订阅对端手机安装的任意第三方应用。",
+                        text = "提示：开启「突破 6 应用白名单限制」后，可订阅对端设备安装的任意第三方应用（需收发双端开启）。",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 24.dp)
                     )
                 }
 
+                if (existingSub != null) {
+                    SwitchPreference(
+                        title = "接收该设备通知开关",
+                        summary = if (existingSub.deviceSwitch == 1) {
+                            "已开启：接收来自「$devName」的已订阅通知"
+                        } else {
+                            "已暂停：暂不弹出「$devName」发来的通知（保留应用列表）"
+                        },
+                        checked = existingSub.deviceSwitch == 1,
+                        insideMargin = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                        onCheckedChange = { enabled -> onToggleReceiveSwitch(devId, enabled) }
+                    )
+                }
+
                 Text(
-                    text = "说明：保存后将通过 Continuity 向「$devName」发起近场订阅。首次连接时手机端会弹出授权确认窗，允许后再点一次保存即可开始流转。",
+                    text = "说明：保存后将通过 Continuity 向「$devName」发起近场订阅。首次订阅时对端设备会弹出授权确认窗，允许后再点一次保存即可开始流转。",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 24.dp)
@@ -1842,6 +1896,119 @@ private fun NativeSubscriptionEditorDialog(
                 text = "确认移除",
                 onClick = {
                     showDeleteConfirm = false
+                    if (devId != null) onRemove(devId)
+                },
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                modifier = Modifier.weight(1f)
+            )
+        }
+    }
+}
+
+@Composable
+private fun NativeSendTargetDialog(
+    entry: NativeSubscriptionEntry?,
+    appLabelMap: Map<String, String>,
+    onDismiss: () -> Unit,
+    onToggleSwitch: (deviceId: String, enabled: Boolean) -> Unit,
+    onRemove: (deviceId: String) -> Unit
+) {
+    var showRemoveConfirm by remember(entry?.deviceId) { mutableStateOf(false) }
+    val devId = entry?.deviceId
+    val devName = entry?.deviceName?.ifBlank { entry.deviceId } ?: ""
+
+    OverlayDialog(
+        show = entry != null,
+        title = if (entry != null) "发送到 → $devName" else "",
+        summary = if (entry != null) {
+            "${entry.deviceTypeName} · 已订阅本机 ${entry.apps.size} 个应用"
+        } else {
+            ""
+        },
+        insideMargin = DpSize(0.dp, 24.dp),
+        onDismissRequest = onDismiss
+    ) {
+        if (entry != null && devId != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 460.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SwitchPreference(
+                    title = "向该设备发送本机通知",
+                    summary = if (entry.deviceSwitch == 1) {
+                        "已开启：按规则向「$devName」同步本机通知"
+                    } else {
+                        "已暂停：暂不向「$devName」推送（保留对方订阅关系）"
+                    },
+                    checked = entry.deviceSwitch == 1,
+                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                    onCheckedChange = { enabled -> onToggleSwitch(devId, enabled) }
+                )
+
+                Text(
+                    text = "对方已订阅的本机应用 (${entry.apps.size})",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .overScrollVertical()
+                ) {
+                    items(entry.apps) { pkg ->
+                        val label = appLabelMap[pkg]
+                        BasicComponent(
+                            title = label ?: pkg,
+                            summary = if (label != null && label != pkg) pkg else "",
+                            insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    TextButton(
+                        text = "移除接收端",
+                        onClick = { showRemoveConfirm = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "关闭",
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+
+    OverlayDialog(
+        show = showRemoveConfirm,
+        title = "确认移除接收端？",
+        summary = "将从本机发送列表中移除「$devName」($devId)，对方如需继续接收需重新发起订阅",
+        onDismissRequest = { showRemoveConfirm = false }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(
+                text = "取消",
+                onClick = { showRemoveConfirm = false },
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                text = "确认移除",
+                onClick = {
+                    showRemoveConfirm = false
                     if (devId != null) onRemove(devId)
                 },
                 colors = ButtonDefaults.textButtonColorsPrimary(),

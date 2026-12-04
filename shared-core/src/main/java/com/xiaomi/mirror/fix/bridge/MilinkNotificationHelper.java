@@ -2,6 +2,7 @@ package com.xiaomi.mirror.fix.bridge;
 
 import android.app.ActivityOptions;
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.ComponentName;
 import android.content.ContentResolver;
@@ -12,11 +13,13 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
+import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
+import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 
@@ -96,6 +99,8 @@ public final class MilinkNotificationHelper {
             "com.xiaomi.dist.notification.trans.client.sub.ISubscribeResult";
     public static final String CLS_APP_PKG_ID =
             "com.xiaomi.dist.notification.handler.utils.AppPkgId";
+    public static final String CLS_NOTIF_TRANS_LISTENER_SERVICE =
+            "com.xiaomi.dist.notification.listener.NotifTransListenerService";
 
     private static final String FEATURE_RECEIVE = "notification_receive_feature";
     private static final String FEATURE_TRANS = "notification_trans_feature";
@@ -701,6 +706,54 @@ public final class MilinkNotificationHelper {
         return out;
     }
 
+    public static JSONObject handleSetDeviceSwitch(Context context, ClassLoader cl, JSONObject payload) throws Exception {
+        String deviceId = payload.getString("deviceId");
+        String feature = payload.optString("feature", FEATURE_TRANS);
+        boolean enabled = payload.optBoolean("enabled", true);
+        int switchVal = enabled ? 1 : 0;
+
+        Class<?> smCls = cl.loadClass(CLS_SUBSCRIPTION_MANAGER);
+        Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
+        Object sm = ctor.newInstance(context, feature);
+        int ret = ((Number) smCls.getMethod("setDeviceSwitch", String.class, int.class)
+                .invoke(sm, deviceId, switchVal)).intValue();
+
+        JSONObject out = new JSONObject();
+        out.put("success", ret >= 0);
+        out.put("code", ret);
+        out.put("deviceId", deviceId);
+        out.put("enabled", enabled);
+        return out;
+    }
+
+    public static JSONObject handleGrantNativeNls(Context context, ClassLoader cl) throws Exception {
+        JSONObject res = new JSONObject();
+        ComponentName cn = new ComponentName(context.getPackageName(), CLS_NOTIF_TRANS_LISTENER_SERVICE);
+        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        long token = Binder.clearCallingIdentity();
+        try {
+            if (nm != null) {
+                Method setGranted = nm.getClass().getMethod(
+                        "setNotificationListenerAccessGranted", ComponentName.class, boolean.class);
+                setGranted.invoke(nm, cn, true);
+            }
+            try {
+                Class<?> settingCls = cl.loadClass(CLS_NOTIF_TRANS_SETTING);
+                invokeStatic(settingCls, "enableNotifListenerService", new Class[]{Context.class}, context);
+            } catch (Throwable ignored) {
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                NotificationListenerService.requestRebind(cn);
+            }
+        } catch (Throwable t) {
+            res.put("error", t.getMessage());
+        } finally {
+            Binder.restoreCallingIdentity(token);
+        }
+        res.put("granted", isNlsListenerEnabled(context));
+        return res;
+    }
+
     @SuppressWarnings("deprecation")
     public static Bundle handleGetFeatureNotificationPendingIntent(Context context) {
         Intent launch = new Intent();
@@ -840,6 +893,10 @@ public final class MilinkNotificationHelper {
                     if (id.isEmpty() || id.equals(localId)) continue;
                     int type = ((Number) td.getClass().getMethod("getDeviceType").invoke(td)).intValue();
                     if (type != 1 && type != 2) continue;
+                    if (type == 2 && !isPadBuild()
+                            && !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                        continue;
+                    }
                     String name = String.valueOf(td.getClass().getMethod("getDeviceName").invoke(td));
                     boolean hasWlan = Boolean.TRUE.equals(td.getClass().getMethod("hasWlan").invoke(td));
                     JSONObject existing = map.get(id);
@@ -880,6 +937,10 @@ public final class MilinkNotificationHelper {
                 if (id.isEmpty()) continue;
                 int type = ((Number) c.getMethod("getDeviceType").invoke(dev)).intValue();
                 if (type == 16777280) continue; // 跳过 Apple Watch，此处聚焦小米设备
+                if (type == 2 && !isPadBuild()
+                        && !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                    continue;
+                }
                 String marketName = safeStr(c.getMethod("getMarketName").invoke(dev));
                 String devName = safeStr(c.getMethod("getDeviceName").invoke(dev));
                 String displayName = !marketName.isEmpty() ? marketName : (!devName.isEmpty() ? devName : id);

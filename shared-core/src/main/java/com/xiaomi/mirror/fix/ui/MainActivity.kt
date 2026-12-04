@@ -270,11 +270,11 @@ private fun ControlCenterApp(
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL),
                     onToggleNativeBidirectional = { enabled ->
                         toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, enabled)
-                        if (enabled) {
-                            scope.launch {
+                        scope.launch {
+                            if (enabled) {
                                 client.callMilinkNotif("start_native_notify_discovery")
-                                nativeNotifyState = client.fetchNativeNotifyState()
                             }
+                            nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
                     onTogglePadReceiveState = { enabled ->
@@ -291,11 +291,22 @@ private fun ControlCenterApp(
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
+                    onGrantNativeNls = {
+                        scope.launch {
+                            val res = client.callMilinkNotif("grant_native_nls")
+                            busyMessage = if (res.ok && res.data.optBoolean("granted", false)) {
+                                "原生跨设备通知监听权限已自动授予"
+                            } else {
+                                "自动授权未生效: ${res.data.optString("error", res.error)}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
                     onStartNativeDiscovery = {
                         scope.launch {
                             val res = client.callMilinkNotif("start_native_notify_discovery")
                             busyMessage = if (res.ok) {
-                                "已触发近场设备扫描，请确保手机与平板登录同一小米账号并开启互联"
+                                "已触发近场设备扫描，请确保双方设备登录同一小米账号并开启互联"
                             } else {
                                 "扫描失败: ${res.error}"
                             }
@@ -320,11 +331,26 @@ private fun ControlCenterApp(
                                 res.ok && res.data.optBoolean("success", false) ->
                                     "已保存对 $deviceId 的订阅 (${packages.size} 个应用)"
                                 code == -2 ->
-                                    "请在目标手机上点击弹窗「允许跨设备通知」授权后重试"
+                                    "请在对端设备上点击弹窗「允许跨设备通知」授权后重试"
                                 code == -1 ->
                                     "对端设备跨设备互联或通知开关未开启"
                                 else ->
                                     "订阅返回 ($code): ${res.data.optString("message", res.error)}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    onSetNativeDeviceSwitch = { feature, deviceId, enabled ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("feature", feature)
+                                .put("deviceId", deviceId)
+                                .put("enabled", enabled)
+                            val res = client.callMilinkNotif("native_notify_set_device_switch", payload)
+                            busyMessage = if (res.ok && res.data.optBoolean("success", false)) {
+                                "已${if (enabled) "开启" else "暂停"}设备 $deviceId 的通知同步"
+                            } else {
+                                "切换失败: ${res.error}"
                             }
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
