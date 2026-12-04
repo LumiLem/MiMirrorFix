@@ -64,6 +64,8 @@ fun NotificationsTab(
     busyMessage: String?,
     bypassLockScreen: Boolean,
     onToggleBypassLockScreen: (Boolean) -> Unit,
+    syncFocusIsland: Boolean,
+    onToggleSyncFocusIsland: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
@@ -180,6 +182,16 @@ fun NotificationsTab(
                         },
                         checked = bypassLockScreen,
                         onCheckedChange = onToggleBypassLockScreen
+                    )
+                    SwitchPreference(
+                        title = "跨端同步超级岛 / 焦点通知样式",
+                        summary = if (syncFocusIsland) {
+                            "已开启：原通知为超级岛/焦点通知时，在对端同步还原样式（需收发双端装模块）"
+                        } else {
+                            "已关闭：除短信验证码外，其余焦点通知按普通通知样式转发"
+                        },
+                        checked = syncFocusIsland,
+                        onCheckedChange = onToggleSyncFocusIsland
                     )
                 }
             }

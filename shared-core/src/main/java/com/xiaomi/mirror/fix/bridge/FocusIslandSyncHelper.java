@@ -1,0 +1,577 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.app.Notification;
+import android.content.Context;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.graphics.drawable.Icon;
+import android.os.Build;
+import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
+import android.util.Base64;
+import android.util.Log;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * 超级岛 / 焦点通知跨端同步编解码与缓存助手：
+ * - 发送端（手机）：从 StatusBarNotification 提取 miui.focus.param 与 miui.focus.pics 并注入 notif.forward RPC；
+ * - 接收端（平板/手机）：从收到的新增载荷还原 miui.focus.param 与 miui.focus.pics，或在仅含 RemoteViews 时降级通用超级岛卡片。
+ */
+public final class FocusIslandSyncHelper {
+
+    private static final String TAG = "MiMirrorFix-Focus";
+    private static final String EXTRA_FOCUS_PARAM = "miui.focus.param";
+    private static final String EXTRA_FOCUS_PICS = "miui.focus.pics";
+    private static final String EXTRA_FOCUS_RV = "miui.focus.rv";
+    private static final String EXTRA_FOCUS_CUSTOM = "miui.focus.param.custom";
+    private static final String KEY_RPC_FOCUS = "mmfFocus";
+    private static final String KEY_FALLBACK_PIC = "miui.focus.pic_app_ic";
+
+    private static final int MAX_CACHE_ENTRIES = 64;
+    private static final long CACHE_TTL_MS = 120_000L;
+    private static final int MAX_ICON_PX = 128;
+    private static final int MAX_TOTAL_PICS_B64_CHARS = 160_000;
+
+    private static final Map<String, CachedFocusPayload> sOutgoingCache = new BoundedLruMap<>();
+    private static final Map<String, CachedFocusPayload> sIncomingCache = new BoundedLruMap<>();
+
+    private FocusIslandSyncHelper() {
+    }
+
+    public static boolean isEnabled() {
+        return FeatureConfig.isEnabled(
+                FeatureConfig.KEY_FORWARD_FOCUS_ISLAND,
+                FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND)
+        );
+    }
+
+    public static void captureOutgoingFocus(Context context, StatusBarNotification sbn) {
+        if (!isEnabled() || sbn == null) return;
+        Notification n = sbn.getNotification();
+        if (n == null || n.extras == null) return;
+
+        Bundle extras = n.extras;
+        String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
+        boolean hasRv = extras.containsKey(EXTRA_FOCUS_RV) || extras.containsKey(EXTRA_FOCUS_CUSTOM);
+        if ((rawParam == null || rawParam.trim().isEmpty()) && !hasRv) {
+            return;
+        }
+
+        String pkg = safeStr(sbn.getPackageName());
+        String notifKey = safeStr(sbn.getKey());
+        String title = charSeqToString(extras.getCharSequence("android.title"));
+        String content = charSeqToString(extras.getCharSequence("android.text"));
+
+        String cleanedParam = sanitizeFocusParamJson(rawParam);
+        boolean fallbackIsland = cleanedParam == null;
+        Map<String, String> picsBase64 = new LinkedHashMap<>();
+
+        if (!fallbackIsland) {
+            Bundle picsBundle = extras.getBundle(EXTRA_FOCUS_PICS);
+            if (picsBundle != null) {
+                extractPicsBundle(context, pkg, picsBundle, picsBase64);
+            }
+        }
+
+        CachedFocusPayload payload = new CachedFocusPayload(
+                System.currentTimeMillis(),
+                cleanedParam,
+                fallbackIsland,
+                pkg,
+                title,
+                content,
+                picsBase64
+        );
+
+        synchronized (sOutgoingCache) {
+            if (!notifKey.isEmpty()) {
+                sOutgoingCache.put(notifKey, payload);
+            }
+            if (!pkg.isEmpty()) {
+                sOutgoingCache.put(buildTitleKey(pkg, title, content), payload);
+                if (!title.isEmpty()) {
+                    sOutgoingCache.put(buildTitleKey(pkg, title, ""), payload);
+                }
+            }
+        }
+    }
+
+    /**
+     * 若发送出的 a2a deviceExtra 属于 notif.forward 且存在对应焦点通知缓存，则向 notification JSON 注入 mmfFocus 字段。
+     * 返回修改后的 deviceExtra；未改动时返回 null。
+     */
+    public static String injectOutgoingFocusIfPresent(String deviceExtra) {
+        if (!isEnabled() || deviceExtra == null || !deviceExtra.contains("\"notif.forward\"")) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(deviceExtra);
+            JSONObject envelope = root.optJSONObject("envelope");
+            if (envelope == null) return null;
+            JSONObject params = envelope.optJSONObject("params");
+            if (params == null || !"notif.forward".equals(params.optString("rpccallMethod"))) {
+                return null;
+            }
+            JSONObject rpcParams = params.optJSONObject("rpccallParams");
+            if (rpcParams == null) return null;
+            JSONObject notifJson = rpcParams.optJSONObject("notification");
+            if (notifJson == null) return null;
+
+            // 短信验证码沿用超级小爱原生 VerifyCodeIslandBuilder，不做覆盖
+            if (!notifJson.optString("verifyCode", "").isEmpty()) {
+                return null;
+            }
+
+            String notifKey = notifJson.optString("notificationKey", "");
+            String pkg = notifJson.optString("packageName", "");
+            String title = notifJson.optString("title", "");
+            String content = notifJson.optString("content", "");
+
+            CachedFocusPayload payload = findOutgoingPayload(notifKey, pkg, title, content);
+            if (payload == null) return null;
+
+            notifJson.put(KEY_RPC_FOCUS, payload.toJson());
+            Log.i(TAG, "Attached mmfFocus to notif.forward pkg=" + pkg
+                    + " fallback=" + payload.fallbackIsland
+                    + " pics=" + payload.picsBase64.size());
+            return root.toString();
+        } catch (Throwable t) {
+            Log.w(TAG, "injectOutgoingFocusIfPresent failed: " + t.getMessage());
+            return null;
+        }
+    }
+
+    public static void captureIncomingFocus(Object rpcCall) {
+        if (!isEnabled() || rpcCall == null) return;
+        try {
+            Object methodObj = rpcCall.getClass().getMethod("getRpccallMethod").invoke(rpcCall);
+            if (!"notif.forward".equals(methodObj)) return;
+            Object paramsObj = rpcCall.getClass().getMethod("getRpccallParams").invoke(rpcCall);
+            if (!(paramsObj instanceof JSONObject)) return;
+
+            JSONObject rpcParams = (JSONObject) paramsObj;
+            JSONObject notifJson = rpcParams.optJSONObject("notification");
+            if (notifJson == null) return;
+            if (!notifJson.optString("verifyCode", "").isEmpty()) return;
+
+            JSONObject focusJson = notifJson.optJSONObject(KEY_RPC_FOCUS);
+            if (focusJson == null) return;
+
+            String pkg = notifJson.optString("packageName", "");
+            String title = notifJson.optString("title", "");
+            String content = notifJson.optString("content", "");
+            CachedFocusPayload payload = CachedFocusPayload.fromJson(focusJson, pkg, title, content);
+            if (payload == null) return;
+
+            synchronized (sIncomingCache) {
+                sIncomingCache.put(buildTitleKey(pkg, title, content), payload);
+                if (!title.isEmpty()) {
+                    sIncomingCache.put(buildTitleKey(pkg, title, ""), payload);
+                }
+                if (!pkg.isEmpty()) {
+                    sIncomingCache.put("pkg:" + pkg, payload);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "captureIncomingFocus failed: " + t.getMessage());
+        }
+    }
+
+    public static void applyIncomingFocusIfMatched(Context context, String tag, Notification notification) {
+        if (!isEnabled() || tag == null || !tag.startsWith("nf:")) return;
+        if (notification == null || notification.extras == null) return;
+        // 已有焦点参数（如短信验证码）保持原样
+        if (notification.extras.containsKey(EXTRA_FOCUS_PARAM)) return;
+
+        Bundle extras = notification.extras;
+        String pkg = safeStr(extras.getString("hyperOs.packageName", ""));
+        String title = charSeqToString(extras.getCharSequence("android.title"));
+        String text = charSeqToString(extras.getCharSequence("android.text"));
+
+        CachedFocusPayload payload = findIncomingPayload(pkg, title, text);
+        if (payload == null) return;
+
+        try {
+            if (!payload.fallbackIsland && payload.paramJson != null && !payload.paramJson.isEmpty()) {
+                extras.putString(EXTRA_FOCUS_PARAM, payload.paramJson);
+                Bundle picsBundle = decodePicsBundle(payload.picsBase64);
+                if (!picsBundle.isEmpty()) {
+                    extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
+                }
+                Log.i(TAG, "Applied synced focus param_v2 to forwarded notification pkg=" + pkg
+                        + " pics=" + picsBundle.size());
+                return;
+            }
+
+            // RemoteViews-only 等无法直传样式时，使用通用超级岛模板并保留源应用图标
+            String effectiveTitle = !title.isEmpty() ? title : payload.title;
+            String effectiveText = !text.isEmpty() ? text : payload.content;
+            if (effectiveTitle.isEmpty() && effectiveText.isEmpty()) return;
+
+            Icon appIcon = extractAppIconFromNotification(extras, notification);
+            String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText);
+            extras.putString(EXTRA_FOCUS_PARAM, fallbackParam);
+            if (appIcon != null) {
+                Bundle picsBundle = new Bundle();
+                picsBundle.putParcelable(KEY_FALLBACK_PIC, appIcon);
+                extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
+            }
+            Log.i(TAG, "Applied generic fallback super island pkg=" + pkg);
+        } catch (Throwable t) {
+            Log.w(TAG, "applyIncomingFocusIfMatched failed: " + t.getMessage());
+        }
+    }
+
+    private static CachedFocusPayload findOutgoingPayload(String notifKey, String pkg, String title, String content) {
+        long now = System.currentTimeMillis();
+        synchronized (sOutgoingCache) {
+            CachedFocusPayload p = validOrRemove(sOutgoingCache, notifKey, now);
+            if (p != null) return p;
+            p = validOrRemove(sOutgoingCache, buildTitleKey(pkg, title, content), now);
+            if (p != null) return p;
+            return validOrRemove(sOutgoingCache, buildTitleKey(pkg, title, ""), now);
+        }
+    }
+
+    private static CachedFocusPayload findIncomingPayload(String pkg, String title, String text) {
+        long now = System.currentTimeMillis();
+        synchronized (sIncomingCache) {
+            CachedFocusPayload p = validOrRemove(sIncomingCache, buildTitleKey(pkg, title, text), now);
+            if (p != null) return p;
+            p = validOrRemove(sIncomingCache, buildTitleKey(pkg, title, ""), now);
+            if (p != null) return p;
+            if (!pkg.isEmpty()) {
+                return validOrRemove(sIncomingCache, "pkg:" + pkg, now);
+            }
+            return null;
+        }
+    }
+
+    private static CachedFocusPayload validOrRemove(Map<String, CachedFocusPayload> map, String key, long now) {
+        if (key == null || key.isEmpty()) return null;
+        CachedFocusPayload p = map.get(key);
+        if (p == null) return null;
+        if (now - p.createdAtMs > CACHE_TTL_MS) {
+            map.remove(key);
+            return null;
+        }
+        return p;
+    }
+
+    private static String sanitizeFocusParamJson(String rawParam) {
+        if (rawParam == null || rawParam.trim().isEmpty()) return null;
+        try {
+            JSONObject root = new JSONObject(rawParam);
+            JSONObject paramV2 = root.optJSONObject("param_v2");
+            if (paramV2 == null) {
+                return null;
+            }
+            stripLocalActionsRecursively(paramV2);
+            paramV2.put("filterWhenNoPermission", false);
+            paramV2.put("enableFloat", true);
+            return root.toString();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static void stripLocalActionsRecursively(Object node) {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            obj.remove("actions");
+            obj.remove("actionInfo");
+            obj.remove("actionIntent");
+            obj.remove("actionIntentType");
+            String actVal = obj.optString("action", "");
+            if (actVal.startsWith("miui.focus.action_")) {
+                obj.remove("action");
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                stripLocalActionsRecursively(obj.opt(k));
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                stripLocalActionsRecursively(arr.opt(i));
+            }
+        }
+    }
+
+    private static void extractPicsBundle(
+            Context context,
+            String pkg,
+            Bundle picsBundle,
+            Map<String, String> outMap
+    ) {
+        Context iconCtx = resolvePackageContext(context, pkg);
+        int totalChars = 0;
+        for (String key : picsBundle.keySet()) {
+            if (key == null) continue;
+            @SuppressWarnings("deprecation")
+            Object val = picsBundle.get(key);
+            Bitmap bmp = toScaledBitmap(iconCtx, context, val);
+            if (bmp == null) continue;
+            String b64 = encodeBitmapBase64(bmp);
+            if (b64 == null || b64.isEmpty()) continue;
+            if (totalChars + b64.length() > MAX_TOTAL_PICS_B64_CHARS) {
+                continue;
+            }
+            outMap.put(key, b64);
+            totalChars += b64.length();
+        }
+    }
+
+    private static Bundle decodePicsBundle(Map<String, String> picsMap) {
+        Bundle b = new Bundle();
+        for (Map.Entry<String, String> entry : picsMap.entrySet()) {
+            try {
+                byte[] bytes = Base64.decode(entry.getValue(), Base64.DEFAULT);
+                Bitmap bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.length);
+                if (bmp != null) {
+                    b.putParcelable(entry.getKey(), Icon.createWithBitmap(bmp));
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return b;
+    }
+
+    private static Context resolvePackageContext(Context hostCtx, String pkg) {
+        if (hostCtx == null || pkg == null || pkg.isEmpty()) return hostCtx;
+        try {
+            return hostCtx.createPackageContext(pkg, Context.CONTEXT_IGNORE_SECURITY);
+        } catch (Throwable ignored) {
+            return hostCtx;
+        }
+    }
+
+    private static Bitmap toScaledBitmap(Context pkgCtx, Context hostCtx, Object iconOrBitmap) {
+        try {
+            Bitmap raw = null;
+            if (iconOrBitmap instanceof Bitmap) {
+                raw = (Bitmap) iconOrBitmap;
+            } else if (iconOrBitmap instanceof Icon) {
+                Icon icon = (Icon) iconOrBitmap;
+                Drawable d = null;
+                if (pkgCtx != null) {
+                    try {
+                        d = icon.loadDrawable(pkgCtx);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (d == null && hostCtx != null && hostCtx != pkgCtx) {
+                    try {
+                        d = icon.loadDrawable(hostCtx);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (d != null) {
+                    raw = drawableToBitmap(d);
+                }
+            }
+            if (raw == null || raw.isRecycled()) return null;
+            int w = raw.getWidth();
+            int h = raw.getHeight();
+            if (w <= 0 || h <= 0) return null;
+            if (w <= MAX_ICON_PX && h <= MAX_ICON_PX) {
+                return raw;
+            }
+            float scale = Math.min((float) MAX_ICON_PX / w, (float) MAX_ICON_PX / h);
+            int nw = Math.max(1, Math.round(w * scale));
+            int nh = Math.max(1, Math.round(h * scale));
+            return Bitmap.createScaledBitmap(raw, nw, nh, true);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Bitmap drawableToBitmap(Drawable d) {
+        if (d instanceof BitmapDrawable) {
+            Bitmap b = ((BitmapDrawable) d).getBitmap();
+            if (b != null) return b;
+        }
+        int w = d.getIntrinsicWidth() > 0 ? Math.min(d.getIntrinsicWidth(), MAX_ICON_PX) : MAX_ICON_PX;
+        int h = d.getIntrinsicHeight() > 0 ? Math.min(d.getIntrinsicHeight(), MAX_ICON_PX) : MAX_ICON_PX;
+        Bitmap bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bmp);
+        d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+        d.draw(canvas);
+        return bmp;
+    }
+
+    private static String encodeBitmapBase64(Bitmap bmp) {
+        try {
+            ByteArrayOutputStream baos = new ByteArrayOutputStream();
+            Bitmap.CompressFormat fmt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? Bitmap.CompressFormat.WEBP_LOSSY
+                    : Bitmap.CompressFormat.PNG;
+            bmp.compress(fmt, 82, baos);
+            return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Icon extractAppIconFromNotification(Bundle extras, Notification notification) {
+        @SuppressWarnings("deprecation")
+        Object miuiIcon = extras.get("miui.appIcon");
+        if (miuiIcon instanceof Icon) {
+            return (Icon) miuiIcon;
+        }
+        if (miuiIcon instanceof Bitmap) {
+            return Icon.createWithBitmap((Bitmap) miuiIcon);
+        }
+        return notification.getLargeIcon();
+    }
+
+    private static String buildGenericIslandParamJson(String title, String content) throws Exception {
+        String safeTitle = title != null && !title.isEmpty() ? title : safeStr(content);
+        String safeContent = content != null ? content : "";
+
+        JSONObject picInfo = new JSONObject()
+                .put("type", 1)
+                .put("pic", KEY_FALLBACK_PIC);
+        JSONObject textInfo = new JSONObject()
+                .put("title", safeTitle)
+                .put("showHighlightColor", false);
+        JSONObject imageTextInfoLeft = new JSONObject()
+                .put("type", 3)
+                .put("picInfo", picInfo)
+                .put("textInfo", textInfo);
+        JSONObject bigIslandArea = new JSONObject()
+                .put("imageTextInfoLeft", imageTextInfoLeft);
+        JSONObject smallIslandArea = new JSONObject()
+                .put("picInfo", picInfo);
+        JSONObject paramIsland = new JSONObject()
+                .put("islandProperty", 1)
+                .put("islandTimeout", 15)
+                .put("bigIslandArea", bigIslandArea)
+                .put("smallIslandArea", smallIslandArea);
+        JSONObject animIconInfo = new JSONObject()
+                .put("src", KEY_FALLBACK_PIC);
+        JSONObject iconTextInfo = new JSONObject()
+                .put("animIconInfo", animIconInfo)
+                .put("content", safeTitle)
+                .put("subContent", safeContent);
+
+        JSONObject paramV2 = new JSONObject()
+                .put("protocol", 1)
+                .put("updatable", true)
+                .put("enableFloat", true)
+                .put("filterWhenNoPermission", false)
+                .put("reopen", false)
+                .put("timeout", 30)
+                .put("business", "super_island_fwd")
+                .put("param_island", paramIsland)
+                .put("iconTextInfo", iconTextInfo);
+
+        return new JSONObject().put("param_v2", paramV2).toString();
+    }
+
+    private static String buildTitleKey(String pkg, String title, String content) {
+        return safeStr(pkg) + "|" + safeStr(title) + "|" + safeStr(content);
+    }
+
+    private static String charSeqToString(CharSequence cs) {
+        return cs != null ? cs.toString() : "";
+    }
+
+    private static String safeStr(String s) {
+        return s != null ? s : "";
+    }
+
+    private static final class CachedFocusPayload {
+        final long createdAtMs;
+        final String paramJson;
+        final boolean fallbackIsland;
+        final String pkg;
+        final String title;
+        final String content;
+        final Map<String, String> picsBase64;
+
+        CachedFocusPayload(
+                long createdAtMs,
+                String paramJson,
+                boolean fallbackIsland,
+                String pkg,
+                String title,
+                String content,
+                Map<String, String> picsBase64
+        ) {
+            this.createdAtMs = createdAtMs;
+            this.paramJson = paramJson;
+            this.fallbackIsland = fallbackIsland;
+            this.pkg = pkg;
+            this.title = title;
+            this.content = content;
+            this.picsBase64 = picsBase64;
+        }
+
+        JSONObject toJson() throws Exception {
+            JSONObject obj = new JSONObject();
+            obj.put("fallback", fallbackIsland);
+            if (paramJson != null) {
+                obj.put("param", paramJson);
+            }
+            if (!picsBase64.isEmpty()) {
+                JSONObject picsObj = new JSONObject();
+                for (Map.Entry<String, String> e : picsBase64.entrySet()) {
+                    picsObj.put(e.getKey(), e.getValue());
+                }
+                obj.put("pics", picsObj);
+            }
+            return obj;
+        }
+
+        static CachedFocusPayload fromJson(JSONObject obj, String pkg, String title, String content) {
+            if (obj == null) return null;
+            boolean fallback = obj.optBoolean("fallback", false);
+            String param = obj.optString("param", null);
+            if (param != null && param.isEmpty()) param = null;
+            if (!fallback && param == null) return null;
+
+            Map<String, String> pics = new LinkedHashMap<>();
+            JSONObject picsObj = obj.optJSONObject("pics");
+            if (picsObj != null) {
+                Iterator<String> keys = picsObj.keys();
+                while (keys.hasNext()) {
+                    String k = keys.next();
+                    String v = picsObj.optString(k, "");
+                    if (!v.isEmpty()) pics.put(k, v);
+                }
+            }
+            return new CachedFocusPayload(
+                    System.currentTimeMillis(),
+                    param,
+                    fallback,
+                    pkg,
+                    title,
+                    content,
+                    pics
+            );
+        }
+    }
+
+    private static final class BoundedLruMap<K, V> extends LinkedHashMap<K, V> {
+        BoundedLruMap() {
+            super(32, 0.75f, true);
+        }
+
+        @Override
+        protected boolean removeEldestEntry(Entry<K, V> eldest) {
+            return size() > MAX_CACHE_ENTRIES;
+        }
+    }
+}

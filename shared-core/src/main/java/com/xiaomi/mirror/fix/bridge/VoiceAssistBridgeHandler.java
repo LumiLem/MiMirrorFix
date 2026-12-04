@@ -42,6 +42,7 @@ public final class VoiceAssistBridgeHandler {
     public static final String CLS_MANAGE_TOOL = "com.aios.osbot.tools.notification.ManageNotificationTool";
     public static final String CLS_LISTENER = "com.aios.osbot.im.service.notification.NotificationForwardListener";
     public static final String CLS_DEVICE_SERVICE_IMPL = "fm.b";
+    public static final String CLS_NOTIF_FORWARD_RPC = "com.aios.osbot.interconnect.rpc.a";
 
     private static volatile Object sSubscriptionStore;
     private static volatile Object sPermissionStore;
@@ -59,6 +60,95 @@ public final class VoiceAssistBridgeHandler {
         if (context != null && sAppContext == null) {
             sAppContext = context.getApplicationContext();
         }
+    }
+
+    public static Context getAppContext() {
+        return sAppContext;
+    }
+
+    /**
+     * 查找 NotificationForwardListener 覆写的 onNotificationPosted 方法，
+     * 优先匹配单参数 onNotificationPosted(StatusBarNotification)，回退双参数重载。
+     */
+    public static Method findOnNotificationPostedMethod(Class<?> listenerCls) {
+        if (listenerCls == null) return null;
+        Method fallbackTwoArg = null;
+        for (Method m : listenerCls.getDeclaredMethods()) {
+            if (!"onNotificationPosted".equals(m.getName()) || m.isBridge() || m.isSynthetic()) {
+                continue;
+            }
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 1
+                    && android.service.notification.StatusBarNotification.class.isAssignableFrom(params[0])) {
+                m.setAccessible(true);
+                return m;
+            }
+            if (params.length == 2
+                    && android.service.notification.StatusBarNotification.class.isAssignableFrom(params[0])) {
+                m.setAccessible(true);
+                fallbackTwoArg = m;
+            }
+        }
+        return fallbackTwoArg;
+    }
+
+    /**
+     * 查找 DeviceService 实现类 (fm.b) 上的 sendMessage / sendMessage-* 方法。
+     */
+    public static List<Method> findSendMessageMethods(Class<?> deviceServiceCls) {
+        List<Method> result = new ArrayList<>();
+        if (deviceServiceCls == null) return result;
+        for (Method m : deviceServiceCls.getDeclaredMethods()) {
+            if (m.isBridge() || m.isSynthetic()) continue;
+            String name = m.getName();
+            if (!"sendMessage".equals(name) && !name.startsWith("sendMessage-")) continue;
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length < 3) continue;
+            boolean hasStringParam = false;
+            for (Class<?> p : params) {
+                if (p == String.class) {
+                    hasStringParam = true;
+                    break;
+                }
+            }
+            if (hasStringParam) {
+                m.setAccessible(true);
+                result.add(m);
+            }
+        }
+        return result;
+    }
+
+    /**
+     * 在 DeviceService.sendMessage 参数数组中定位包含 "notif.forward" 的 deviceExtra JSON 字符串下标。
+     */
+    public static int findNotifForwardDeviceExtraIndex(Object[] args) {
+        if (args == null) return -1;
+        for (int i = 0; i < args.length; i++) {
+            Object arg = args[i];
+            if (arg instanceof String && ((String) arg).contains("\"notif.forward\"")) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * 查找 NotifForwardRpcHandler (com.aios.osbot.interconnect.rpc.a) 的 handle(fromDeviceId, rpcCall, ...) 方法。
+     */
+    public static List<Method> findRpcHandleMethods(Class<?> rpcCls) {
+        List<Method> result = new ArrayList<>();
+        if (rpcCls == null) return result;
+        for (Method m : rpcCls.getDeclaredMethods()) {
+            if (!"handle".equals(m.getName()) || m.isBridge() || m.isSynthetic()) continue;
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length >= 2 && params[0] == String.class
+                    && params[1] != String.class && !params[1].isPrimitive()) {
+                m.setAccessible(true);
+                result.add(m);
+            }
+        }
+        return result;
     }
 
     public static void onSubscriptionStoreCreated(Object store) {

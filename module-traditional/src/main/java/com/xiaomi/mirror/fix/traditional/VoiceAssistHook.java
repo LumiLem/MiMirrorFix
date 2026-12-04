@@ -1,9 +1,14 @@
 package com.xiaomi.mirror.fix.traditional;
 
 import android.app.Application;
+import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.ContentProvider;
+import android.content.Context;
 import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FocusIslandSyncHelper;
 import com.xiaomi.mirror.fix.bridge.VoiceAssistBridgeHandler;
 import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
@@ -28,6 +33,7 @@ public class VoiceAssistHook {
         hookConstructors(cl, VoiceAssistBridgeHandler.CLS_MANAGE_TOOL,
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(cl);
+        hookFocusIslandSync(cl);
     }
 
     private interface ConstructorCallback {
@@ -120,8 +126,102 @@ public class VoiceAssistHook {
             } else {
                 XposedBridge.log(TAG + "NotificationForwardListener lock-screen check method not found");
             }
+
+            Method onPosted = VoiceAssistBridgeHandler.findOnNotificationPostedMethod(cls);
+            if (onPosted != null) {
+                XposedBridge.hookMethod(onPosted, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        Object sbnObj = (param.args != null && param.args.length > 0) ? param.args[0] : null;
+                        if (sbnObj instanceof StatusBarNotification) {
+                            Context ctx = (param.thisObject instanceof Context)
+                                    ? (Context) param.thisObject
+                                    : VoiceAssistBridgeHandler.getAppContext();
+                            FocusIslandSyncHelper.captureOutgoingFocus(ctx, (StatusBarNotification) sbnObj);
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked NotificationForwardListener.onNotificationPosted");
+            } else {
+                XposedBridge.log(TAG + "NotificationForwardListener.onNotificationPosted not found");
+            }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook NotificationForwardListener: " + t.getMessage());
+        }
+    }
+
+    private static void hookFocusIslandSync(ClassLoader cl) {
+        try {
+            Class<?> deviceSvcCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_DEVICE_SERVICE_IMPL);
+            int sendCount = 0;
+            for (Method sendMethod : VoiceAssistBridgeHandler.findSendMessageMethods(deviceSvcCls)) {
+                XposedBridge.hookMethod(sendMethod, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(param.args);
+                        if (extraIdx >= 0) {
+                            String updated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(
+                                    (String) param.args[extraIdx]
+                            );
+                            if (updated != null) {
+                                param.args[extraIdx] = updated;
+                            }
+                        }
+                    }
+                });
+                sendCount++;
+            }
+            XposedBridge.log(TAG + "Hooked DeviceService.sendMessage methods count=" + sendCount);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook DeviceService.sendMessage: " + t.getMessage());
+        }
+
+        try {
+            Class<?> rpcCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_NOTIF_FORWARD_RPC);
+            int handleCount = 0;
+            for (Method handleMethod : VoiceAssistBridgeHandler.findRpcHandleMethods(rpcCls)) {
+                XposedBridge.hookMethod(handleMethod, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (param.args != null && param.args.length >= 2) {
+                            FocusIslandSyncHelper.captureIncomingFocus(param.args[1]);
+                        }
+                    }
+                });
+                handleCount++;
+            }
+            XposedBridge.log(TAG + "Hooked NotifForwardRpcHandler.handle methods count=" + handleCount);
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook NotifForwardRpcHandler.handle: " + t.getMessage());
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                    NotificationManager.class,
+                    "notify",
+                    String.class,
+                    int.class,
+                    Notification.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (param.args != null && param.args.length >= 3) {
+                                Object tagObj = param.args[0];
+                                Object notifObj = param.args[2];
+                                if (tagObj instanceof String && notifObj instanceof Notification) {
+                                    FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                            VoiceAssistBridgeHandler.getAppContext(),
+                                            (String) tagObj,
+                                            (Notification) notifObj
+                                    );
+                                }
+                            }
+                        }
+                    }
+            );
+            XposedBridge.log(TAG + "Hooked NotificationManager.notify for focus island sync");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook NotificationManager.notify: " + t.getMessage());
         }
     }
 }

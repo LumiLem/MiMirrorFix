@@ -237,6 +237,13 @@ fun ModuleTab(
                             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
                         onCheckedChange = { onToggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, it) }
                     )
+                    SwitchPreference(
+                        title = "跨端同步超级岛 / 焦点通知样式",
+                        summary = "原通知为超级岛/焦点通知时，在目标设备还原其超级岛样式（需收发双端安装模块）",
+                        checked = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, it) }
+                    )
                 }
             }
 

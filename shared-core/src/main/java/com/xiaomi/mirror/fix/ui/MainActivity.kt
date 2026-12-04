@@ -224,6 +224,11 @@ private fun ControlCenterApp(
                     onToggleBypassLockScreen = { enabled ->
                         toggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, enabled)
                     },
+                    syncFocusIsland = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND),
+                    onToggleSyncFocusIsland = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, enabled)
+                    },
                     onRefresh = { refreshAll() },
                     onGrantNls = {
                         scope.launch {
