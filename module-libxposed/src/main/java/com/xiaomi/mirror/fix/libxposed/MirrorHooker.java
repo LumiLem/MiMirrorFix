@@ -18,14 +18,29 @@ import java.util.List;
 public class MirrorHooker {
 
     public static void hook(XposedModule module, ClassLoader cl) {
-        hookBridgeProviderCall(module);
+        hookBridgeProviderCall(module, cl);
         hookLockPasswordCheck(module, cl);
         hookTransitionReadyState(module, cl);
         hookSupportSubScreen(module, cl);
         hookForegroundInfoCompat(module, cl);
     }
 
-    private static void hookBridgeProviderCall(XposedModule module) {
+    private static void hookBridgeProviderCall(XposedModule module, ClassLoader cl) {
+        XposedInterface.Hooker providerHooker = chain -> {
+            String method = (String) chain.getArgs().get(0);
+            ContentProvider provider = (ContentProvider) chain.getThisObject();
+            Bundle extras = (Bundle) chain.getArgs().get(2);
+            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                String arg = (String) chain.getArgs().get(1);
+                Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
+                if (handled != null) {
+                    return handled;
+                }
+            }
+            Bundle result = (Bundle) chain.proceed();
+            Bundle override = MirrorBridgeHandler.handleAfterProviderCall(provider, method, extras, result);
+            return override != null ? override : result;
+        };
         try {
             Method callMethod = ContentProvider.class.getDeclaredMethod(
                     "call", String.class, String.class, Bundle.class
@@ -33,24 +48,22 @@ public class MirrorHooker {
             callMethod.setAccessible(true);
             module.hook(callMethod)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        String method = (String) chain.getArgs().get(0);
-                        ContentProvider provider = (ContentProvider) chain.getThisObject();
-                        Bundle extras = (Bundle) chain.getArgs().get(2);
-                        if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
-                            String arg = (String) chain.getArgs().get(1);
-                            Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
-                            if (handled != null) {
-                                return handled;
-                            }
-                        }
-                        Bundle result = (Bundle) chain.proceed();
-                        Bundle override = MirrorBridgeHandler.handleAfterProviderCall(provider, method, extras, result);
-                        return override != null ? override : result;
-                    });
+                    .intercept(providerHooker);
             MainModule.log("Hooked ContentProvider.call bridge in com.xiaomi.mirror");
         } catch (Throwable t) {
             MainModule.log("Failed to hook ContentProvider.call in mirror: " + t.getMessage());
+        }
+        try {
+            Class<?> callProviderCls = cl.loadClass("com.xiaomi.mirror.provider.CallProvider");
+            Method overrideCall = callProviderCls.getDeclaredMethod(
+                    "call", String.class, String.class, Bundle.class
+            );
+            overrideCall.setAccessible(true);
+            module.hook(overrideCall)
+                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(providerHooker);
+            MainModule.log("Hooked CallProvider.call in com.xiaomi.mirror");
+        } catch (Throwable ignored) {
         }
     }
 

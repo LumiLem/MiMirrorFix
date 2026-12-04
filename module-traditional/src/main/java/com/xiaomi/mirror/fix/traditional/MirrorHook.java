@@ -20,14 +20,45 @@ public class MirrorHook {
     private static final String TAG = "[MiMirrorFix-Trad] ";
 
     public static void hook(ClassLoader cl) {
-        hookBridgeProviderCall();
+        hookBridgeProviderCall(cl);
         hookLockPasswordCheck(cl);
         hookTransitionReadyState(cl);
         hookSupportSubScreen(cl);
         hookForegroundInfoCompat(cl);
     }
 
-    private static void hookBridgeProviderCall() {
+    private static void hookBridgeProviderCall(ClassLoader cl) {
+        XC_MethodHook providerHook = new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                String method = (String) param.args[0];
+                if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                    Bundle handled = MirrorBridgeHandler.handleProviderCall(
+                            (ContentProvider) param.thisObject,
+                            method,
+                            (String) param.args[1],
+                            (Bundle) param.args[2]
+                    );
+                    if (handled != null) {
+                        param.setResult(handled);
+                    }
+                }
+            }
+
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                String method = (String) param.args[0];
+                Bundle override = MirrorBridgeHandler.handleAfterProviderCall(
+                        (ContentProvider) param.thisObject,
+                        method,
+                        (Bundle) param.args[2],
+                        (Bundle) param.getResult()
+                );
+                if (override != null) {
+                    param.setResult(override);
+                }
+            }
+        };
         try {
             XposedHelpers.findAndHookMethod(
                     ContentProvider.class,
@@ -35,40 +66,24 @@ public class MirrorHook {
                     String.class,
                     String.class,
                     Bundle.class,
-                    new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            String method = (String) param.args[0];
-                            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
-                                Bundle handled = MirrorBridgeHandler.handleProviderCall(
-                                        (ContentProvider) param.thisObject,
-                                        method,
-                                        (String) param.args[1],
-                                        (Bundle) param.args[2]
-                                );
-                                if (handled != null) {
-                                    param.setResult(handled);
-                                }
-                            }
-                        }
-                        @Override
-                        protected void afterHookedMethod(MethodHookParam param) {
-                            String method = (String) param.args[0];
-                            Bundle override = MirrorBridgeHandler.handleAfterProviderCall(
-                                    (ContentProvider) param.thisObject,
-                                    method,
-                                    (Bundle) param.args[2],
-                                    (Bundle) param.getResult()
-                            );
-                            if (override != null) {
-                                param.setResult(override);
-                            }
-                        }
-                    }
+                    providerHook
             );
             XposedBridge.log(TAG + "Hooked ContentProvider.call bridge in com.xiaomi.mirror");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook ContentProvider.call in mirror: " + t.getMessage());
+        }
+        try {
+            Class<?> callProviderCls = cl.loadClass("com.xiaomi.mirror.provider.CallProvider");
+            XposedHelpers.findAndHookMethod(
+                    callProviderCls,
+                    "call",
+                    String.class,
+                    String.class,
+                    Bundle.class,
+                    providerHook
+            );
+            XposedBridge.log(TAG + "Hooked CallProvider.call in com.xiaomi.mirror");
+        } catch (Throwable ignored) {
         }
     }
 
