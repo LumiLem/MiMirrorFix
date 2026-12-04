@@ -161,12 +161,26 @@ object PresetAppCatalog {
     fun isPresetApp(pkg: String): Boolean =
         pkg in defaultImPackages || pkg in defaultIslandPackages || pkg == SMS_PACKAGE
 
-    fun buildAppLabelMap(installedApps: List<InstalledAppInfo>): Map<String, String> = buildMap {
+    fun buildAppLabelMap(
+        installedApps: List<InstalledAppInfo>,
+        remoteAppLabels: Map<String, String> = emptyMap()
+    ): Map<String, String> = buildMap {
         putAll(defaultImPackages)
         putAll(defaultIslandPackages)
         put(SMS_PACKAGE, "短信")
+        putAll(remoteAppLabels)
         installedApps.forEach { put(it.packageName, it.label) }
     }
+
+    fun buildFallbackCatalogApps(): List<InstalledAppInfo> = buildList {
+        add(InstalledAppInfo(SMS_PACKAGE, "短信", true))
+        defaultImPackages.forEach { (pkg, name) ->
+            add(InstalledAppInfo(pkg, name, false))
+        }
+        defaultIslandPackages.forEach { (pkg, name) ->
+            add(InstalledAppInfo(pkg, name, pkg == "com.android.calendar"))
+        }
+    }.distinctBy { it.packageName }
 
     data class RuleDraft(
         val mode: RulePresetMode = RulePresetMode.DEFAULT_SMART,
@@ -589,6 +603,15 @@ data class NativeSubscriptionEntry(
     val apps: List<String> = emptyList()
 )
 
+data class RemoteAppCatalogSnapshot(
+    val loading: Boolean = false,
+    val source: String = "unavailable",
+    val stale: Boolean = false,
+    val updatedAt: Long = 0L,
+    val apps: List<InstalledAppInfo> = emptyList(),
+    val error: String? = null
+)
+
 data class NativeNotifyState(
     val alive: Boolean = false,
     val processName: String = "",
@@ -601,6 +624,8 @@ data class NativeNotifyState(
     val discoveredDevices: List<NativeNotifyDeviceInfo> = emptyList(),
     val receiveSubscriptions: List<NativeSubscriptionEntry> = emptyList(),
     val sendSubscriptions: List<NativeSubscriptionEntry> = emptyList(),
+    val remoteAppLabels: Map<String, String> = emptyMap(),
+    val remoteAppsCaches: Map<String, RemoteAppCatalogSnapshot> = emptyMap(),
     val error: String? = null
 )
 

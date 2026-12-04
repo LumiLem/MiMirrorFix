@@ -125,6 +125,7 @@ private fun ControlCenterApp(
     var isRefreshing by remember { mutableStateOf(false) }
     var milinkStatus by remember { mutableStateOf(MilinkStatusSnapshot()) }
     var nativeNotifyState by remember { mutableStateOf(NativeNotifyState()) }
+    var remoteAppCatalogs by remember { mutableStateOf<Map<String, RemoteAppCatalogSnapshot>>(emptyMap()) }
     var vaStatus by remember { mutableStateOf(VoiceAssistStatus()) }
     var mirrorStatus by remember { mutableStateOf(MirrorStatus()) }
     var remoteDevices by remember { mutableStateOf(emptyList<RemoteDeviceInfo>()) }
@@ -154,7 +155,18 @@ private fun ControlCenterApp(
                 frameworkSummary = FeatureConfig.getUiFrameworkSummary()
                 mirrorStatus = client.fetchMirrorStatus()
                 milinkStatus = client.fetchMilinkSnapshot()
-                nativeNotifyState = client.fetchNativeNotifyState()
+                val fetchedNative = client.fetchNativeNotifyState()
+                nativeNotifyState = fetchedNative
+                if (fetchedNative.remoteAppsCaches.isNotEmpty()) {
+                    val merged = remoteAppCatalogs.toMutableMap()
+                    fetchedNative.remoteAppsCaches.forEach { (devId, cachedSnap) ->
+                        val prev = merged[devId]
+                        if (prev == null || (prev.apps.isEmpty() && !prev.loading)) {
+                            merged[devId] = cachedSnap
+                        }
+                    }
+                    remoteAppCatalogs = merged
+                }
                 val (vs, pair) = client.fetchVoiceAssistState()
                 vaStatus = vs
                 remoteDevices = pair.first
@@ -247,6 +259,7 @@ private fun ControlCenterApp(
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
                     nativeNotifyState = nativeNotifyState,
+                    remoteAppCatalogs = remoteAppCatalogs,
                     devices = remoteDevices,
                     rules = forwardRules,
                     installedApps = installedApps,
@@ -370,6 +383,26 @@ private fun ControlCenterApp(
                                 longDuration = !res.ok
                             )
                             nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    onFetchRemoteApps = { deviceId, forceRefresh ->
+                        scope.launch {
+                            val existing = remoteAppCatalogs[deviceId]
+                            remoteAppCatalogs = remoteAppCatalogs + (
+                                deviceId to (existing?.copy(loading = true, error = null)
+                                    ?: RemoteAppCatalogSnapshot(loading = true))
+                            )
+                            val fetched = client.fetchRemoteApps(deviceId, forceRefresh)
+                            val finalSnap = if (fetched.apps.isEmpty() && existing != null && existing.apps.isNotEmpty()) {
+                                existing.copy(
+                                    loading = false,
+                                    stale = true,
+                                    error = fetched.error
+                                )
+                            } else {
+                                fetched
+                            }
+                            remoteAppCatalogs = remoteAppCatalogs + (deviceId to finalSnap)
                         }
                     },
                     onRefresh = { refreshAll() },

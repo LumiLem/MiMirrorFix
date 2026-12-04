@@ -20,6 +20,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,6 +63,7 @@ fun NotificationsTab(
     vaStatus: VoiceAssistStatus,
     milinkStatus: MilinkStatusSnapshot,
     nativeNotifyState: NativeNotifyState,
+    remoteAppCatalogs: Map<String, RemoteAppCatalogSnapshot>,
     devices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
@@ -85,6 +87,7 @@ fun NotificationsTab(
     onSaveNativeSubscription: (deviceId: String, packages: List<String>) -> Unit,
     onSetNativeDeviceSwitch: (feature: String, deviceId: String, enabled: Boolean) -> Unit,
     onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit,
+    onFetchRemoteApps: (deviceId: String, forceRefresh: Boolean) -> Unit,
     onRefresh: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
@@ -107,7 +110,23 @@ fun NotificationsTab(
     }
 
     val legacyNotifySwitch = milinkStatus.connectivity.find { it.key == "share_notification" }
-    val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
+    val mergedRemoteLabels = remember(nativeNotifyState.remoteAppLabels, remoteAppCatalogs) {
+        buildMap {
+            putAll(nativeNotifyState.remoteAppLabels)
+            remoteAppCatalogs.values.forEach { snap ->
+                snap.apps.forEach { put(it.packageName, it.label) }
+            }
+        }
+    }
+    val appLabelMap = remember(installedApps, mergedRemoteLabels) {
+        PresetAppCatalog.buildAppLabelMap(installedApps, mergedRemoteLabels)
+    }
+    LaunchedEffect(editingNativeTarget?.first) {
+        val devId = editingNativeTarget?.first
+        if (devId != null) {
+            onFetchRemoteApps(devId, true)
+        }
+    }
     val mergedNativeDevices = remember(nativeNotifyState) {
         val map = linkedMapOf<String, NativeNotifyDeviceInfo>()
         nativeNotifyState.discoveredDevices.forEach { map[it.deviceId] = it }
@@ -312,8 +331,11 @@ fun NotificationsTab(
         target = editingNativeTarget,
         existingSub = editingNativeTarget?.first?.let { nativeReceiveSubMap[it] },
         installedApps = installedApps,
+        remoteCatalog = editingNativeTarget?.first?.let { remoteAppCatalogs[it] },
+        remoteLabels = mergedRemoteLabels,
         nativeAllAppsEnabled = nativeAllApps,
         onDismiss = { editingNativeTarget = null },
+        onRefreshRemoteApps = { deviceId -> onFetchRemoteApps(deviceId, true) },
         onToggleReceiveSwitch = { deviceId, enabled ->
             onSetNativeDeviceSwitch("notification_receive_feature", deviceId, enabled)
         },
@@ -1441,28 +1463,72 @@ private fun AppMultiPickerDialog(
     apps: List<InstalledAppInfo>,
     initialSelected: List<String>,
     onDismiss: () -> Unit,
-    onConfirm: (List<String>) -> Unit
+    onConfirm: (List<String>) -> Unit,
+    remoteApps: List<InstalledAppInfo>? = null,
+    remoteDeviceName: String? = null,
+    remoteCatalog: RemoteAppCatalogSnapshot? = null,
+    remoteLabels: Map<String, String> = emptyMap(),
+    onRefreshRemote: (() -> Unit)? = null
 ) {
     var query by remember(show) { mutableStateOf("") }
     var showSystemApps by remember(show) { mutableStateOf(false) }
+    var includeLocalApps by remember(show) { mutableStateOf(false) }
     var currentSelected by remember(show, initialSelected) { mutableStateOf(initialSelected.toSet()) }
     val pinnedInitial = remember(show, initialSelected) { initialSelected.toSet() }
 
-    val mergedApps = remember(apps, pinnedInitial) {
-        val installedSet = apps.asSequence().map { it.packageName }.toSet()
-        val missingFromDevice = pinnedInitial
-            .filter { it !in installedSet }
+    val isRemoteMode = remoteApps != null
+    val hasRemoteApps = !remoteApps.isNullOrEmpty()
+
+    val basePool = remember(apps, remoteApps, isRemoteMode, hasRemoteApps, includeLocalApps) {
+        when {
+            !isRemoteMode -> apps
+            hasRemoteApps -> {
+                val remoteList = remoteApps!!
+                if (!includeLocalApps) {
+                    remoteList
+                } else {
+                    val remotePkgSet = remoteList.asSequence().map { it.packageName }.toSet()
+                    val localOnly = apps
+                        .filter { it.packageName !in remotePkgSet }
+                        .map { it.copy(label = "${it.label} [仅本机]") }
+                    remoteList + localOnly
+                }
+            }
+            else -> {
+                val presets = PresetAppCatalog.buildFallbackCatalogApps()
+                val presetSet = presets.asSequence().map { it.packageName }.toSet()
+                val localNonPreset = apps
+                    .filter { it.packageName !in presetSet }
+                    .map { app ->
+                        if (PresetAppCatalog.isPresetApp(app.packageName)) app
+                        else app.copy(label = "${app.label} [本机参考]")
+                    }
+                presets + localNonPreset
+            }
+        }
+    }
+
+    val mergedApps = remember(basePool, pinnedInitial, isRemoteMode, hasRemoteApps, remoteLabels) {
+        val poolSet = basePool.asSequence().map { it.packageName }.toSet()
+        val missingFromPool = pinnedInitial
+            .filter { it !in poolSet }
             .map { pkg ->
-                val known = PresetAppCatalog.defaultImPackages[pkg]
+                val known = remoteLabels[pkg]
+                    ?: PresetAppCatalog.defaultImPackages[pkg]
                     ?: PresetAppCatalog.defaultIslandPackages[pkg]
                     ?: if (pkg == PresetAppCatalog.SMS_PACKAGE) "短信" else pkg
+                val missingTag = when {
+                    !isRemoteMode -> "本机未安装"
+                    hasRemoteApps -> "对端未检测到"
+                    else -> "已订阅"
+                }
                 InstalledAppInfo(
                     packageName = pkg,
-                    label = "$known [本机未安装]",
+                    label = "$known [$missingTag]",
                     isSystem = false
                 )
             }
-        (missingFromDevice + apps).sortedWith(
+        (missingFromPool + basePool).sortedWith(
             compareByDescending<InstalledAppInfo> { it.packageName in pinnedInitial }
                 .thenByDescending { PresetAppCatalog.isPresetApp(it.packageName) }
                 .thenBy { it.isSystem }
@@ -1482,17 +1548,27 @@ private fun AppMultiPickerDialog(
         }
     }
 
+    val summaryText = when {
+        !isRemoteMode -> "已勾选 ${currentSelected.size} 个应用（已选置顶显示）"
+        remoteCatalog?.loading == true && !hasRemoteApps ->
+            "已勾选 ${currentSelected.size} 个 · 正在同步「${remoteDeviceName ?: "对端"}」应用列表..."
+        hasRemoteApps ->
+            "已勾选 ${currentSelected.size} 个 · 来自对端「${remoteDeviceName ?: "对端"}」(${remoteApps!!.size} 个)"
+        else ->
+            "已勾选 ${currentSelected.size} 个 · 未连上对端，展示常用预设与本机参考"
+    }
+
     OverlayDialog(
         show = show,
         title = title,
-        summary = "已勾选 ${currentSelected.size} 个应用（已选置顶显示）",
+        summary = summaryText,
         insideMargin = DpSize(0.dp, 24.dp),
         onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 480.dp),
+                .heightIn(max = 500.dp),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TextField(
@@ -1512,6 +1588,15 @@ private fun AppMultiPickerDialog(
                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
                 onCheckedChange = { showSystemApps = it }
             )
+            if (isRemoteMode && hasRemoteApps) {
+                SwitchPreference(
+                    title = "附带本机独有应用",
+                    summary = "默认仅展示对端设备已安装应用，开启后额外列出本机应用供参考",
+                    checked = includeLocalApps,
+                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                    onCheckedChange = { includeLocalApps = it }
+                )
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1526,7 +1611,8 @@ private fun AppMultiPickerDialog(
                 TextButton(
                     text = "+常用IM",
                     onClick = {
-                        val available = apps.map { it.packageName }.toSet()
+                        val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
+                            .map { it.packageName }.toSet()
                         val imInstalled = PresetAppCatalog.defaultImPackages.keys.filter { it in available }
                         currentSelected = currentSelected + if (imInstalled.isNotEmpty()) imInstalled else PresetAppCatalog.defaultImPackages.keys
                     },
@@ -1535,12 +1621,21 @@ private fun AppMultiPickerDialog(
                 TextButton(
                     text = "+常用焦点",
                     onClick = {
-                        val available = apps.map { it.packageName }.toSet()
+                        val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
+                            .map { it.packageName }.toSet()
                         val islandInstalled = PresetAppCatalog.defaultIslandPackages.keys.filter { it in available }
                         currentSelected = currentSelected + if (islandInstalled.isNotEmpty()) islandInstalled else PresetAppCatalog.defaultIslandPackages.keys
                     },
                     modifier = Modifier.weight(1f)
                 )
+                if (isRemoteMode && onRefreshRemote != null) {
+                    TextButton(
+                        text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
+                        enabled = remoteCatalog?.loading != true,
+                        onClick = onRefreshRemote,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             LazyColumn(
                 modifier = Modifier
@@ -1646,8 +1741,11 @@ private fun NativeSubscriptionEditorDialog(
     target: Pair<String, String>?,
     existingSub: NativeSubscriptionEntry?,
     installedApps: List<InstalledAppInfo>,
+    remoteCatalog: RemoteAppCatalogSnapshot?,
+    remoteLabels: Map<String, String>,
     nativeAllAppsEnabled: Boolean,
     onDismiss: () -> Unit,
+    onRefreshRemoteApps: (deviceId: String) -> Unit,
     onToggleReceiveSwitch: (deviceId: String, enabled: Boolean) -> Unit,
     onSave: (deviceId: String, packages: List<String>) -> Unit,
     onRemove: (deviceId: String) -> Unit
@@ -1667,9 +1765,15 @@ private fun NativeSubscriptionEditorDialog(
     var extraPkgInput by remember(devId) { mutableStateOf("") }
     var showDeleteConfirm by remember(devId) { mutableStateOf(false) }
 
-    val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
-    val allUserApps = remember(installedApps) {
-        val userPkgs = installedApps.filter { !it.isSystem || it.packageName in nativePresetAppPackages }
+    val remoteApps = remoteCatalog?.apps.orEmpty()
+    val hasRemoteApps = remoteApps.isNotEmpty()
+    val appLabelMap = remember(installedApps, remoteLabels, remoteApps) {
+        val localRemote = remoteLabels + remoteApps.associate { it.packageName to it.label }
+        PresetAppCatalog.buildAppLabelMap(installedApps, localRemote)
+    }
+    val allUserApps = remember(installedApps, remoteApps) {
+        val sourcePool = if (remoteApps.isNotEmpty()) remoteApps else installedApps
+        val userPkgs = sourcePool.filter { !it.isSystem || it.packageName in nativePresetAppPackages }
             .map { it.packageName }
         (nativePresetAppPackages + userPkgs).distinct()
     }
@@ -1685,9 +1789,39 @@ private fun NativeSubscriptionEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 500.dp),
+                    .heightIn(max = 520.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val syncStatusText = when {
+                        remoteCatalog?.loading == true && !hasRemoteApps ->
+                            "正在同步「$devName」的应用列表..."
+                        hasRemoteApps && !remoteCatalog!!.stale ->
+                            "已同步「$devName」应用列表 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 更新中..." else ""}"
+                        hasRemoteApps && remoteCatalog!!.stale ->
+                            "当前使用「$devName」缓存 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 更新中..." else ""}"
+                        else ->
+                            "未连上「$devName」应用目录（对方离线或未激活 MiMirrorFix），可选常用预设/本机参考"
+                    }
+                    Text(
+                        text = syncStatusText,
+                        fontSize = 12.sp,
+                        color = if (hasRemoteApps) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
+                        enabled = remoteCatalog?.loading != true,
+                        onClick = { onRefreshRemoteApps(devId) }
+                    )
+                }
+
                 Text(
                     text = "快速应用集预设",
                     fontWeight = FontWeight.SemiBold,
@@ -1707,7 +1841,7 @@ private fun NativeSubscriptionEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = "全部第三方 (${allUserApps.size})",
+                        text = if (hasRemoteApps) "对端全部 (${allUserApps.size})" else "全部第三方 (${allUserApps.size})",
                         onClick = {
                             selectedPackages = if (nativeAllAppsEnabled) allUserApps else nativePresetAppPackages
                         },
@@ -1717,7 +1851,11 @@ private fun NativeSubscriptionEditorDialog(
                 }
 
                 ArrowPreference(
-                    title = "从已安装列表中勾选 (${selectedPackages.size} 个)",
+                    title = if (hasRemoteApps) {
+                        "从「$devName」应用中勾选 (${selectedPackages.size} 个)"
+                    } else {
+                        "选择要订阅的应用 (${selectedPackages.size} 个)"
+                    },
                     summary = selectedPackages.take(6)
                         .joinToString("、") { appLabelMap[it] ?: it }
                         .ifBlank { "点击选择要订阅的应用" },
@@ -1833,7 +1971,18 @@ private fun NativeSubscriptionEditorDialog(
         onConfirm = { picked ->
             selectedPackages = picked.distinct()
             showAppPicker = false
-        }
+        },
+        remoteApps = if (nativeAllAppsEnabled) {
+            remoteApps
+        } else {
+            remoteApps.filter { it.packageName in nativePresetAppPackages }
+        },
+        remoteDeviceName = devName,
+        remoteCatalog = remoteCatalog,
+        remoteLabels = remoteLabels,
+        onRefreshRemote = if (devId != null) {
+            { onRefreshRemoteApps(devId) }
+        } else null
     )
 
     OverlayDialog(

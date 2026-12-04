@@ -64,8 +64,89 @@ class BridgeClient(private val context: Context) {
             miPhoneSendEnabled = d.optBoolean("miPhoneSendEnabled", false),
             discoveredDevices = parseNativeDevices(d.optJSONArray("discoveredDevices")),
             receiveSubscriptions = parseNativeSubscriptions(d.optJSONArray("receiveSubscriptions")),
-            sendSubscriptions = parseNativeSubscriptions(d.optJSONArray("sendSubscriptions"))
+            sendSubscriptions = parseNativeSubscriptions(d.optJSONArray("sendSubscriptions")),
+            remoteAppLabels = parseStringMap(d.optJSONObject("remoteAppLabels")),
+            remoteAppsCaches = parseRemoteAppsCaches(d.optJSONObject("remoteAppsCaches"))
         )
+    }
+
+    suspend fun fetchRemoteApps(deviceId: String, forceRefresh: Boolean = true): RemoteAppCatalogSnapshot =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject()
+                .put("deviceId", deviceId)
+                .put("forceRefresh", forceRefresh)
+            val res = callMilinkNotif("fetch_remote_apps", payload)
+            if (!res.ok) {
+                return@withContext RemoteAppCatalogSnapshot(
+                    loading = false,
+                    source = "unavailable",
+                    error = res.error
+                )
+            }
+            val d = res.data
+            val apps = parseInstalledAppInfoArray(d.optJSONArray("apps"))
+            val ok = d.optBoolean("success", false)
+            RemoteAppCatalogSnapshot(
+                loading = false,
+                source = d.optString("source", if (ok) "remote_live" else "unavailable"),
+                stale = d.optBoolean("stale", false),
+                updatedAt = d.optLong("updatedAt", 0L),
+                apps = apps,
+                error = if (ok) null else d.optString("message", "").ifBlank { null }
+            )
+        }
+
+    private fun parseInstalledAppInfoArray(arr: JSONArray?): List<InstalledAppInfo> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = mutableListOf<InstalledAppInfo>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val pkg = obj.optString("packageName", "")
+            if (pkg.isEmpty()) continue
+            list.add(
+                InstalledAppInfo(
+                    packageName = pkg,
+                    label = obj.optString("label", pkg).ifBlank { pkg },
+                    isSystem = obj.optBoolean("isSystem", false)
+                )
+            )
+        }
+        return list
+    }
+
+    private fun parseStringMap(obj: JSONObject?): Map<String, String> {
+        if (obj == null) return emptyMap()
+        val map = linkedMapOf<String, String>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optString(k, "")
+            if (k.isNotEmpty() && v.isNotEmpty()) {
+                map[k] = v
+            }
+        }
+        return map
+    }
+
+    private fun parseRemoteAppsCaches(obj: JSONObject?): Map<String, RemoteAppCatalogSnapshot> {
+        if (obj == null) return emptyMap()
+        val map = linkedMapOf<String, RemoteAppCatalogSnapshot>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val devId = keys.next()
+            val entry = obj.optJSONObject(devId) ?: continue
+            val apps = parseInstalledAppInfoArray(entry.optJSONArray("apps"))
+            if (apps.isNotEmpty()) {
+                map[devId] = RemoteAppCatalogSnapshot(
+                    loading = false,
+                    source = "remote_cache",
+                    stale = true,
+                    updatedAt = entry.optLong("updatedAt", 0L),
+                    apps = apps
+                )
+            }
+        }
+        return map
     }
 
     private fun parseNativeDevices(arr: JSONArray?): List<NativeNotifyDeviceInfo> {

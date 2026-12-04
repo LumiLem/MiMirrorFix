@@ -69,10 +69,12 @@ public class MilinkHooker {
         } catch (Throwable ignored) {
         }
 
-        // 3. 订阅 / 退订云端失败本地成功兜底：SubscribeController$1 & $2.onFailure
+        // 3. 订阅 / 退订云端失败本地成功兜底：SubscribeController$1/$2 & 17.x NotificationSubscribeManger$1/$2.onFailure
         for (String cbClsName : new String[]{
                 MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_1,
-                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_2
+                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_2,
+                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB1_LEGACY,
+                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB2_LEGACY
         }) {
             try {
                 Class<?> cbCls = cl.loadClass(cbClsName);
@@ -285,29 +287,36 @@ public class MilinkHooker {
             MainModule.log("Hooked NotificationToCloudClient.sendMessageToCloud");
         } catch (Throwable ignored) {
         }
-        try {
-            Class<?> msgServerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY);
-            Field ctxField = msgServerCls.getDeclaredField("mContext");
-            ctxField.setAccessible(true);
-            Class<?> msgDataCls = cl.loadClass("com.xiaomi.continuity.messagecenter.MessageData");
-            Method handleSub = msgServerCls.getDeclaredMethod(
-                    "handleOnSubscribe",
-                    String.class, String.class, msgDataCls);
-            handleSub.setAccessible(true);
-            module.hook(handleSub).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        String topicName = (String) chain.getArg(1);
-                        if ("notifi_trans".equals(topicName)) {
-                            Context ctx = (Context) ctxField.get(chain.getThisObject());
-                            if (MilinkNotificationHelper.handleLegacyIncomingNotifPost(
-                                    ctx, cl, chain.getThisObject(), chain.getArg(2))) {
-                                return null;
+        for (String msgServerClsName : new String[]{
+                MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE,
+                MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY
+        }) {
+            final boolean isLegacyServer = MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY.equals(msgServerClsName);
+            try {
+                Class<?> msgServerCls = cl.loadClass(msgServerClsName);
+                Field ctxField = msgServerCls.getDeclaredField("mContext");
+                ctxField.setAccessible(true);
+                Class<?> msgDataCls = cl.loadClass("com.xiaomi.continuity.messagecenter.MessageData");
+                Method handleSub = msgServerCls.getDeclaredMethod(
+                        "handleOnSubscribe",
+                        String.class, String.class, msgDataCls);
+                handleSub.setAccessible(true);
+                module.hook(handleSub).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            String topicName = (String) chain.getArg(1);
+                            if ("notifi_trans".equals(topicName)) {
+                                Context ctx = (Context) ctxField.get(chain.getThisObject());
+                                String senderDeviceId = (String) chain.getArg(0);
+                                if (MilinkNotificationHelper.handleIncomingContinuityMessage(
+                                        ctx, cl, senderDeviceId, chain.getThisObject(), chain.getArg(2), isLegacyServer)) {
+                                    return null;
+                                }
                             }
-                        }
-                        return chain.proceed();
-                    });
-            MainModule.log("Hooked legacy NotifTransSvcMessageServer.handleOnSubscribe");
-        } catch (Throwable ignored) {
+                            return chain.proceed();
+                        });
+                MainModule.log("Hooked Continuity message handler in " + msgServerClsName);
+            } catch (Throwable ignored) {
+            }
         }
 
         // 7. 破除 6 应用白名单限制：防止查询退订自定义包名 & 接收端放行 UNKNOWN 包名 + 本机应用图标
@@ -325,6 +334,23 @@ public class MilinkHooker {
                         }
                         return chain.proceed();
                     });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> subMgrCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_MGR_LEGACY);
+            Class<?> cbClsLegacy = cl.loadClass(MilinkNotificationHelper.CLS_I_SUBSCRIBE_RESULT_LEGACY);
+            Method querySubLegacy = subMgrCls.getDeclaredMethod("querySubscription", String.class, cbClsLegacy);
+            querySubLegacy.setAccessible(true);
+            module.hook(querySubLegacy).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)
+                                && MilinkNotificationHelper.performLegacyExtendedQuerySubscription(
+                                chain.getThisObject(), (String) chain.getArg(0), chain.getArg(1))) {
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
+            MainModule.log("Hooked legacy NotificationSubscribeManger.querySubscription");
         } catch (Throwable ignored) {
         }
         for (String procClsName : new String[]{
