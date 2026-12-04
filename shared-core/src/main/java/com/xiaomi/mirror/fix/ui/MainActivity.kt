@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.vectorResource
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
+import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.shared.R
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -53,8 +54,10 @@ class MainActivity : ComponentActivity() {
         val initialMode = runCatching {
             ColorSchemeMode.valueOf(savedModeName ?: ColorSchemeMode.System.name)
         }.getOrDefault(ColorSchemeMode.System)
+        val isPadDevice = MilinkNotificationHelper.isPadBuild()
         val initialSolutionMode = NotificationSolutionMode.fromKey(
-            prefs.getString("notification_solution_mode", NotificationSolutionMode.AUTO.key)
+            prefs.getString("notification_solution_mode", null),
+            isPadDevice
         )
         val initialDeviceRoleOverride = DeviceRoleOverride.fromKey(
             prefs.getString("device_role_override", DeviceRoleOverride.AUTO.key)

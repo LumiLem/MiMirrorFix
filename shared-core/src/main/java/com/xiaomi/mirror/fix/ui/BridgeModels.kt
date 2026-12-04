@@ -619,30 +619,28 @@ enum class NotificationSolutionMode(
     val label: String,
     val description: String
 ) {
-    AUTO(
-        key = "auto",
-        label = "按本机形态智能适配（推荐）",
-        description = "手机侧重超级小爱发送与原生被订阅增强；平板侧重解锁原生近场接收与订阅"
-    ),
     NATIVE_ONLY(
         key = "native",
-        label = "小米原生跨设备通知 (com.milink.service)",
-        description = "专注配置小米原生近场直连通知（自动按手机发送端 / 平板接收端调整布局）"
+        label = "小米原生通知",
+        description = "通过设备互联直连推送，支持点击开小窗"
     ),
     VOICEASSIST_ONLY(
         key = "voiceassist",
-        label = "超级小爱通知转发 (com.miui.voiceassist)",
-        description = "专注配置超级小爱通知转发规则与焦点通知 / 超级岛同步"
+        label = "超级小爱转发",
+        description = "支持全应用规则过滤与超级岛样式同步"
     ),
     BOTH_ALL(
         key = "both",
-        label = "全部展开（按应用分流进阶）",
-        description = "同时展开两套方案的全部配置项；分流使用时请勿对同一设备同一应用双开"
+        label = "同时显示两套",
+        description = "按应用分流时使用，避免同设备同应用双开"
     );
 
     companion object {
-        fun fromKey(key: String?): NotificationSolutionMode =
-            entries.find { it.key == key } ?: AUTO
+        fun defaultForDevice(isTablet: Boolean): NotificationSolutionMode =
+            if (isTablet) NATIVE_ONLY else VOICEASSIST_ONLY
+
+        fun fromKey(key: String?, isTablet: Boolean): NotificationSolutionMode =
+            entries.find { it.key == key } ?: defaultForDevice(isTablet)
     }
 }
 
@@ -650,9 +648,9 @@ enum class DeviceRoleOverride(
     val key: String,
     val label: String
 ) {
-    AUTO("auto", "自动识别本机形态"),
-    PHONE("phone", "手机端视角（发送端为主）"),
-    TABLET("tablet", "平板端视角（接收解锁为主）");
+    AUTO("auto", "自动识别"),
+    PHONE("phone", "手机端"),
+    TABLET("tablet", "平板端");
 
     companion object {
         fun fromKey(key: String?): DeviceRoleOverride =
