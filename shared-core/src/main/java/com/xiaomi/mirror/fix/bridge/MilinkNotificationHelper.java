@@ -2,9 +2,7 @@ package com.xiaomi.mirror.fix.bridge;
 
 import android.app.ActivityOptions;
 import android.app.Notification;
-import android.app.NotificationManager;
 import android.app.PendingIntent;
-import android.content.ComponentName;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
@@ -13,13 +11,11 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
-import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
-import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
 
@@ -99,8 +95,6 @@ public final class MilinkNotificationHelper {
             "com.xiaomi.dist.notification.trans.client.sub.ISubscribeResult";
     public static final String CLS_APP_PKG_ID =
             "com.xiaomi.dist.notification.handler.utils.AppPkgId";
-    public static final String CLS_NOTIF_TRANS_LISTENER_SERVICE =
-            "com.xiaomi.dist.notification.listener.NotifTransListenerService";
 
     private static final String FEATURE_RECEIVE = "notification_receive_feature";
     private static final String FEATURE_TRANS = "notification_trans_feature";
@@ -544,7 +538,6 @@ public final class MilinkNotificationHelper {
         root.put("padReceiveRaw", padReceiveRaw);
         root.put("padReceiveEnabled", padReceiveEffective);
         root.put("miPhoneSendEnabled", miPhoneState == 1);
-        root.put("nlsEnabled", isNlsListenerEnabled(context));
 
         // 触发一次后台 Lyra 发现（非阻塞）
         triggerDiscoveryQuiet(context, cl);
@@ -724,34 +717,6 @@ public final class MilinkNotificationHelper {
         out.put("deviceId", deviceId);
         out.put("enabled", enabled);
         return out;
-    }
-
-    public static JSONObject handleGrantNativeNls(Context context, ClassLoader cl) throws Exception {
-        JSONObject res = new JSONObject();
-        ComponentName cn = new ComponentName(context.getPackageName(), CLS_NOTIF_TRANS_LISTENER_SERVICE);
-        NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-        long token = Binder.clearCallingIdentity();
-        try {
-            if (nm != null) {
-                Method setGranted = nm.getClass().getMethod(
-                        "setNotificationListenerAccessGranted", ComponentName.class, boolean.class);
-                setGranted.invoke(nm, cn, true);
-            }
-            try {
-                Class<?> settingCls = cl.loadClass(CLS_NOTIF_TRANS_SETTING);
-                invokeStatic(settingCls, "enableNotifListenerService", new Class[]{Context.class}, context);
-            } catch (Throwable ignored) {
-            }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-                NotificationListenerService.requestRebind(cn);
-            }
-        } catch (Throwable t) {
-            res.put("error", t.getMessage());
-        } finally {
-            Binder.restoreCallingIdentity(token);
-        }
-        res.put("granted", isNlsListenerEnabled(context));
-        return res;
     }
 
     @SuppressWarnings("deprecation")
@@ -1052,29 +1017,6 @@ public final class MilinkNotificationHelper {
             Object sm = ctor.newInstance(context, feature);
             smCls.getMethod("removeSubDeviceApp", String.class).invoke(sm, deviceId);
         } catch (Throwable ignored) {
-        }
-    }
-
-    private static boolean isNlsListenerEnabled(Context context) {
-        if (context == null) return false;
-        try {
-            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) {
-                ComponentName cn = new ComponentName(context.getPackageName(), CLS_NOTIF_TRANS_LISTENER_SERVICE);
-                Method isGranted = nm.getClass().getMethod("isNotificationListenerAccessGranted", ComponentName.class);
-                if (Boolean.TRUE.equals(isGranted.invoke(nm, cn))) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        try {
-            String enabled = Settings.Secure.getString(
-                    context.getContentResolver(), "enabled_notification_listeners");
-            return enabled != null && (enabled.contains(CLS_NOTIF_TRANS_LISTENER_SERVICE)
-                    || enabled.contains(context.getPackageName() + "/" + CLS_NOTIF_TRANS_LISTENER_SERVICE));
-        } catch (Throwable ignored) {
-            return false;
         }
     }
 

@@ -120,8 +120,6 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleRemoveSubscription(context, cl, payload).toString());
                 case "native_notify_set_device_switch":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetDeviceSwitch(context, cl, payload).toString());
-                case "grant_native_nls":
-                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleGrantNativeNls(context, cl).toString());
                 case "get_feature_notify_pending_intent":
                     return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context);
                 default:

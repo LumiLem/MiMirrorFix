@@ -65,7 +65,6 @@ fun NotificationsTab(
     devices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
-    busyMessage: String?,
     solutionMode: NotificationSolutionMode,
     onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
     bypassLockScreen: Boolean,
@@ -81,7 +80,6 @@ fun NotificationsTab(
     nativeBidirectional: Boolean,
     onToggleNativeBidirectional: (Boolean) -> Unit,
     onTogglePadReceiveState: (Boolean) -> Unit,
-    onGrantNativeNls: () -> Unit,
     onStartNativeDiscovery: () -> Unit,
     onOpenNativeNotificationSettings: () -> Unit,
     onSaveNativeSubscription: (deviceId: String, packages: List<String>) -> Unit,
@@ -163,22 +161,6 @@ fun NotificationsTab(
                 bottom = innerPadding.calculateBottomPadding() + 20.dp
             )
         ) {
-            if (!busyMessage.isNullOrBlank()) {
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        BasicComponent(
-                            title = "操作状态",
-                            summary = busyMessage
-                        )
-                    }
-                }
-            }
-
             item { SmallTitle(text = "方案选择") }
 
             item {
@@ -268,7 +250,6 @@ fun NotificationsTab(
                     nativeBidirectional = nativeBidirectional,
                     onToggleUnlockPadNativeNotify = onToggleUnlockPadNativeNotify,
                     onTogglePadReceiveState = onTogglePadReceiveState,
-                    onGrantNativeNls = onGrantNativeNls,
                     onToggleNativeBypassLockScreen = onToggleNativeBypassLockScreen,
                     onToggleNativeAllApps = onToggleNativeAllApps,
                     onToggleNativeBidirectional = onToggleNativeBidirectional,
@@ -384,7 +365,6 @@ private fun LazyListScope.nativeNotifySection(
     nativeBidirectional: Boolean,
     onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
     onTogglePadReceiveState: (Boolean) -> Unit,
-    onGrantNativeNls: () -> Unit,
     onToggleNativeBypassLockScreen: (Boolean) -> Unit,
     onToggleNativeAllApps: (Boolean) -> Unit,
     onToggleNativeBidirectional: (Boolean) -> Unit,
@@ -599,23 +579,6 @@ private fun LazyListScope.nativeNotifySection(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
-            BasicComponent(
-                title = "发送端通知监听权",
-                summary = if (nativeNotifyState.nlsEnabled) {
-                    "系统已预授权：设备互联自带系统级监听权，无需在设置页手动开启"
-                } else {
-                    "未检测到监听权：设备互联由系统预授权（手动列表通常不显示），异常时可尝试自动修复"
-                }
-            )
-
-            if (nativeNotifyState.alive && !nativeNotifyState.nlsEnabled) {
-                ArrowPreference(
-                    title = "尝试自动修复监听权限",
-                    summary = "启用 NotifTransListenerService 并刷新系统授权",
-                    onClick = onGrantNativeNls
-                )
-            }
-
             SwitchPreference(
                 title = "亮屏也同步发送（去除锁屏限制）",
                 summary = if (nativeBypassLockScreen) {

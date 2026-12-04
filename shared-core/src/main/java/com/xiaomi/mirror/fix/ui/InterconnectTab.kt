@@ -54,7 +54,6 @@ fun InterconnectTab(
     scrollBehavior: ScrollBehavior,
     isRefreshing: Boolean,
     milinkStatus: MilinkStatusSnapshot,
-    busyMessage: String?,
     milinkDeleteEnabled: Boolean,
     onToggleMilinkDelete: (Boolean) -> Unit,
     onRefresh: () -> Unit,
@@ -95,22 +94,6 @@ fun InterconnectTab(
                 bottom = innerPadding.calculateBottomPadding() + 20.dp
             )
         ) {
-            if (!busyMessage.isNullOrBlank()) {
-                item {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                    ) {
-                        BasicComponent(
-                            title = "操作状态",
-                            summary = busyMessage
-                        )
-                    }
-                }
-            }
-
             item { SmallTitle(text = "设备互联进程状态 (com.milink.service)") }
 
             item {

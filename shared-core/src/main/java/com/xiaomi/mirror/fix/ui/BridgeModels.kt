@@ -598,7 +598,6 @@ data class NativeNotifyState(
     val padReceiveRaw: Int = -1,
     val padReceiveEnabled: Boolean = false,
     val miPhoneSendEnabled: Boolean = false,
-    val nlsEnabled: Boolean = false,
     val discoveredDevices: List<NativeNotifyDeviceInfo> = emptyList(),
     val receiveSubscriptions: List<NativeSubscriptionEntry> = emptyList(),
     val sendSubscriptions: List<NativeSubscriptionEntry> = emptyList(),

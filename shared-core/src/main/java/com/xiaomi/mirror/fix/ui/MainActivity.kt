@@ -37,6 +37,9 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.Scaffold
+import top.yukonga.miuix.kmp.basic.SnackbarDuration
+import top.yukonga.miuix.kmp.basic.SnackbarHost
+import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.TopAppBar
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -128,7 +131,7 @@ private fun ControlCenterApp(
     var forwardRules by remember { mutableStateOf(emptyList<ForwardRuleInfo>()) }
     var installedApps by remember { mutableStateOf(emptyList<InstalledAppInfo>()) }
     var launcherVisible by remember { mutableStateOf(client.isLauncherIconVisible()) }
-    var busyMessage by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var featureStates by remember {
         mutableStateOf(
             FeatureConfig.ALL_KEYS.associateWith { key ->
@@ -169,6 +172,17 @@ private fun ControlCenterApp(
     fun toggleFeature(key: String, enabled: Boolean) {
         FeatureConfig.uiPutBoolean(appContext, key, enabled)
         featureStates = featureStates + (key to enabled)
+    }
+
+    fun showStatus(message: String, longDuration: Boolean = false) {
+        scope.launch {
+            snackbarHostState.newestSnackbarData()?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = message,
+                withDismissAction = true,
+                duration = if (longDuration) SnackbarDuration.Custom(5500L) else SnackbarDuration.Custom(3000L)
+            )
+        }
     }
 
     LaunchedEffect(Unit) {
@@ -218,7 +232,8 @@ private fun ControlCenterApp(
                     label = "模块"
                 )
             }
-        }
+        },
+        snackbarHost = { SnackbarHost(state = snackbarHostState) }
     ) { innerPadding ->
         HorizontalPager(
             state = pagerState,
@@ -235,7 +250,6 @@ private fun ControlCenterApp(
                     devices = remoteDevices,
                     rules = forwardRules,
                     installedApps = installedApps,
-                    busyMessage = busyMessage,
                     solutionMode = solutionMode,
                     onChangeSolutionMode = onChangeSolutionMode,
                     bypassLockScreen = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
@@ -283,40 +297,30 @@ private fun ControlCenterApp(
                                 "set_pad_receive_state",
                                 JSONObject().put("enabled", enabled)
                             )
-                            busyMessage = if (res.ok && res.data.optBoolean("success", false)) {
-                                "平板近场跨设备通知接收已${if (enabled) "开启" else "关闭"}"
-                            } else {
-                                "设置失败: ${res.error}"
-                            }
-                            nativeNotifyState = client.fetchNativeNotifyState()
-                        }
-                    },
-                    onGrantNativeNls = {
-                        scope.launch {
-                            val res = client.callMilinkNotif("grant_native_nls")
-                            busyMessage = if (res.ok && res.data.optBoolean("granted", false)) {
-                                "原生跨设备通知监听权限已自动授予"
-                            } else {
-                                "自动授权未生效: ${res.data.optString("error", res.error)}"
-                            }
+                            val ok = res.ok && res.data.optBoolean("success", false)
+                            showStatus(
+                                if (ok) "平板近场跨设备通知接收已${if (enabled) "开启" else "关闭"}"
+                                else "设置失败: ${res.error}",
+                                longDuration = !ok
+                            )
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
                     onStartNativeDiscovery = {
                         scope.launch {
                             val res = client.callMilinkNotif("start_native_notify_discovery")
-                            busyMessage = if (res.ok) {
-                                "已触发近场设备扫描，请确保双方设备登录同一小米账号并开启互联"
-                            } else {
-                                "扫描失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "已触发近场设备扫描，请确保双方设备登录同一小米账号并开启互联"
+                                else "扫描失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
                     onOpenNativeNotificationSettings = {
                         scope.launch {
                             val msg = client.openFeatureNotificationPage(activity)
-                            if (msg != null) busyMessage = msg
+                            if (msg != null) showStatus(msg, longDuration = true)
                         }
                     },
                     onSaveNativeSubscription = { deviceId, packages ->
@@ -327,16 +331,14 @@ private fun ControlCenterApp(
                                 .put("replace", true)
                             val res = client.callMilinkNotif("native_notify_subscribe", payload)
                             val code = res.data.optInt("code", -1)
-                            busyMessage = when {
-                                res.ok && res.data.optBoolean("success", false) ->
-                                    "已保存对 $deviceId 的订阅 (${packages.size} 个应用)"
-                                code == -2 ->
-                                    "请在对端设备上点击弹窗「允许跨设备通知」授权后重试"
-                                code == -1 ->
-                                    "对端设备跨设备互联或通知开关未开启"
-                                else ->
-                                    "订阅返回 ($code): ${res.data.optString("message", res.error)}"
+                            val ok = res.ok && res.data.optBoolean("success", false)
+                            val msg = when {
+                                ok -> "已保存对 $deviceId 的订阅 (${packages.size} 个应用)"
+                                code == -2 -> "请在对端设备上点击弹窗「允许跨设备通知」授权后重试"
+                                code == -1 -> "对端设备跨设备互联或通知开关未开启"
+                                else -> "订阅返回 ($code): ${res.data.optString("message", res.error)}"
                             }
+                            showStatus(msg, longDuration = !ok)
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
@@ -347,11 +349,12 @@ private fun ControlCenterApp(
                                 .put("deviceId", deviceId)
                                 .put("enabled", enabled)
                             val res = client.callMilinkNotif("native_notify_set_device_switch", payload)
-                            busyMessage = if (res.ok && res.data.optBoolean("success", false)) {
-                                "已${if (enabled) "开启" else "暂停"}设备 $deviceId 的通知同步"
-                            } else {
-                                "切换失败: ${res.error}"
-                            }
+                            val ok = res.ok && res.data.optBoolean("success", false)
+                            showStatus(
+                                if (ok) "已${if (enabled) "开启" else "暂停"}设备 $deviceId 的通知同步"
+                                else "切换失败: ${res.error}",
+                                longDuration = !ok
+                            )
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
@@ -361,11 +364,11 @@ private fun ControlCenterApp(
                                 .put("feature", feature)
                                 .put("deviceId", deviceId)
                             val res = client.callMilinkNotif("native_notify_remove_sub", payload)
-                            busyMessage = if (res.ok) {
-                                "已移除原生通知订阅设备 $deviceId"
-                            } else {
-                                "移除失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "已移除原生通知订阅设备 $deviceId"
+                                else "移除失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
@@ -373,11 +376,12 @@ private fun ControlCenterApp(
                     onGrantNls = {
                         scope.launch {
                             val res = client.callVoiceAssist("grant_nls")
-                            busyMessage = if (res.ok && res.data.optBoolean("granted", false)) {
-                                "通知监听权限已自动授予并触发重绑"
-                            } else {
-                                "自动授权未生效: ${res.data.optString("error", res.error)}"
-                            }
+                            val ok = res.ok && res.data.optBoolean("granted", false)
+                            showStatus(
+                                if (ok) "通知监听权限已自动授予并触发重绑"
+                                else "自动授权未生效: ${res.data.optString("error", res.error)}",
+                                longDuration = !ok
+                            )
                             val (vs, pair) = client.fetchVoiceAssistState()
                             vaStatus = vs
                             remoteDevices = pair.first
@@ -392,11 +396,11 @@ private fun ControlCenterApp(
                                 .put("value", newVal)
                                 .put("forceSecure", true)
                             val res = client.callMilink("set_connectivity", payload)
-                            busyMessage = if (res.ok) {
-                                "传统跨设备通知已${if (newVal) "开启" else "关闭"}"
-                            } else {
-                                "操作失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "系统跨设备通知已${if (newVal) "开启" else "关闭"}"
+                                else "操作失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
@@ -413,11 +417,11 @@ private fun ControlCenterApp(
                                 put("ruleText", draft.customRuleText.trim().ifBlank { desc })
                             }
                             val res = client.callVoiceAssist("upsert_rule", payload)
-                            busyMessage = if (res.ok) {
-                                "规则已写入超级小爱 (ID: ${res.data.optString("ruleId")})"
-                            } else {
-                                "写入规则失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "规则已写入超级小爱 (ID: ${res.data.optString("ruleId")})"
+                                else "写入规则失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             val (vs, pair) = client.fetchVoiceAssistState()
                             vaStatus = vs
                             remoteDevices = pair.first
@@ -432,11 +436,11 @@ private fun ControlCenterApp(
                                 put("targetDeviceId", rule.targetId)
                             }
                             val res = client.callVoiceAssist("delete_rule", payload)
-                            busyMessage = if (res.ok) {
-                                "已移除转发规则 ${rule.ruleId}"
-                            } else {
-                                "删除失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "已移除转发规则 ${rule.ruleId}"
+                                else "删除失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             val (vs, pair) = client.fetchVoiceAssistState()
                             vaStatus = vs
                             remoteDevices = pair.first
@@ -450,7 +454,6 @@ private fun ControlCenterApp(
                     scrollBehavior = scrollBehavior,
                     isRefreshing = isRefreshing,
                     milinkStatus = milinkStatus,
-                    busyMessage = busyMessage,
                     milinkDeleteEnabled = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE),
                     onToggleMilinkDelete = { enabled ->
@@ -464,11 +467,11 @@ private fun ControlCenterApp(
                                 .put("value", newVal)
                                 .put("forceSecure", forceSecure)
                             val res = client.callMilink("set_connectivity", payload)
-                            busyMessage = if (res.ok) {
-                                "$key -> ${if (newVal) "开启" else "关闭"} (${res.data.optString("raw")})"
-                            } else {
-                                "设置失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "$key -> ${if (newVal) "开启" else "关闭"} (${res.data.optString("raw")})"
+                                else "设置失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
@@ -478,11 +481,11 @@ private fun ControlCenterApp(
                                 .put("target", key)
                                 .put("value", newVal)
                             val res = client.callMilink("set_cast", payload)
-                            busyMessage = if (res.ok) {
-                                "投屏设置已更新: ${res.data.optString("raw")}"
-                            } else {
-                                "操作失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "投屏设置已更新: ${res.data.optString("raw")}"
+                                else "操作失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
@@ -490,11 +493,11 @@ private fun ControlCenterApp(
                         scope.launch {
                             val payload = JSONObject().put("position", pos)
                             val res = client.callMilink("set_desktop_position", payload)
-                            busyMessage = if (res.ok) {
-                                "妙享桌面默认位置已设为 $pos"
-                            } else {
-                                "设置失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "妙享桌面默认位置已设为 $pos"
+                                else "设置失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
@@ -515,11 +518,11 @@ private fun ControlCenterApp(
                             } else {
                                 "调用失败: ${res.error}"
                             }
-                            busyMessage = if (res.ok) {
-                                "$handler (${payload.optString("op")}) 已完成"
-                            } else {
-                                "$handler 调用失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "$handler (${payload.optString("op")}) 已完成"
+                                else "$handler 调用失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             onResult("$handler (${payload.optString("op")}) 返回", body)
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
@@ -532,11 +535,11 @@ private fun ControlCenterApp(
                                 .put("device", deviceId)
                                 .put("value", newEnabled.toString())
                             val res = client.callMilink(action, payload)
-                            busyMessage = if (res.ok) {
-                                res.data.optString("raw", if (newEnabled) "已开启设备授权" else "已关闭设备授权")
-                            } else {
-                                "更新设备状态失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) res.data.optString("raw", if (newEnabled) "已开启设备授权" else "已关闭设备授权")
+                                else "更新设备状态失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
@@ -559,18 +562,18 @@ private fun ControlCenterApp(
                                 .put("feature", feature)
                                 .put("deviceId", deviceId)
                             val res = client.callMilink("delete_allowed_device", payload)
-                            busyMessage = if (res.ok) {
-                                "已移除设备 $deviceId ($feature)"
-                            } else {
-                                "移除设备失败: ${res.error}"
-                            }
+                            showStatus(
+                                if (res.ok) "已移除设备 $deviceId ($feature)"
+                                else "移除设备失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
                     onOpenMilinkSettings = {
                         scope.launch {
                             val msg = client.openMilinkSettingsPage(activity)
-                            if (msg != null) busyMessage = msg
+                            if (msg != null) showStatus(msg, longDuration = true)
                         }
                     }
                 )
@@ -598,7 +601,10 @@ private fun ControlCenterApp(
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
                         launcherVisible = client.isLauncherIconVisible()
-                        busyMessage = if (visible) "已恢复桌面图标" else "已隐藏桌面图标（可从 LSPosed 或系统设备互联进入）"
+                        showStatus(
+                            if (visible) "已恢复桌面图标"
+                            else "已隐藏桌面图标（可从 LSPosed 或系统设备互联进入）"
+                        )
                     },
                     onSwitchTab = { tab -> scope.launch { pagerState.animateScrollToPage(tab) } },
                     onRefreshAll = { refreshAll() },

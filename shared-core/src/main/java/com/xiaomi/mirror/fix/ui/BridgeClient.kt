@@ -62,7 +62,6 @@ class BridgeClient(private val context: Context) {
             padReceiveRaw = d.optInt("padReceiveRaw", -1),
             padReceiveEnabled = d.optBoolean("padReceiveEnabled", false),
             miPhoneSendEnabled = d.optBoolean("miPhoneSendEnabled", false),
-            nlsEnabled = d.optBoolean("nlsEnabled", false),
             discoveredDevices = parseNativeDevices(d.optJSONArray("discoveredDevices")),
             receiveSubscriptions = parseNativeSubscriptions(d.optJSONArray("receiveSubscriptions")),
             sendSubscriptions = parseNativeSubscriptions(d.optJSONArray("sendSubscriptions"))
