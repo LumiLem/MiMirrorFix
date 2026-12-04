@@ -246,7 +246,59 @@ public class MilinkHook {
                             MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(
                                     ctx, (StatusBarNotification) param.args[0]);
                         }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            MilinkNotificationHelper.cacheBuiltNotificationMessage(
+                                    (String) param.args[1],
+                                    (StatusBarNotification) param.args[0],
+                                    param.getResult());
+                        }
                     });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> cloudCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_TO_CLOUD_CLIENT);
+            Field ctxField = cloudCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            Class<?> cbCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.NetworkHelper$ResponseCallback");
+            XposedHelpers.findAndHookMethod(cloudCls, "sendMessageToCloud",
+                    String.class, String.class, String.class, String.class, cbCls, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            Context ctx = (Context) ctxField.get(param.thisObject);
+                            String targetDeviceId = (String) param.args[1];
+                            String pkgName = (String) param.args[3];
+                            if (MilinkNotificationHelper.tryRedirectCloudNotifyToLocal(
+                                    ctx, cl, targetDeviceId, pkgName)) {
+                                XposedBridge.log(TAG + "Redirected non-whitelist notification to Continuity noti_post: " + pkgName);
+                                param.setResult(null);
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "Hooked NotificationToCloudClient.sendMessageToCloud");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> msgServerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY);
+            Field ctxField = msgServerCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            Class<?> msgDataCls = cl.loadClass("com.xiaomi.continuity.messagecenter.MessageData");
+            XposedHelpers.findAndHookMethod(msgServerCls, "handleOnSubscribe",
+                    String.class, String.class, msgDataCls, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            String topicName = (String) param.args[1];
+                            if ("notifi_trans".equals(topicName)) {
+                                Context ctx = (Context) ctxField.get(param.thisObject);
+                                if (MilinkNotificationHelper.handleLegacyIncomingNotifPost(
+                                        ctx, cl, param.thisObject, param.args[2])) {
+                                    param.setResult(null);
+                                }
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "Hooked legacy NotifTransSvcMessageServer.handleOnSubscribe");
         } catch (Throwable ignored) {
         }
 
@@ -286,26 +338,32 @@ public class MilinkHook {
             } catch (Throwable ignored) {
             }
         }
-        try {
-            Class<?> ctrlCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER);
-            Field ctxField = ctrlCls.getDeclaredField("mContext");
-            ctxField.setAccessible(true);
-            XposedHelpers.findAndHookMethod(ctrlCls, "createNotificationExtras",
-                    Bitmap.class, boolean.class, String.class, new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                            if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
-                                    && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
-                                Context ctx = (Context) ctxField.get(param.thisObject);
-                                String pkg = (String) param.args[2];
-                                Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
-                                if (customBmp != null) {
-                                    param.args[0] = customBmp;
+        for (String displayClsName : new String[]{
+                MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER,
+                MilinkNotificationHelper.CLS_NOTIFICATION_PRESENTER_LEGACY
+        }) {
+            try {
+                Class<?> ctrlCls = cl.loadClass(displayClsName);
+                Field ctxField = ctrlCls.getDeclaredField("mContext");
+                ctxField.setAccessible(true);
+                XposedHelpers.findAndHookMethod(ctrlCls, "createNotificationExtras",
+                        Bitmap.class, boolean.class, String.class, new XC_MethodHook() {
+                            @Override
+                            protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                                if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                                        && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+                                    Context ctx = (Context) ctxField.get(param.thisObject);
+                                    String pkg = (String) param.args[2];
+                                    Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
+                                    if (customBmp != null) {
+                                        param.args[0] = customBmp;
+                                    }
                                 }
                             }
-                        }
-                    });
-        } catch (Throwable ignored) {
+                        });
+                break;
+            } catch (Throwable ignored) {
+            }
         }
     }
 

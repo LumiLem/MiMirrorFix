@@ -67,6 +67,20 @@ public final class MilinkNotificationHelper {
             "com.xiaomi.dist.notification.trans.receive.NotificationProcessor";
     public static final String CLS_NOTIFICATION_CONTROLLER =
             "com.xiaomi.dist.notification.handler.NotificationController";
+    public static final String CLS_NOTIFICATION_PRESENTER_LEGACY =
+            "com.xiaomi.dist.notification.handler.NotificationPresenter";
+    public static final String CLS_NOTIFICATION_TO_CLOUD_CLIENT =
+            "com.xiaomi.dist.notification.common.cloud.NotificationToCloudClient";
+    public static final String CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY =
+            "com.xiaomi.dist.notification.trans.server.NotifTransSvcMessageServer";
+    public static final String CLS_SERVER_LOADER_LEGACY =
+            "com.xiaomi.dist.notification.trans.server.ServerLoader";
+    public static final String CLS_NOTIF_TRANS_LOADER =
+            "com.xiaomi.dist.notification.trans.NotifTransLoader";
+    public static final String CLS_NOTIF_TRANS_MANAGER =
+            "com.xiaomi.dist.notification.listener.trans.NotifTransManager";
+    public static final String CLS_MESSAGE_ENTITY =
+            "com.xiaomi.dist.notification.trans.server.MessageEntity";
     public static final String CLS_SUBSCRIBE_CONTROLLER =
             "com.xiaomi.dist.notification.trans.client.sub.SubscribeController";
     public static final String CLS_SUBSCRIBE_CALLBACK_1 =
@@ -103,6 +117,13 @@ public final class MilinkNotificationHelper {
     private static final String FEATURE_RECEIVE = "notification_receive_feature";
     private static final String FEATURE_TRANS = "notification_trans_feature";
 
+    private static final Map<String, Object> RECENT_BUILT_MESSAGES = new LinkedHashMap<String, Object>(32, 0.75f, true) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, Object> eldest) {
+            return size() > 64;
+        }
+    };
+
     private MilinkNotificationHelper() {
     }
 
@@ -133,16 +154,35 @@ public final class MilinkNotificationHelper {
 
     /**
      * 判断原生跨设备近场接收开关是否应当视为开启（NotificationTransSetting.isPadSwitchEnabled Hook）。
-     * 该解锁仅在平板形态生效；手机形态保持系统原生结果不作篡改。
+     * - 平板形态：开启平板解锁后，除用户显式关闭 (0) 外，在互联总开关开启时放行接收；
+     * - 手机形态：手机本身不写 pad_receive_state (-1)，当开启「突破白名单应用限制」或「双向互通」
+     *   且系统互联总开关与隐私授权均开启时，放行 Continuity 本地通道 (noti_post) 投递过来的通知。
      */
     public static boolean isPadReceiveSwitchAllowed(Context context, boolean originalResult) {
-        if (!isPadBuild()) {
-            return originalResult;
-        }
         if (originalResult) {
             return true;
         }
-        if (context == null || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (context == null) {
+            return false;
+        }
+        if (!isPadBuild()) {
+            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)
+                    && !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                return false;
+            }
+            try {
+                ContentResolver cr = context.getContentResolver();
+                int raw = Settings.Secure.getInt(cr, KEY_PAD_RECEIVE_STATE, -1);
+                if (raw == 0) {
+                    return false;
+                }
+                return Settings.Secure.getInt(cr, KEY_CONN_SERVICE_STATE, 0) == 1
+                        && Settings.Secure.getInt(cr, KEY_INTERCONNECT_PRIVACY, 0) == 1;
+            } catch (Throwable ignored) {
+                return false;
+            }
+        }
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
             return false;
         }
         try {
@@ -231,6 +271,159 @@ public final class MilinkNotificationHelper {
         try {
             int code = ((Number) responseBody.getClass().getMethod("getCode").invoke(responseBody)).intValue();
             return code == 24764 || code == 24765;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 缓存 NotificationBuilder.buildNotificationMessage 刚生成的 NotificationMessage，
+     * 供紧随其后的云端投递拦截改走 Continuity 本地通道 (noti_post)。
+     */
+    public static void cacheBuiltNotificationMessage(
+            String targetDeviceId,
+            StatusBarNotification sbn,
+            Object notificationMessage
+    ) {
+        if (TextUtils.isEmpty(targetDeviceId) || sbn == null || notificationMessage == null) return;
+        String pkg = sbn.getPackageName();
+        if (TextUtils.isEmpty(pkg)) return;
+        synchronized (RECENT_BUILT_MESSAGES) {
+            RECENT_BUILT_MESSAGES.put(targetDeviceId + "|" + pkg, notificationMessage);
+        }
+    }
+
+    /**
+     * 在发送端（兼容 17.x 旧版纯云端与 18.x 手机→手机走云端场景）拦截非预置白名单应用的云端投递，
+     * 改用本地 Continuity 主题 ("notifi_trans", className="noti_post", methodName="trans") 直发，
+     * 彻底绕过小米云端接口 mic/interconnect/v1/notification/trans/notify 的 10008 白名单拦截。
+     */
+    public static boolean tryRedirectCloudNotifyToLocal(
+            Context context,
+            ClassLoader cl,
+            String targetDeviceId,
+            String pkgName
+    ) {
+        if (context == null || cl == null || TextUtils.isEmpty(targetDeviceId) || TextUtils.isEmpty(pkgName)) {
+            return false;
+        }
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+            return false;
+        }
+        if (isKnownAppPkg(context, cl, pkgName)) {
+            return false;
+        }
+        Object msg;
+        synchronized (RECENT_BUILT_MESSAGES) {
+            msg = RECENT_BUILT_MESSAGES.get(targetDeviceId + "|" + pkgName);
+        }
+        if (msg == null) {
+            return false;
+        }
+        // 1. 18.x 优先通过 NotifTransManager（自带离线队列与重连调度）
+        try {
+            Class<?> mgrCls = cl.loadClass(CLS_NOTIF_TRANS_MANAGER);
+            Object mgr = mgrCls.getMethod("getInstance", Context.class).invoke(null, context);
+            if (mgr != null) {
+                mgrCls.getMethod("transNotification", String.class, msg.getClass())
+                        .invoke(mgr, targetDeviceId, msg);
+                return true;
+            }
+        } catch (Throwable ignored) {
+        }
+        // 2. 17.x / 兜底：直接通过 NotifTransLoader 或 ServerLoader 发布 notifi_trans / noti_post 主题消息
+        for (String loaderName : new String[]{CLS_NOTIF_TRANS_LOADER, CLS_SERVER_LOADER_LEGACY}) {
+            try {
+                Class<?> loaderCls = cl.loadClass(loaderName);
+                Object loader = loaderCls.getMethod("getInstance").invoke(null);
+                if (loader == null) continue;
+                Object server = loaderCls.getMethod("getTransServer").invoke(loader);
+                if (server == null) {
+                    loaderCls.getMethod("start", Context.class).invoke(loader, context);
+                    server = loaderCls.getMethod("getTransServer").invoke(loader);
+                }
+                if (server == null) continue;
+                Class<?> entityCls = cl.loadClass(CLS_MESSAGE_ENTITY);
+                Object entity = entityCls.getConstructor(String.class, String.class)
+                        .newInstance("noti_post", "trans");
+                entityCls.getMethod("put", String.class, Object.class).invoke(entity, "message", msg);
+                server.getClass().getMethod("publish", String.class, entityCls)
+                        .invoke(server, targetDeviceId, entity);
+                return true;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
+    }
+
+    /**
+     * 让 17.x 旧版互联服务 (NotifTransSvcMessageServer) 作为接收端也能解析并显示
+     * 来自 18.x 或同代修改版通过 Continuity 本地通道发出的 ("noti_post", "trans") 通知。
+     */
+    public static boolean handleLegacyIncomingNotifPost(
+            Context context,
+            ClassLoader cl,
+            Object msgServer,
+            Object messageData
+    ) {
+        if (context == null || cl == null || msgServer == null || messageData == null) {
+            return false;
+        }
+        if (!isNativeNotifyUnlockedForCurrentDevice()) {
+            return false;
+        }
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)
+                && !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+            return false;
+        }
+        try {
+            Class<?> serverCls = msgServer.getClass();
+            Method parseMethod = null;
+            for (Method m : serverCls.getDeclaredMethods()) {
+                if ("parseMessage".equals(m.getName()) && m.getParameterCount() == 1) {
+                    parseMethod = m;
+                    break;
+                }
+            }
+            if (parseMethod == null) return false;
+            parseMethod.setAccessible(true);
+            Object entity = parseMethod.invoke(msgServer, messageData);
+            if (entity == null) return false;
+            Class<?> entityCls = entity.getClass();
+            String className = safeStr(entityCls.getMethod("getClassName").invoke(entity));
+            String methodName = safeStr(entityCls.getMethod("getMethodName").invoke(entity));
+            if (!"noti_post".equals(className) || !"trans".equals(methodName)) {
+                return false;
+            }
+            Method getMsgMethod = serverCls.getDeclaredMethod("getNotificationMessage", entityCls);
+            getMsgMethod.setAccessible(true);
+            Object notifMsg = getMsgMethod.invoke(msgServer, entity);
+            if (notifMsg == null) return true;
+
+            Class<?> procCls = cl.loadClass(CLS_NOTIFICATION_PROCESSOR_LEGACY);
+            try {
+                Method allowedMethod = procCls.getDeclaredMethod("isCrossDeviceNotifyAllowed", Context.class);
+                allowedMethod.setAccessible(true);
+                if (!Boolean.TRUE.equals(allowedMethod.invoke(null, context))) {
+                    return true;
+                }
+            } catch (Throwable ignored) {
+            }
+            Object proc = procCls.getMethod("getInstance", Context.class).invoke(null, context);
+            if (proc == null) return true;
+            Method genData = procCls.getMethod("generateNotificationData", Context.class, notifMsg.getClass());
+            Object notifData = genData.invoke(proc, context, notifMsg);
+            if (notifData == null) return true;
+
+            Field presenterField = procCls.getDeclaredField("mPresenter");
+            presenterField.setAccessible(true);
+            Object presenter = presenterField.get(proc);
+            if (presenter != null) {
+                presenter.getClass().getMethod("handlerNotification", notifData.getClass())
+                        .invoke(presenter, notifData);
+            }
+            return true;
         } catch (Throwable ignored) {
             return false;
         }
@@ -594,11 +787,16 @@ public final class MilinkNotificationHelper {
             Class<?> settingCls = cl.loadClass(CLS_NOTIF_TRANS_SETTING);
             invokeStatic(settingCls, "enableNotifTransService", new Class[]{Context.class}, context);
             invokeStatic(settingCls, "enableNotifTransReceiver", new Class[]{Context.class}, context);
-            // 确保 NotificationTransService 的消息通道就绪
-            Class<?> loaderCls = cl.loadClass("com.xiaomi.dist.notification.trans.NotifTransLoader");
-            Object loader = loaderCls.getMethod("getInstance").invoke(null);
-            if (loader != null) {
-                loaderCls.getMethod("start", Context.class).invoke(loader, context);
+            // 确保 NotificationTransService 的消息通道就绪（兼容 18.x NotifTransLoader 与 17.x ServerLoader）
+            for (String loaderName : new String[]{CLS_NOTIF_TRANS_LOADER, CLS_SERVER_LOADER_LEGACY}) {
+                try {
+                    Class<?> loaderCls = cl.loadClass(loaderName);
+                    Object loader = loaderCls.getMethod("getInstance").invoke(null);
+                    if (loader != null) {
+                        loaderCls.getMethod("start", Context.class).invoke(loader, context);
+                    }
+                } catch (Throwable ignored) {
+                }
             }
         } catch (Throwable ignored) {
         }

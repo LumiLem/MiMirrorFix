@@ -253,10 +253,60 @@ public class MilinkHooker {
             module.hook(buildMsg).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                         Context ctx = (Context) ctxField.get(chain.getThisObject());
-                        MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(
-                                ctx, (StatusBarNotification) chain.getArg(0));
+                        StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
+                        String targetDeviceId = (String) chain.getArg(1);
+                        MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(ctx, sbn);
+                        Object builtMsg = chain.proceed();
+                        MilinkNotificationHelper.cacheBuiltNotificationMessage(targetDeviceId, sbn, builtMsg);
+                        return builtMsg;
+                    });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> cloudCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_TO_CLOUD_CLIENT);
+            Field ctxField = cloudCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            Class<?> cbCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.NetworkHelper$ResponseCallback");
+            Method sendToCloud = cloudCls.getDeclaredMethod(
+                    "sendMessageToCloud",
+                    String.class, String.class, String.class, String.class, cbCls);
+            sendToCloud.setAccessible(true);
+            module.hook(sendToCloud).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        Context ctx = (Context) ctxField.get(chain.getThisObject());
+                        String targetDeviceId = (String) chain.getArg(1);
+                        String pkgName = (String) chain.getArg(3);
+                        if (MilinkNotificationHelper.tryRedirectCloudNotifyToLocal(ctx, cl, targetDeviceId, pkgName)) {
+                            MainModule.log("Redirected non-whitelist notification to Continuity noti_post: " + pkgName);
+                            return null;
+                        }
                         return chain.proceed();
                     });
+            MainModule.log("Hooked NotificationToCloudClient.sendMessageToCloud");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> msgServerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_SVC_MESSAGE_SERVER_LEGACY);
+            Field ctxField = msgServerCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            Class<?> msgDataCls = cl.loadClass("com.xiaomi.continuity.messagecenter.MessageData");
+            Method handleSub = msgServerCls.getDeclaredMethod(
+                    "handleOnSubscribe",
+                    String.class, String.class, msgDataCls);
+            handleSub.setAccessible(true);
+            module.hook(handleSub).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        String topicName = (String) chain.getArg(1);
+                        if ("notifi_trans".equals(topicName)) {
+                            Context ctx = (Context) ctxField.get(chain.getThisObject());
+                            if (MilinkNotificationHelper.handleLegacyIncomingNotifPost(
+                                    ctx, cl, chain.getThisObject(), chain.getArg(2))) {
+                                return null;
+                            }
+                        }
+                        return chain.proceed();
+                    });
+            MainModule.log("Hooked legacy NotifTransSvcMessageServer.handleOnSubscribe");
         } catch (Throwable ignored) {
         }
 
@@ -297,29 +347,35 @@ public class MilinkHooker {
             } catch (Throwable ignored) {
             }
         }
-        try {
-            Class<?> ctrlCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER);
-            Field ctxField = ctrlCls.getDeclaredField("mContext");
-            ctxField.setAccessible(true);
-            Method createExtras = ctrlCls.getDeclaredMethod(
-                    "createNotificationExtras", Bitmap.class, boolean.class, String.class);
-            createExtras.setAccessible(true);
-            module.hook(createExtras).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
-                                && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
-                            Context ctx = (Context) ctxField.get(chain.getThisObject());
-                            String pkg = (String) chain.getArg(2);
-                            Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
-                            if (customBmp != null) {
-                                Object[] args = chain.getArgs().toArray();
-                                args[0] = customBmp;
-                                return chain.proceed(args);
+        for (String displayClsName : new String[]{
+                MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER,
+                MilinkNotificationHelper.CLS_NOTIFICATION_PRESENTER_LEGACY
+        }) {
+            try {
+                Class<?> ctrlCls = cl.loadClass(displayClsName);
+                Field ctxField = ctrlCls.getDeclaredField("mContext");
+                ctxField.setAccessible(true);
+                Method createExtras = ctrlCls.getDeclaredMethod(
+                        "createNotificationExtras", Bitmap.class, boolean.class, String.class);
+                createExtras.setAccessible(true);
+                module.hook(createExtras).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                                    && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+                                Context ctx = (Context) ctxField.get(chain.getThisObject());
+                                String pkg = (String) chain.getArg(2);
+                                Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
+                                if (customBmp != null) {
+                                    Object[] args = chain.getArgs().toArray();
+                                    args[0] = customBmp;
+                                    return chain.proceed(args);
+                                }
                             }
-                        }
-                        return chain.proceed();
-                    });
-        } catch (Throwable ignored) {
+                            return chain.proceed();
+                        });
+                break;
+            } catch (Throwable ignored) {
+            }
         }
     }
 
