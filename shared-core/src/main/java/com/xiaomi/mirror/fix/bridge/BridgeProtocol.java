@@ -31,6 +31,7 @@ public final class BridgeProtocol {
     public static final String LAUNCHER_ALIAS_CLASS = "com.xiaomi.mirror.fix.LauncherAlias";
 
     public static final String MILINK_PACKAGE = "com.milink.service";
+    public static final String SUB_RESULTS_AUTHORITY = "com.xiaomi.dist.notification.SubResultsProvider";
     public static final String VOICEASSIST_PACKAGE = "com.miui.voiceassist";
     public static final String MIRROR_PACKAGE = "com.xiaomi.mirror";
 
@@ -39,11 +40,12 @@ public final class BridgeProtocol {
             "com.milink.service.mirrorservice"
     };
 
-    // notification 核心服务运行在 com.milink.crossdeviceservice 进程，SubResultsProvider 与之同进程
+    // SubResultsProvider 运行在 com.milink.crossdeviceservice 进程但 exported=false；
+    // 外部 UI 先经由已导出的 SettingSearchProvider 进入宿主机同 UID，再由 MilinkBridgeHandler 内部转发到 SubResultsProvider
     public static final String[] MILINK_NOTIF_AUTHORITIES = new String[]{
-            "com.xiaomi.dist.notification.SubResultsProvider",
             "com.milink.data.SettingSearchProvider",
-            "com.milink.service.mirrorservice"
+            "com.milink.service.mirrorservice",
+            SUB_RESULTS_AUTHORITY
     };
 
     public static final String[] VOICEASSIST_AUTHORITIES = new String[]{

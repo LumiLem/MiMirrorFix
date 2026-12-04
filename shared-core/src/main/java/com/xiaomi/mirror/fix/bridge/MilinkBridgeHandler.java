@@ -83,6 +83,10 @@ public final class MilinkBridgeHandler {
         String action = extras != null ? extras.getString(BridgeProtocol.EXTRA_ACTION, "") : "";
         String payloadStr = extras != null ? extras.getString(BridgeProtocol.EXTRA_PAYLOAD, "{}") : "{}";
         try {
+            Bundle forwarded = forwardToCrossDeviceServiceIfNeeded(provider, context, arg, extras, action);
+            if (forwarded != null) {
+                return forwarded;
+            }
             JSONObject payload = (payloadStr == null || payloadStr.trim().isEmpty())
                     ? new JSONObject()
                     : new JSONObject(payloadStr);
@@ -128,6 +132,51 @@ public final class MilinkBridgeHandler {
         } catch (Throwable t) {
             return BridgeProtocol.errorBundle(t.getClass().getSimpleName() + ": " + t.getMessage());
         }
+    }
+
+    private static boolean isCrossDeviceNotifAction(String action) {
+        return "get_native_notify_state".equals(action)
+                || "set_pad_receive_state".equals(action)
+                || "start_native_notify_discovery".equals(action)
+                || "native_notify_subscribe".equals(action)
+                || "native_notify_remove_sub".equals(action)
+                || "native_notify_set_device_switch".equals(action);
+    }
+
+    private static Bundle forwardToCrossDeviceServiceIfNeeded(
+            ContentProvider provider,
+            Context context,
+            String arg,
+            Bundle extras,
+            String action
+    ) {
+        if (context == null || !isCrossDeviceNotifAction(action)) {
+            return null;
+        }
+        if (extras != null && extras.getBoolean("_mmf_forwarded", false)) {
+            return null;
+        }
+        if (provider != null && MilinkNotificationHelper.CLS_SUB_RESULTS_PROVIDER.equals(provider.getClass().getName())) {
+            return null;
+        }
+        if (MilinkNotificationHelper.isCrossDeviceServiceProcess(context)) {
+            return null;
+        }
+        try {
+            Bundle forwardExtras = extras != null ? new Bundle(extras) : new Bundle();
+            forwardExtras.putBoolean("_mmf_forwarded", true);
+            Bundle res = context.getContentResolver().call(
+                    Uri.parse("content://" + BridgeProtocol.SUB_RESULTS_AUTHORITY),
+                    BridgeProtocol.CALL_METHOD_BRIDGE,
+                    arg,
+                    forwardExtras
+            );
+            if (res != null && res.containsKey(BridgeProtocol.EXTRA_OK)) {
+                return res;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
     }
 
     @SuppressWarnings("deprecation")

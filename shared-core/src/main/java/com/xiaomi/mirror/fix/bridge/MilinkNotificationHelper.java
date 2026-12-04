@@ -81,6 +81,8 @@ public final class MilinkNotificationHelper {
             "com.xiaomi.dist.notification.discover.NotificationTransDeviceManager";
     public static final String CLS_SUBSCRIPTION_MANAGER =
             "com.xiaomi.dist.notification.common.sub.SubscriptionManager";
+    public static final String CLS_SUB_RESULTS_PROVIDER =
+            "com.xiaomi.dist.notification.common.sub.SubResultsProvider";
     public static final String CLS_NOTIFICATION_BUILDER =
             "com.xiaomi.dist.notification.listener.handle.NotificationBuilder";
     public static final String CLS_APP_NOTIFICATION_FILTER =
@@ -160,13 +162,15 @@ public final class MilinkNotificationHelper {
     /**
      * 判断订阅/退订云端失败时是否允许本地成功兜底：
      * - 平板端：需要开启平板原生通知解锁；
-     * - 手机端：仅当开启「允许发现与连接平板设备」时用于兼容向平板订阅，手机↔手机保持原生云端校验。
+     * - 手机端：开启「允许发现与连接平板设备」或「突破白名单应用限制」时允许本地成功兜底，
+     *   避免云端接口拒绝第三方包名导致对端已订阅但本机未入库。
      */
     public static boolean shouldFallbackSubscribeCloudFailure() {
         if (isPadBuild()) {
             return FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
         }
-        return FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false);
+        return FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)
+                || FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true);
     }
 
     /**
@@ -1076,10 +1080,16 @@ public final class MilinkNotificationHelper {
         }
     }
 
-    private static String getCurrentProcessName(Context context) {
+    public static boolean isCrossDeviceServiceProcess(Context context) {
+        String proc = getCurrentProcessName(context);
+        return "com.milink.crossdeviceservice".equals(proc) || proc.endsWith(":crossdeviceservice");
+    }
+
+    public static String getCurrentProcessName(Context context) {
         try {
             if (Build.VERSION.SDK_INT >= 28) {
-                return android.app.Application.getProcessName();
+                String name = android.app.Application.getProcessName();
+                if (name != null) return name;
             }
         } catch (Throwable ignored) {
         }

@@ -36,7 +36,7 @@ public class MilinkHook {
 
     public static void hook(ClassLoader cl) {
         hookDeviceItemLongClick(cl);
-        hookBridgeProviderCall();
+        hookBridgeProviderCall(cl);
         hookSettingsEntries(cl);
         hookDeviceTypeNameFixes(cl);
         hookNativeNotifications(cl);
@@ -318,7 +318,7 @@ public class MilinkHook {
         }
     }
 
-    private static void hookBridgeProviderCall() {
+    private static void hookBridgeProviderCall(ClassLoader cl) {
         try {
             XposedHelpers.findAndHookMethod(
                     ContentProvider.class,
@@ -347,6 +347,35 @@ public class MilinkHook {
             XposedBridge.log(TAG + "Hooked ContentProvider.call bridge in com.milink.service");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook ContentProvider.call in milink: " + t.getMessage());
+        }
+        try {
+            Class<?> subProviderCls = cl.loadClass(MilinkNotificationHelper.CLS_SUB_RESULTS_PROVIDER);
+            XposedHelpers.findAndHookMethod(
+                    subProviderCls,
+                    "call",
+                    String.class,
+                    String.class,
+                    Bundle.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            String method = (String) param.args[0];
+                            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                                Bundle handled = MilinkBridgeHandler.handleProviderCall(
+                                        (ContentProvider) param.thisObject,
+                                        method,
+                                        (String) param.args[1],
+                                        (Bundle) param.args[2]
+                                );
+                                if (handled != null) {
+                                    param.setResult(handled);
+                                }
+                            }
+                        }
+                    }
+            );
+            XposedBridge.log(TAG + "Hooked SubResultsProvider.call bridge in com.milink.service");
+        } catch (Throwable ignored) {
         }
     }
 
