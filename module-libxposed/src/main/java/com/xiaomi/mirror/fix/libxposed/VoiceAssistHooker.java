@@ -117,8 +117,23 @@ public class VoiceAssistHooker {
                         return res;
                     });
             MainModule.log("Hooked NotificationForwardListener.onListenerConnected");
+
+            Method lockCheck = VoiceAssistBridgeHandler.findLockOrScreenOffCheckMethod(listenerCls);
+            if (lockCheck != null) {
+                module.hook(lockCheck)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (VoiceAssistBridgeHandler.shouldBypassLockScreenRestriction()) {
+                                return true;
+                            }
+                            return chain.proceed();
+                        });
+                MainModule.log("Hooked NotificationForwardListener lock-screen check: " + lockCheck.getName());
+            } else {
+                MainModule.log("NotificationForwardListener lock-screen check method not found");
+            }
         } catch (Throwable t) {
-            MainModule.log("Failed to hook NotificationForwardListener.onListenerConnected: " + t.getMessage());
+            MainModule.log("Failed to hook NotificationForwardListener: " + t.getMessage());
         }
     }
 }

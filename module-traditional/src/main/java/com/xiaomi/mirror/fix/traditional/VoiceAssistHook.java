@@ -9,6 +9,8 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedBridge;
 import de.robv.android.xposed.XposedHelpers;
 
+import java.lang.reflect.Method;
+
 /**
  * 传统 Xposed API：超级小爱 (com.miui.voiceassist) Hook。
  */
@@ -103,8 +105,23 @@ public class VoiceAssistHook {
                 }
             });
             XposedBridge.log(TAG + "Hooked NotificationForwardListener.onListenerConnected");
+
+            Method lockCheck = VoiceAssistBridgeHandler.findLockOrScreenOffCheckMethod(cls);
+            if (lockCheck != null) {
+                XposedBridge.hookMethod(lockCheck, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (VoiceAssistBridgeHandler.shouldBypassLockScreenRestriction()) {
+                            param.setResult(true);
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked NotificationForwardListener lock-screen check: " + lockCheck.getName());
+            } else {
+                XposedBridge.log(TAG + "NotificationForwardListener lock-screen check method not found");
+            }
         } catch (Throwable t) {
-            XposedBridge.log(TAG + "Failed to hook NotificationForwardListener.onListenerConnected: " + t.getMessage());
+            XposedBridge.log(TAG + "Failed to hook NotificationForwardListener: " + t.getMessage());
         }
     }
 }

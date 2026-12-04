@@ -20,6 +20,7 @@ import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -50,6 +51,8 @@ public final class VoiceAssistBridgeHandler {
     private static volatile Context sAppContext;
 
     private static volatile String sCachedNativeDeviceName = "";
+
+    private VoiceAssistBridgeHandler() {
     }
 
     public static void captureAppContext(Context context) {
@@ -86,6 +89,45 @@ public final class VoiceAssistBridgeHandler {
                 sDeviceService = arg;
             }
         }
+    }
+
+    public static boolean shouldBypassLockScreenRestriction() {
+        return FeatureConfig.isEnabled(
+                FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN,
+                FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN)
+        );
+    }
+
+    /**
+     * 定位 NotificationForwardListener 的锁屏/息屏门禁判定方法（q()Z），支持 R8 方法名变化后的特征回退匹配。
+     */
+    public static Method findLockOrScreenOffCheckMethod(Class<?> listenerCls) {
+        if (listenerCls == null) return null;
+        try {
+            Method exact = listenerCls.getDeclaredMethod("q");
+            if (exact.getReturnType() == boolean.class && !Modifier.isStatic(exact.getModifiers())) {
+                exact.setAccessible(true);
+                return exact;
+            }
+        } catch (NoSuchMethodException ignored) {
+        }
+        Method candidate = null;
+        int count = 0;
+        for (Method m : listenerCls.getDeclaredMethods()) {
+            if (m.isSynthetic() || Modifier.isStatic(m.getModifiers())) continue;
+            if (m.getParameterTypes().length == 0 && m.getReturnType() == boolean.class) {
+                String name = m.getName();
+                if (!name.startsWith("on") && !name.startsWith("access$")) {
+                    candidate = m;
+                    count++;
+                }
+            }
+        }
+        if (count == 1 && candidate != null) {
+            candidate.setAccessible(true);
+            return candidate;
+        }
+        return null;
     }
 
     public static void onForwardListenerCreated(Object listener) {
@@ -209,9 +251,6 @@ public final class VoiceAssistBridgeHandler {
             }
         }
         return candidate;
-    }
-
-    private VoiceAssistBridgeHandler() {
     }
 
     private static JSONObject handlePing(Context context) throws Exception {

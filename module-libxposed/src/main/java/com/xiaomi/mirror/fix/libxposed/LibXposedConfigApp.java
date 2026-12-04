@@ -92,7 +92,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
             if (remote == null) return;
             SharedPreferences.Editor editor = remote.edit();
             for (String key : FeatureConfig.ALL_KEYS) {
-                editor.putBoolean(key, localPrefs.getBoolean(key, true));
+                editor.putBoolean(key, localPrefs.getBoolean(key, FeatureConfig.getDefaultValue(key)));
             }
             editor.commit();
         } catch (Throwable t) {

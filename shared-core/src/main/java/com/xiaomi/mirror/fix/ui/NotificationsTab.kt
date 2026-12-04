@@ -62,6 +62,8 @@ fun NotificationsTab(
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
     busyMessage: String?,
+    bypassLockScreen: Boolean,
+    onToggleBypassLockScreen: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
@@ -169,9 +171,15 @@ fun NotificationsTab(
                             onCheckedChange = onToggleLegacyShareNotification
                         )
                     }
-                    BasicComponent(
-                        title = "触发时机说明",
-                        summary = "手机锁屏/息屏或处于跨屏镜像中触发转发；亮屏解锁且未镜像时系统会自动跳过"
+                    SwitchPreference(
+                        title = "去除仅锁屏转发限制（亮屏也转发）",
+                        summary = if (bypassLockScreen) {
+                            "已开启：亮屏解锁状态下也会按规则实时转发通知"
+                        } else {
+                            "已关闭：仅锁屏/息屏或跨屏镜像中转发（原生防打扰策略）"
+                        },
+                        checked = bypassLockScreen,
+                        onCheckedChange = onToggleBypassLockScreen
                     )
                 }
             }

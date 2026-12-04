@@ -117,7 +117,7 @@ private fun ControlCenterApp(
     var featureStates by remember {
         mutableStateOf(
             FeatureConfig.ALL_KEYS.associateWith { key ->
-                FeatureConfig.uiGetBoolean(appContext, key, true)
+                FeatureConfig.uiGetBoolean(appContext, key, FeatureConfig.getDefaultValue(key))
             }
         )
     }
@@ -148,6 +148,11 @@ private fun ControlCenterApp(
                 isRefreshing = false
             }
         }
+    }
+
+    fun toggleFeature(key: String, enabled: Boolean) {
+        FeatureConfig.uiPutBoolean(appContext, key, enabled)
+        featureStates = featureStates + (key to enabled)
     }
 
     LaunchedEffect(Unit) {
@@ -214,6 +219,11 @@ private fun ControlCenterApp(
                     rules = forwardRules,
                     installedApps = installedApps,
                     busyMessage = busyMessage,
+                    bypassLockScreen = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
+                    onToggleBypassLockScreen = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, enabled)
+                    },
                     onRefresh = { refreshAll() },
                     onGrantNls = {
                         scope.launch {
@@ -384,10 +394,7 @@ private fun ControlCenterApp(
                     frameworkSummary = frameworkSummary,
                     colorSchemeMode = colorSchemeMode,
                     onChangeColorSchemeMode = onChangeColorSchemeMode,
-                    onToggleFeature = { key, enabled ->
-                        FeatureConfig.uiPutBoolean(appContext, key, enabled)
-                        featureStates = featureStates + (key to enabled)
-                    },
+                    onToggleFeature = { key, enabled -> toggleFeature(key, enabled) },
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
                         launcherVisible = client.isLauncherIconVisible()

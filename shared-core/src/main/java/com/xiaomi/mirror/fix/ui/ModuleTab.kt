@@ -230,6 +230,13 @@ fun ModuleTab(
                         checked = featureStates[FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE] ?: true,
                         onCheckedChange = { onToggleFeature(FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE, it) }
                     )
+                    SwitchPreference(
+                        title = "去除超级小爱「仅锁屏转发」限制",
+                        summary = "开启后手机亮屏解锁状态下也会按规则转发通知（即时同步生效）",
+                        checked = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, it) }
+                    )
                 }
             }
 
