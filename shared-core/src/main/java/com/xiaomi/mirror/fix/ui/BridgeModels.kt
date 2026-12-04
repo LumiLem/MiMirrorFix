@@ -613,3 +613,49 @@ val nativePresetAppPackages: List<String> = listOf(
     "com.alibaba.android.rimet",
     "com.tencent.wework"
 )
+
+enum class NotificationSolutionMode(
+    val key: String,
+    val label: String,
+    val description: String
+) {
+    AUTO(
+        key = "auto",
+        label = "按本机形态智能适配（推荐）",
+        description = "手机侧重超级小爱发送与原生被订阅增强；平板侧重解锁原生近场接收与订阅"
+    ),
+    NATIVE_ONLY(
+        key = "native",
+        label = "小米原生跨设备通知 (com.milink.service)",
+        description = "专注配置小米原生近场直连通知（自动按手机发送端 / 平板接收端调整布局）"
+    ),
+    VOICEASSIST_ONLY(
+        key = "voiceassist",
+        label = "超级小爱通知转发 (com.miui.voiceassist)",
+        description = "专注配置超级小爱通知转发规则与焦点通知 / 超级岛同步"
+    ),
+    BOTH_ALL(
+        key = "both",
+        label = "全部展开（按应用分流进阶）",
+        description = "同时展开两套方案的全部配置项；分流使用时请勿对同一设备同一应用双开"
+    );
+
+    companion object {
+        fun fromKey(key: String?): NotificationSolutionMode =
+            entries.find { it.key == key } ?: AUTO
+    }
+}
+
+enum class DeviceRoleOverride(
+    val key: String,
+    val label: String
+) {
+    AUTO("auto", "自动识别本机形态"),
+    PHONE("phone", "手机端视角（发送端为主）"),
+    TABLET("tablet", "平板端视角（接收解锁为主）");
+
+    companion object {
+        fun fromKey(key: String?): DeviceRoleOverride =
+            entries.find { it.key == key } ?: AUTO
+    }
+}

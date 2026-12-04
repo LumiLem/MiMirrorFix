@@ -53,9 +53,17 @@ class MainActivity : ComponentActivity() {
         val initialMode = runCatching {
             ColorSchemeMode.valueOf(savedModeName ?: ColorSchemeMode.System.name)
         }.getOrDefault(ColorSchemeMode.System)
+        val initialSolutionMode = NotificationSolutionMode.fromKey(
+            prefs.getString("notification_solution_mode", NotificationSolutionMode.AUTO.key)
+        )
+        val initialDeviceRoleOverride = DeviceRoleOverride.fromKey(
+            prefs.getString("device_role_override", DeviceRoleOverride.AUTO.key)
+        )
 
         setContent {
             var colorSchemeMode by remember { mutableStateOf(initialMode) }
+            var solutionMode by remember { mutableStateOf(initialSolutionMode) }
+            var deviceRoleOverride by remember { mutableStateOf(initialDeviceRoleOverride) }
             val systemInDark = isSystemInDarkTheme()
             val useDarkSystemBars = when (colorSchemeMode) {
                 ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> false
@@ -83,6 +91,16 @@ class MainActivity : ComponentActivity() {
                     onChangeColorSchemeMode = { mode ->
                         colorSchemeMode = mode
                         prefs.edit().putString("color_scheme_mode", mode.name).apply()
+                    },
+                    solutionMode = solutionMode,
+                    onChangeSolutionMode = { mode ->
+                        solutionMode = mode
+                        prefs.edit().putString("notification_solution_mode", mode.key).apply()
+                    },
+                    deviceRoleOverride = deviceRoleOverride,
+                    onChangeDeviceRoleOverride = { role ->
+                        deviceRoleOverride = role
+                        prefs.edit().putString("device_role_override", role.key).apply()
                     }
                 )
             }
@@ -96,7 +114,11 @@ private fun ControlCenterApp(
     modulePackageName: String,
     initialTab: Int,
     colorSchemeMode: ColorSchemeMode,
-    onChangeColorSchemeMode: (ColorSchemeMode) -> Unit
+    onChangeColorSchemeMode: (ColorSchemeMode) -> Unit,
+    solutionMode: NotificationSolutionMode,
+    onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
+    deviceRoleOverride: DeviceRoleOverride,
+    onChangeDeviceRoleOverride: (DeviceRoleOverride) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val localContext = LocalContext.current
@@ -222,6 +244,10 @@ private fun ControlCenterApp(
                     rules = forwardRules,
                     installedApps = installedApps,
                     busyMessage = busyMessage,
+                    solutionMode = solutionMode,
+                    onChangeSolutionMode = onChangeSolutionMode,
+                    deviceRoleOverride = deviceRoleOverride,
+                    onChangeDeviceRoleOverride = onChangeDeviceRoleOverride,
                     bypassLockScreen = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
                     onToggleBypassLockScreen = { enabled ->
