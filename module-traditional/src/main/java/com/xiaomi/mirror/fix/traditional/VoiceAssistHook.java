@@ -150,30 +150,51 @@ public class VoiceAssistHook {
         }
     }
 
-    private static void hookFocusIslandSync(ClassLoader cl) {
-        try {
-            Class<?> deviceSvcCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_DEVICE_SERVICE_IMPL);
-            int sendCount = 0;
-            for (Method sendMethod : VoiceAssistBridgeHandler.findSendMessageMethods(deviceSvcCls)) {
-                XposedBridge.hookMethod(sendMethod, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(param.args);
-                        if (extraIdx >= 0) {
-                            String updated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(
-                                    (String) param.args[extraIdx]
-                            );
-                            if (updated != null) {
-                                param.args[extraIdx] = updated;
-                            }
+    private static int hookDeviceServiceClass(Class<?> deviceSvcCls) {
+        if (deviceSvcCls == null || !VoiceAssistBridgeHandler.markDeviceServiceClassHooked(deviceSvcCls)) {
+            return 0;
+        }
+        int sendCount = 0;
+        for (Method sendMethod : VoiceAssistBridgeHandler.findSendMessageMethods(deviceSvcCls)) {
+            XposedBridge.hookMethod(sendMethod, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(param.args);
+                    if (extraIdx >= 0) {
+                        String updated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(
+                                (String) param.args[extraIdx]
+                        );
+                        if (updated != null) {
+                            param.args[extraIdx] = updated;
                         }
                     }
-                });
-                sendCount++;
+                }
+            });
+            sendCount++;
+        }
+        XposedBridge.log(TAG + "Hooked DeviceService.sendMessage class=" + deviceSvcCls.getName() + " count=" + sendCount);
+        return sendCount;
+    }
+
+    private static void hookFocusIslandSync(ClassLoader cl) {
+        VoiceAssistBridgeHandler.setDeviceServiceHookRegistrar(cls -> {
+            try {
+                hookDeviceServiceClass(cls);
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "Failed runtime hook DeviceService: " + t.getMessage());
             }
-            XposedBridge.log(TAG + "Hooked DeviceService.sendMessage methods count=" + sendCount);
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Failed to hook DeviceService.sendMessage: " + t.getMessage());
+        });
+
+        int totalSendCount = 0;
+        for (String clsName : VoiceAssistBridgeHandler.CANDIDATE_DEVICE_SERVICE_IMPLS) {
+            try {
+                Class<?> deviceSvcCls = cl.loadClass(clsName);
+                totalSendCount += hookDeviceServiceClass(deviceSvcCls);
+            } catch (Throwable ignored) {
+            }
+        }
+        if (totalSendCount == 0) {
+            XposedBridge.log(TAG + "DeviceService.sendMessage not found statically; will hook lazily when resolved");
         }
 
         try {
@@ -222,6 +243,29 @@ public class VoiceAssistHook {
             XposedBridge.log(TAG + "Hooked NotificationManager.notify for focus island sync");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook NotificationManager.notify: " + t.getMessage());
+        }
+
+        try {
+            XposedHelpers.findAndHookMethod(
+                    NotificationManager.class,
+                    "notify",
+                    int.class,
+                    Notification.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (param.args != null && param.args.length >= 2 && param.args[1] instanceof Notification) {
+                                FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                        VoiceAssistBridgeHandler.getAppContext(),
+                                        null,
+                                        (Notification) param.args[1]
+                                );
+                            }
+                        }
+                    }
+            );
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook NotificationManager.notify(int, Notification): " + t.getMessage());
         }
     }
 }

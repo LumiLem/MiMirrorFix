@@ -24,8 +24,11 @@ import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -42,7 +45,12 @@ public final class VoiceAssistBridgeHandler {
     public static final String CLS_MANAGE_TOOL = "com.aios.osbot.tools.notification.ManageNotificationTool";
     public static final String CLS_LISTENER = "com.aios.osbot.im.service.notification.NotificationForwardListener";
     public static final String CLS_DEVICE_SERVICE_IMPL = "fm.b";
+    public static final String[] CANDIDATE_DEVICE_SERVICE_IMPLS = new String[]{"fm.b", "rm.b"};
     public static final String CLS_NOTIF_FORWARD_RPC = "com.aios.osbot.interconnect.rpc.a";
+
+    public interface DeviceServiceHookRegistrar {
+        void hookDeviceServiceClass(Class<?> deviceServiceCls);
+    }
 
     private static volatile Object sSubscriptionStore;
     private static volatile Object sPermissionStore;
@@ -50,6 +58,8 @@ public final class VoiceAssistBridgeHandler {
     private static volatile Object sManageTool;
     private static volatile Object sForwardListener;
     private static volatile Context sAppContext;
+    private static volatile DeviceServiceHookRegistrar sDeviceServiceHookRegistrar;
+    private static final Set<String> sHookedDeviceServiceClasses = Collections.synchronizedSet(new HashSet<>());
 
     private static volatile String sCachedNativeDeviceName = "";
 
@@ -159,8 +169,31 @@ public final class VoiceAssistBridgeHandler {
         if (store != null) sPermissionStore = store;
     }
 
+    public static void setDeviceServiceHookRegistrar(DeviceServiceHookRegistrar registrar) {
+        sDeviceServiceHookRegistrar = registrar;
+        Object current = sDeviceService;
+        if (current != null) {
+            maybeRegisterDeviceServiceHooks(current.getClass());
+        }
+    }
+
+    public static boolean markDeviceServiceClassHooked(Class<?> cls) {
+        return cls != null && sHookedDeviceServiceClasses.add(cls.getName());
+    }
+
+    private static void maybeRegisterDeviceServiceHooks(Class<?> cls) {
+        if (cls == null) return;
+        DeviceServiceHookRegistrar registrar = sDeviceServiceHookRegistrar;
+        if (registrar != null && !sHookedDeviceServiceClasses.contains(cls.getName())) {
+            registrar.hookDeviceServiceClass(cls);
+        }
+    }
+
     public static void onDeviceServiceCreated(Object service) {
-        if (service != null) sDeviceService = service;
+        if (service != null) {
+            sDeviceService = service;
+            maybeRegisterDeviceServiceHooks(service.getClass());
+        }
     }
 
     public static void onManageToolCreated(Object tool, Object[] args) {
@@ -176,7 +209,7 @@ public final class VoiceAssistBridgeHandler {
             } else if (arg instanceof Context && sAppContext == null) {
                 sAppContext = ((Context) arg).getApplicationContext();
             } else if (hasMethod(arg.getClass(), "getDeviceList") && hasMethod(arg.getClass(), "getLocalDeviceId")) {
-                sDeviceService = arg;
+                onDeviceServiceCreated(arg);
             }
         }
     }
@@ -232,7 +265,7 @@ public final class VoiceAssistBridgeHandler {
                 if (CLS_SUB_STORE.equals(cn)) {
                     sSubscriptionStore = v;
                 } else if (hasMethod(v.getClass(), "getDeviceList") && hasMethod(v.getClass(), "getLocalDeviceId")) {
-                    sDeviceService = v;
+                    onDeviceServiceCreated(v);
                 }
             } catch (Throwable ignored) {
             }
@@ -309,7 +342,7 @@ public final class VoiceAssistBridgeHandler {
                         sManageTool = resolved;
                     } else if (sDeviceService == null && hasMethod(resolved.getClass(), "getDeviceList")
                             && hasMethod(resolved.getClass(), "getLocalDeviceId")) {
-                        sDeviceService = resolved;
+                        onDeviceServiceCreated(resolved);
                     }
                 } catch (Throwable ignored) {
                 }

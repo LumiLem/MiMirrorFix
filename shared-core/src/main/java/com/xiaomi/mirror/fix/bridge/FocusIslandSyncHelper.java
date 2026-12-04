@@ -39,8 +39,10 @@ public final class FocusIslandSyncHelper {
 
     private static final int MAX_CACHE_ENTRIES = 64;
     private static final long CACHE_TTL_MS = 120_000L;
-    private static final int MAX_ICON_PX = 128;
-    private static final int MAX_TOTAL_PICS_B64_CHARS = 160_000;
+    private static final int MAX_ICON_PX = 72;
+    private static final int WEBP_ENCODE_QUALITY = 72;
+    private static final int MAX_TOTAL_PICS_B64_CHARS = 14_000;
+    private static final int MAX_MMF_FOCUS_JSON_CHARS = 24_000;
 
     private static final Map<String, CachedFocusPayload> sOutgoingCache = new BoundedLruMap<>();
     private static final Map<String, CachedFocusPayload> sIncomingCache = new BoundedLruMap<>();
@@ -104,6 +106,10 @@ public final class FocusIslandSyncHelper {
                 }
             }
         }
+        Log.i(TAG, "Captured outgoing focus pkg=" + pkg
+                + " fallback=" + fallbackIsland
+                + " paramLen=" + (cleanedParam != null ? cleanedParam.length() : 0)
+                + " pics=" + picsBase64.size());
     }
 
     /**
@@ -111,7 +117,10 @@ public final class FocusIslandSyncHelper {
      * 返回修改后的 deviceExtra；未改动时返回 null。
      */
     public static String injectOutgoingFocusIfPresent(String deviceExtra) {
-        if (!isEnabled() || deviceExtra == null || !deviceExtra.contains("\"notif.forward\"")) {
+        if (deviceExtra == null || !deviceExtra.contains("\"notif.forward\"")) {
+            return null;
+        }
+        if (!isEnabled()) {
             return null;
         }
         try {
@@ -140,11 +149,24 @@ public final class FocusIslandSyncHelper {
             CachedFocusPayload payload = findOutgoingPayload(notifKey, pkg, title, content);
             if (payload == null) return null;
 
-            notifJson.put(KEY_RPC_FOCUS, payload.toJson());
+            JSONObject focusJson = payload.toJson();
+            boolean picsTrimmed = false;
+            boolean compactFallback = false;
+            if (focusJson.toString().length() > MAX_MMF_FOCUS_JSON_CHARS && focusJson.has("pics")) {
+                focusJson.remove("pics");
+                picsTrimmed = true;
+            }
+            if (focusJson.toString().length() > MAX_MMF_FOCUS_JSON_CHARS) {
+                focusJson = new JSONObject().put("fallback", true);
+                compactFallback = true;
+            }
+            notifJson.put(KEY_RPC_FOCUS, focusJson);
+            String outStr = root.toString();
             Log.i(TAG, "Attached mmfFocus to notif.forward pkg=" + pkg
-                    + " fallback=" + payload.fallbackIsland
-                    + " pics=" + payload.picsBase64.size());
-            return root.toString();
+                    + " fallback=" + (payload.fallbackIsland || compactFallback)
+                    + " picsTrimmed=" + picsTrimmed
+                    + " totalLen=" + outStr.length());
+            return outStr;
         } catch (Throwable t) {
             Log.w(TAG, "injectOutgoingFocusIfPresent failed: " + t.getMessage());
             return null;
@@ -182,18 +204,23 @@ public final class FocusIslandSyncHelper {
                     sIncomingCache.put("pkg:" + pkg, payload);
                 }
             }
+            Log.i(TAG, "Captured incoming mmfFocus pkg=" + pkg
+                    + " fallback=" + payload.fallbackIsland
+                    + " pics=" + payload.picsBase64.size());
         } catch (Throwable t) {
             Log.w(TAG, "captureIncomingFocus failed: " + t.getMessage());
         }
     }
 
     public static void applyIncomingFocusIfMatched(Context context, String tag, Notification notification) {
-        if (!isEnabled() || tag == null || !tag.startsWith("nf:")) return;
-        if (notification == null || notification.extras == null) return;
-        // 已有焦点参数（如短信验证码）保持原样
-        if (notification.extras.containsKey(EXTRA_FOCUS_PARAM)) return;
-
+        if (!isEnabled() || notification == null || notification.extras == null) return;
         Bundle extras = notification.extras;
+        boolean isNfTag = tag != null && tag.startsWith("nf:");
+        boolean hasHyperPkg = !safeStr(extras.getString("hyperOs.packageName", "")).isEmpty();
+        if (!isNfTag && !(tag == null && hasHyperPkg)) return;
+        // 已有焦点参数（如短信验证码）保持原样
+        if (extras.containsKey(EXTRA_FOCUS_PARAM)) return;
+
         String pkg = safeStr(extras.getString("hyperOs.packageName", ""));
         String title = charSeqToString(extras.getCharSequence("android.title"));
         String text = charSeqToString(extras.getCharSequence("android.text"));
@@ -205,6 +232,12 @@ public final class FocusIslandSyncHelper {
             if (!payload.fallbackIsland && payload.paramJson != null && !payload.paramJson.isEmpty()) {
                 extras.putString(EXTRA_FOCUS_PARAM, payload.paramJson);
                 Bundle picsBundle = decodePicsBundle(payload.picsBase64);
+                if (picsBundle.isEmpty()) {
+                    Icon fallbackIcon = extractAppIconFromNotification(extras, notification);
+                    if (fallbackIcon != null) {
+                        populateFallbackPicKeys(payload.paramJson, fallbackIcon, picsBundle);
+                    }
+                }
                 if (!picsBundle.isEmpty()) {
                     extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
                 }
@@ -276,7 +309,13 @@ public final class FocusIslandSyncHelper {
             if (paramV2 == null) {
                 return null;
             }
-            stripLocalActionsRecursively(paramV2);
+            stripLocalActionsRecursively(root);
+            if (root.has("enableFloat")) {
+                root.put("enableFloat", true);
+            }
+            if (root.has("filterWhenNoPermission")) {
+                root.put("filterWhenNoPermission", false);
+            }
             paramV2.put("filterWhenNoPermission", false);
             paramV2.put("enableFloat", true);
             return root.toString();
@@ -417,10 +456,34 @@ public final class FocusIslandSyncHelper {
             Bitmap.CompressFormat fmt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
                     ? Bitmap.CompressFormat.WEBP_LOSSY
                     : Bitmap.CompressFormat.PNG;
-            bmp.compress(fmt, 82, baos);
+            bmp.compress(fmt, WEBP_ENCODE_QUALITY, baos);
             return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private static void populateFallbackPicKeys(String paramJson, Icon fallbackIcon, Bundle outBundle) {
+        if (paramJson == null || fallbackIcon == null || outBundle == null) return;
+        int idx = 0;
+        while ((idx = paramJson.indexOf("miui.focus.pic_", idx)) >= 0) {
+            int end = idx + "miui.focus.pic_".length();
+            while (end < paramJson.length()) {
+                char c = paramJson.charAt(end);
+                if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                        || (c >= '0' && c <= '9') || c == '_') {
+                    end++;
+                } else {
+                    break;
+                }
+            }
+            if (end > idx + "miui.focus.pic_".length()) {
+                String key = paramJson.substring(idx, end);
+                if (!outBundle.containsKey(key)) {
+                    outBundle.putParcelable(key, fallbackIcon);
+                }
+            }
+            idx = end;
         }
     }
 
@@ -460,9 +523,11 @@ public final class FocusIslandSyncHelper {
                 .put("bigIslandArea", bigIslandArea)
                 .put("smallIslandArea", smallIslandArea);
         JSONObject animIconInfo = new JSONObject()
+                .put("type", 1)
                 .put("src", KEY_FALLBACK_PIC);
         JSONObject iconTextInfo = new JSONObject()
                 .put("animIconInfo", animIconInfo)
+                .put("title", safeTitle)
                 .put("content", safeTitle)
                 .put("subContent", safeContent);
 
@@ -477,7 +542,10 @@ public final class FocusIslandSyncHelper {
                 .put("param_island", paramIsland)
                 .put("iconTextInfo", iconTextInfo);
 
-        return new JSONObject().put("param_v2", paramV2).toString();
+        return new JSONObject()
+                .put("protocol", 1)
+                .put("param_v2", paramV2)
+                .toString();
     }
 
     private static String buildTitleKey(String pkg, String title, String content) {
