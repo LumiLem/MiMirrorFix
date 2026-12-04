@@ -2,7 +2,10 @@
 
 package com.xiaomi.mirror.fix.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -14,13 +17,19 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -240,22 +249,31 @@ fun NotificationsTab(
                     ) {
                         remoteDevices.forEachIndexed { idx, dev ->
                             val activeRule = rules.find { it.targetId == dev.deviceId && it.status == "active" }
-                            val channelLabel = when {
-                                dev.continuityReachable -> "可转发(互联可达)"
-                                dev.isOnline -> "在线(互联待就绪)"
+                            val statusTone = when {
+                                dev.continuityReachable -> BadgeTone.SUCCESS
+                                dev.isOnline -> BadgeTone.PRIMARY
+                                else -> BadgeTone.NEUTRAL
+                            }
+                            val statusText = when {
+                                dev.continuityReachable -> "可转发·互联可达"
+                                dev.isOnline -> "在线·互联待就绪"
                                 else -> "当前离线"
                             }
-                            val mitalkLabel = if (dev.mitalkOnline) " · MiTalk在线" else ""
-                            val sourceLabel = if (dev.source.isNotBlank()) " · ${dev.source}" else ""
-                            val authLabel = if (dev.permissionGranted) " · 已授权" else " · 未授权"
-                            val ruleHint = if (activeRule != null) {
-                                "\n已配置规则 (${activeRule.ruleId}) · 点击修改"
-                            } else {
-                                "\n未配置规则 · 点击新建"
-                            }
-                            ArrowPreference(
+                            DeviceListItemRow(
                                 title = dev.name.ifBlank { dev.deviceId },
-                                summary = "$channelLabel$mitalkLabel$authLabel$sourceLabel$ruleHint",
+                                badges = buildList {
+                                    add(statusText to statusTone)
+                                    if (dev.mitalkOnline) add("MiTalk在线" to BadgeTone.PRIMARY)
+                                    add(
+                                        if (dev.permissionGranted) "已授权" to BadgeTone.SUCCESS
+                                        else "未授权" to BadgeTone.WARNING
+                                    )
+                                },
+                                subtitle = if (activeRule != null) {
+                                    "已启用规则 ${activeRule.ruleId} · 点击修改"
+                                } else {
+                                    "暂未配置规则 · 点击快速配置"
+                                },
                                 onClick = { editingDevice = dev }
                             )
                             if (idx < remoteDevices.lastIndex) {
@@ -297,26 +315,34 @@ fun NotificationsTab(
                                 rule.sourceName.ifBlank { "本机" }
                             }
                             val matchedTarget = deviceMap[rule.targetId]
-                            val targetState = when {
-                                matchedTarget == null -> "未在发现列表"
-                                matchedTarget.continuityReachable -> "目标在线·互联可达"
-                                matchedTarget.isOnline -> "目标在线"
-                                else -> "目标离线"
+                            val (targetState, targetTone) = when {
+                                matchedTarget == null -> "未在发现列表" to BadgeTone.NEUTRAL
+                                matchedTarget.continuityReachable -> "互联可达" to BadgeTone.SUCCESS
+                                matchedTarget.isOnline -> "目标在线" to BadgeTone.PRIMARY
+                                else -> "目标离线" to BadgeTone.NEUTRAL
                             }
                             val statusText = if (rule.status == "active") "生效中" else rule.status
+                            val statusTone = if (rule.status == "active") BadgeTone.SUCCESS else BadgeTone.WARNING
                             val breakdown = PresetAppCatalog.summarizeRuleBreakdown(rule, appLabelMap)
-                            val summary = buildString {
-                                append("状态: $statusText · $targetState · ID: ${rule.ruleId}")
+                            val showCustomNote = rule.ruleText.isNotBlank() &&
+                                !isRuleTextRedundant(rule.ruleText, breakdown)
+                            val detailText = buildString {
                                 if (breakdown.isNotBlank()) {
-                                    append("\n条件: $breakdown")
+                                    append("条件: $breakdown")
                                 }
-                                if (rule.ruleText.isNotBlank()) {
-                                    append("\n说明: ${rule.ruleText}")
+                                if (showCustomNote) {
+                                    if (isNotEmpty()) append('\n')
+                                    append("说明: ${rule.ruleText}")
                                 }
                             }
-                            ArrowPreference(
+                            DeviceListItemRow(
                                 title = "$displaySourceName → ${rule.targetName.ifBlank { rule.targetId }}",
-                                summary = summary,
+                                badges = listOf(
+                                    statusText to statusTone,
+                                    targetState to targetTone,
+                                    rule.ruleId to BadgeTone.NEUTRAL
+                                ),
+                                subtitle = detailText.ifBlank { "点击查看或编辑规则详情" },
                                 onClick = {
                                     editingDevice = matchedTarget ?: RemoteDeviceInfo(
                                         deviceId = rule.targetId,
@@ -376,6 +402,114 @@ fun NotificationsTab(
             )
         }
     )
+}
+
+private enum class BadgeTone {
+    SUCCESS,
+    PRIMARY,
+    WARNING,
+    NEUTRAL
+}
+
+private fun isRuleTextRedundant(ruleText: String, breakdown: String): Boolean {
+    val normNote = ruleText.replace(Regex("[\\s·•.,，。:：()（）]+"), "").lowercase()
+    val normBreakdown = breakdown.replace(Regex("[\\s·•.,，。:：()（）]+"), "").lowercase()
+    if (normNote.isEmpty()) return true
+    if (normBreakdown.isEmpty()) return false
+    return normNote == normBreakdown || normBreakdown.contains(normNote)
+}
+
+@Composable
+private fun DeviceListItemRow(
+    title: String,
+    badges: List<Pair<String, BadgeTone>>,
+    subtitle: String,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = MiuixTheme.colorScheme.onSurface
+            )
+            if (badges.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    badges.forEach { (text, tone) ->
+                        StatusBadge(text = text, tone = tone)
+                    }
+                }
+            }
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+            }
+        }
+        Text(
+            text = "›",
+            fontSize = 20.sp,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
+    }
+}
+
+@Composable
+private fun StatusBadge(
+    text: String,
+    tone: BadgeTone
+) {
+    val isLight = MiuixTheme.colorScheme.background.luminance() > 0.5f
+    val (bg, fg) = when (tone) {
+        BadgeTone.SUCCESS -> if (isLight) {
+            Color(0xFFDFFAE4) to Color(0xFF1A7F37)
+        } else {
+            Color(0xFF1B3A24) to Color(0xFF6FE393)
+        }
+        BadgeTone.PRIMARY -> if (isLight) {
+            MiuixTheme.colorScheme.primary.copy(alpha = 0.12f) to MiuixTheme.colorScheme.primary
+        } else {
+            MiuixTheme.colorScheme.primary.copy(alpha = 0.22f) to MiuixTheme.colorScheme.primary
+        }
+        BadgeTone.WARNING -> if (isLight) {
+            Color(0xFFFFF1D6) to Color(0xFF9A5B00)
+        } else {
+            Color(0xFF3E2E14) to Color(0xFFFFCA6E)
+        }
+        BadgeTone.NEUTRAL -> if (isLight) {
+            Color(0xFFECEEF1) to MiuixTheme.colorScheme.onSurfaceVariantSummary
+        } else {
+            Color(0xFF2B2E33) to MiuixTheme.colorScheme.onSurfaceVariantSummary
+        }
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(6.dp))
+            .background(bg)
+            .padding(horizontal = 7.dp, vertical = 2.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
 }
 
 private enum class AppPickTarget {

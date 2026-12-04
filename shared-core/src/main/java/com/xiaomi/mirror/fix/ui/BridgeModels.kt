@@ -377,7 +377,7 @@ object PresetAppCatalog {
         val parsed = parseExistingRule(rule)
         val parts = mutableListOf<String>()
         when (parsed.mode) {
-            RulePresetMode.DEFAULT_SMART -> parts.add("默认重要消息(IM+焦点+验证码)")
+            RulePresetMode.DEFAULT_SMART -> parts.add("默认重要消息(IM+焦点+短信验证码)")
             RulePresetMode.CUSTOM_APPS -> {
                 if (parsed.selectedApps.isNotEmpty()) {
                     parts.add("全部通知(${formatAppListShort(parsed.selectedApps, appLabelMap)})")
@@ -390,7 +390,7 @@ object PresetAppCatalog {
                 }
             }
             RulePresetMode.ISLAND_ONLY -> {
-                parts.add("全部超级岛焦点通知")
+                parts.add("仅焦点通知")
                 if (parsed.includeSmsVerifyCode) parts.add("短信验证码")
             }
             RulePresetMode.VERIFY_CODE_ONLY -> parts.add("仅短信验证码")
