@@ -145,12 +145,27 @@ public final class MilinkNotificationHelper {
     private static final String CLASS_MMF_APP_CATALOG = "mmf_app_catalog";
     private static final String METHOD_QUERY_APPS = "query_apps";
     private static final String METHOD_APPS_LIST = "apps_list";
+    private static final String METHOD_APPS_CHUNK = "apps_chunk";
+    private static final int APP_CATALOG_CHUNK_CHARS = 1200;
     private static final String PREF_REMOTE_APPS_CACHE = "mmf_remote_apps_cache";
     private static final long CACHE_FRESH_MS = 5 * 60 * 1000L;
 
     private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
     private static final Map<String, CountDownLatch> PENDING_APP_CATALOG_LATCHES = new ConcurrentHashMap<>();
     private static final Map<String, JSONObject> MEMORY_REMOTE_APPS = new ConcurrentHashMap<>();
+    private static final Map<String, ChunkAssembly> APP_CATALOG_CHUNK_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final class ChunkAssembly {
+        final int total;
+        final String[] parts;
+        final long createdAt = System.currentTimeMillis();
+        int received = 0;
+
+        ChunkAssembly(int total) {
+            this.total = total;
+            this.parts = new String[total];
+        }
+    }
 
     private static final Map<String, Object> RECENT_BUILT_MESSAGES = new LinkedHashMap<String, Object>(32, 0.75f, true) {
         @Override
@@ -368,7 +383,8 @@ public final class MilinkNotificationHelper {
         } catch (Throwable ignored) {
         }
         // 2. 17.x / 兜底：直接通过 NotifTransLoader 或 ServerLoader 发布 notifi_trans / noti_post 主题消息
-        return publishContinuityTransMessage(context, cl, targetDeviceId, "noti_post", "trans", "message", msg);
+        return publishContinuityTransMessage(
+                context, cl, targetDeviceId, "noti_post", "trans", Collections.singletonMap("message", msg));
     }
 
     private static boolean publishContinuityTransMessage(
@@ -377,8 +393,7 @@ public final class MilinkNotificationHelper {
             String targetDeviceId,
             String className,
             String methodName,
-            String payloadKey,
-            Object payloadValue
+            Map<String, Object> fields
     ) {
         if (context == null || cl == null || TextUtils.isEmpty(targetDeviceId)) return false;
         for (String loaderName : new String[]{CLS_NOTIF_TRANS_LOADER, CLS_SERVER_LOADER_LEGACY}) {
@@ -395,8 +410,13 @@ public final class MilinkNotificationHelper {
                 Class<?> entityCls = cl.loadClass(CLS_MESSAGE_ENTITY);
                 Object entity = entityCls.getConstructor(String.class, String.class)
                         .newInstance(className, methodName);
-                if (!TextUtils.isEmpty(payloadKey) && payloadValue != null) {
-                    entityCls.getMethod("put", String.class, Object.class).invoke(entity, payloadKey, payloadValue);
+                if (fields != null) {
+                    Method putMethod = entityCls.getMethod("put", String.class, Object.class);
+                    for (Map.Entry<String, Object> entry : fields.entrySet()) {
+                        if (!TextUtils.isEmpty(entry.getKey()) && entry.getValue() != null) {
+                            putMethod.invoke(entity, entry.getKey(), entry.getValue());
+                        }
+                    }
                 }
                 server.getClass().getMethod("publish", String.class, entityCls)
                         .invoke(server, targetDeviceId, entity);
@@ -440,33 +460,70 @@ public final class MilinkNotificationHelper {
             String methodName = safeStr(entityCls.getMethod("getMethodName").invoke(entity));
 
             if (CLASS_MMF_APP_CATALOG.equals(className)) {
+                Method getMethod = entityCls.getMethod("get", String.class);
                 if (METHOD_QUERY_APPS.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
                     final String replyTarget = senderDeviceId;
+                    String reqId = safeStr(getMethod.invoke(entity, "reqId"));
+                    if (reqId.isEmpty()) reqId = String.valueOf(System.currentTimeMillis());
+                    final String finalReqId = reqId;
                     IO_EXECUTOR.execute(() -> {
                         try {
                             String encoded = encodeAppCatalogPayload(buildLocalAppCatalogArray(context));
-                            publishContinuityTransMessage(
-                                    context,
-                                    cl,
-                                    replyTarget,
-                                    CLASS_MMF_APP_CATALOG,
-                                    METHOD_APPS_LIST,
-                                    "payload",
-                                    encoded
-                            );
+                            if (encoded.length() <= APP_CATALOG_CHUNK_CHARS) {
+                                publishContinuityTransMessage(
+                                        context,
+                                        cl,
+                                        replyTarget,
+                                        CLASS_MMF_APP_CATALOG,
+                                        METHOD_APPS_LIST,
+                                        Collections.singletonMap("payload", encoded)
+                                );
+                            } else {
+                                int len = encoded.length();
+                                int total = (len + APP_CATALOG_CHUNK_CHARS - 1) / APP_CATALOG_CHUNK_CHARS;
+                                for (int idx = 0; idx < total; idx++) {
+                                    int start = idx * APP_CATALOG_CHUNK_CHARS;
+                                    int end = Math.min(len, start + APP_CATALOG_CHUNK_CHARS);
+                                    Map<String, Object> fields = new LinkedHashMap<>();
+                                    fields.put("reqId", finalReqId);
+                                    fields.put("idx", String.valueOf(idx));
+                                    fields.put("total", String.valueOf(total));
+                                    fields.put("chunk", encoded.substring(start, end));
+                                    publishContinuityTransMessage(
+                                            context,
+                                            cl,
+                                            replyTarget,
+                                            CLASS_MMF_APP_CATALOG,
+                                            METHOD_APPS_CHUNK,
+                                            fields
+                                    );
+                                    if (idx + 1 < total) {
+                                        try {
+                                            Thread.sleep(25);
+                                        } catch (InterruptedException ignored) {
+                                        }
+                                    }
+                                }
+                            }
                         } catch (Throwable ignored) {
                         }
                     });
                     return true;
                 }
                 if (METHOD_APPS_LIST.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
-                    Object rawPayload = entityCls.getMethod("get", String.class).invoke(entity, "payload");
-                    JSONArray appsArr = decodeAppCatalogPayload(safeStr(rawPayload));
-                    if (appsArr != null) {
-                        storeRemoteAppsCache(context, senderDeviceId, appsArr);
-                        CountDownLatch latch = PENDING_APP_CATALOG_LATCHES.remove(senderDeviceId);
-                        if (latch != null) {
-                            latch.countDown();
+                    Object rawPayload = getMethod.invoke(entity, "payload");
+                    finishRemoteAppsAssembly(context, senderDeviceId, safeStr(rawPayload));
+                    return true;
+                }
+                if (METHOD_APPS_CHUNK.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
+                    String reqId = safeStr(getMethod.invoke(entity, "reqId"));
+                    int idx = parseIntSafe(safeStr(getMethod.invoke(entity, "idx")), -1);
+                    int total = parseIntSafe(safeStr(getMethod.invoke(entity, "total")), 0);
+                    String chunk = safeStr(getMethod.invoke(entity, "chunk"));
+                    if (!reqId.isEmpty() && total > 0 && idx >= 0 && idx < total) {
+                        String assembled = appendCatalogChunk(senderDeviceId, reqId, idx, total, chunk);
+                        if (assembled != null) {
+                            finishRemoteAppsAssembly(context, senderDeviceId, assembled);
                         }
                     }
                     return true;
@@ -1033,16 +1090,16 @@ public final class MilinkNotificationHelper {
 
         CountDownLatch latch = new CountDownLatch(1);
         PENDING_APP_CATALOG_LATCHES.put(deviceId, latch);
+        String reqId = String.valueOf(System.currentTimeMillis());
         boolean sent = publishContinuityTransMessage(
                 context,
                 cl,
                 deviceId,
                 CLASS_MMF_APP_CATALOG,
                 METHOD_QUERY_APPS,
-                "ts",
-                String.valueOf(System.currentTimeMillis())
+                Collections.singletonMap("reqId", reqId)
         );
-        boolean arrived = sent && latch.await(3500, TimeUnit.MILLISECONDS);
+        boolean arrived = sent && latch.await(6000, TimeUnit.MILLISECONDS);
         PENDING_APP_CATALOG_LATCHES.remove(deviceId, latch);
 
         if (arrived) {
@@ -1572,6 +1629,51 @@ public final class MilinkNotificationHelper {
             Object sm = ctor.newInstance(context, feature);
             smCls.getMethod("removeSubDeviceApp", String.class).invoke(sm, deviceId);
         } catch (Throwable ignored) {
+        }
+    }
+
+    private static void finishRemoteAppsAssembly(Context context, String senderDeviceId, String rawPayload) {
+        JSONArray appsArr = decodeAppCatalogPayload(rawPayload);
+        if (appsArr != null) {
+            storeRemoteAppsCache(context, senderDeviceId, appsArr);
+            CountDownLatch latch = PENDING_APP_CATALOG_LATCHES.remove(senderDeviceId);
+            if (latch != null) {
+                latch.countDown();
+            }
+        }
+    }
+
+    private static String appendCatalogChunk(String senderDeviceId, String reqId, int idx, int total, String chunk) {
+        String key = senderDeviceId + "|" + reqId;
+        long now = System.currentTimeMillis();
+        synchronized (APP_CATALOG_CHUNK_BUFFERS) {
+            APP_CATALOG_CHUNK_BUFFERS.entrySet().removeIf(e -> now - e.getValue().createdAt > 30_000L);
+            ChunkAssembly buf = APP_CATALOG_CHUNK_BUFFERS.get(key);
+            if (buf == null || buf.total != total) {
+                buf = new ChunkAssembly(total);
+                APP_CATALOG_CHUNK_BUFFERS.put(key, buf);
+            }
+            if (buf.parts[idx] == null) {
+                buf.parts[idx] = chunk;
+                buf.received++;
+            }
+            if (buf.received < buf.total) {
+                return null;
+            }
+            APP_CATALOG_CHUNK_BUFFERS.remove(key);
+            StringBuilder sb = new StringBuilder(buf.total * APP_CATALOG_CHUNK_CHARS);
+            for (int i = 0; i < buf.total; i++) {
+                if (buf.parts[i] != null) sb.append(buf.parts[i]);
+            }
+            return sb.toString();
+        }
+    }
+
+    private static int parseIntSafe(String s, int fallback) {
+        try {
+            return (int) Double.parseDouble(s);
+        } catch (Throwable ignored) {
+            return fallback;
         }
     }
 
