@@ -121,18 +121,25 @@ public final class MilinkNotificationHelper {
     }
 
     /**
+     * 判断当前设备形态是否具备“已解锁原生跨设备通知基础能力”：
+     * 手机端原生自带；平板端需开启平板解锁开关。
+     */
+    public static boolean isNativeNotifyUnlockedForCurrentDevice() {
+        return !isPadBuild() || FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
+    }
+
+    /**
      * 判断原生跨设备近场接收开关是否应当视为开启（NotificationTransSetting.isPadSwitchEnabled Hook）。
+     * 该解锁仅在平板形态生效；手机形态保持系统原生结果不作篡改。
      */
     public static boolean isPadReceiveSwitchAllowed(Context context, boolean originalResult) {
+        if (!isPadBuild()) {
+            return originalResult;
+        }
         if (originalResult) {
             return true;
         }
-        if (context == null) {
-            return false;
-        }
-        boolean unlockPad = FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
-        boolean bidirectional = FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false);
-        if (!unlockPad && !bidirectional) {
+        if (context == null || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
             return false;
         }
         try {
@@ -147,8 +154,20 @@ public final class MilinkNotificationHelper {
             // 未写入过该键 (-1) 时：开启了平板解锁且互联服务已开启，默认放行接收
             return Settings.Secure.getInt(cr, KEY_CONN_SERVICE_STATE, 0) == 1;
         } catch (Throwable ignored) {
-            return unlockPad;
+            return true;
         }
+    }
+
+    /**
+     * 判断订阅/退订云端失败时是否允许本地成功兜底：
+     * - 平板端：需要开启平板原生通知解锁；
+     * - 手机端：仅当开启「允许发现与连接平板设备」时用于兼容向平板订阅，手机↔手机保持原生云端校验。
+     */
+    public static boolean shouldFallbackSubscribeCloudFailure() {
+        if (isPadBuild()) {
+            return FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
+        }
+        return FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false);
     }
 
     /**
@@ -156,7 +175,8 @@ public final class MilinkNotificationHelper {
      */
     public static boolean shouldSkipUnknownOngoing(Context context, ClassLoader cl, StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return false;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
             return false;
         }
         try {
@@ -197,6 +217,7 @@ public final class MilinkNotificationHelper {
      */
     public static Boolean evaluateDeviceSupportedBypassLockScreen(Object handler, StatusBarNotification sbn, Object deviceSubInfo) {
         if (sbn == null || deviceSubInfo == null) return null;
+        if (!isNativeNotifyUnlockedForCurrentDevice()) return null;
         try {
             Method getSwitch = deviceSubInfo.getClass().getMethod("getDeviceSwitch");
             int deviceSwitch = ((Number) getSwitch.invoke(deviceSubInfo)).intValue();
@@ -298,7 +319,8 @@ public final class MilinkNotificationHelper {
      */
     public static void ensureNotificationBuildExtrasSafe(Context context, StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) return;
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) return;
         try {
             Notification n = sbn.getNotification();
             Bundle extras = n.extras;
@@ -334,7 +356,8 @@ public final class MilinkNotificationHelper {
         if (origResult != -1 || processor == null || notificationMessage == null) {
             return origResult;
         }
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
             return origResult;
         }
         try {
@@ -358,6 +381,7 @@ public final class MilinkNotificationHelper {
             Object callback
     ) {
         if (subscribeController == null || deviceId == null || callback == null) return false;
+        if (!isNativeNotifyUnlockedForCurrentDevice()) return false;
         try {
             Class<?> cls = subscribeController.getClass();
             Method getLocal = cls.getDeclaredMethod("getDeviceSubApp", String.class);
@@ -378,7 +402,8 @@ public final class MilinkNotificationHelper {
      */
     public static void addPadFilterOnStartDiscovery(Object lyraDiscover, ClassLoader cl) {
         if (lyraDiscover == null || cl == null) return;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
         try {
             Class<?> cls = lyraDiscover.getClass();
             Field hasDiscField = cls.getDeclaredField("mHasStarDiscovered");
@@ -421,7 +446,8 @@ public final class MilinkNotificationHelper {
      */
     public static void injectPhoneFilterToTransListener(Object serviceFilter) {
         if (serviceFilter == null) return;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
         try {
             List<Integer> types = new ArrayList<>();
             types.add(1);
@@ -433,11 +459,30 @@ public final class MilinkNotificationHelper {
     }
 
     /**
-     * LyraDiscover.isLocalServiceDataSupport 在平板上兜底放行（只要本机 Continuity 就绪）。
+     * 判断 NearbyDeviceHelper.isNearbyWlanSupported 是否应当额外放行目标设备类型：
+     * - 平板端：开启双向支持后，放行 PHONE (1) 以允许平板向手机近场推送；
+     * - 手机端：开启跨形态支持后，放行 PAD (2) 以兼容向平板近场推送。
+     */
+    public static boolean shouldOverrideNearbyWlanSupported(int deviceType) {
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+            return false;
+        }
+        if (isPadBuild()) {
+            return deviceType == 1;
+        }
+        return deviceType == 2;
+    }
+
+    /**
+     * LyraDiscover.isLocalServiceDataSupport 仅在平板形态且开启平板解锁时兜底放行；
+     * 手机端原生已支持本地能力，此 Hook 不生效。
      */
     public static boolean canFallbackLocalServiceSupport(Object lyraDiscover) {
         if (lyraDiscover == null) return false;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) return false;
+        if (!isPadBuild() || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+            return false;
+        }
         try {
             Field nmField = lyraDiscover.getClass().getDeclaredField("mNetworkingManager");
             nmField.setAccessible(true);
@@ -468,7 +513,10 @@ public final class MilinkNotificationHelper {
     }
 
     public static JSONObject handleGetState(Context context, ClassLoader cl) throws Exception {
-        ensureNotificationServicesEnabled(context, cl);
+        boolean isTablet = isPadBuild();
+        if (isTablet && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+            ensureNotificationServicesEnabled(context, cl);
+        }
 
         ContentResolver cr = context.getContentResolver();
         int connService = Settings.Secure.getInt(cr, KEY_CONN_SERVICE_STATE, -1);
@@ -476,13 +524,15 @@ public final class MilinkNotificationHelper {
         int padReceiveRaw = Settings.Secure.getInt(cr, KEY_PAD_RECEIVE_STATE, -1);
         int miPhoneState = Settings.Secure.getInt(cr, KEY_MI_PHONE_STATE, -1);
 
-        boolean padReceiveEffective = padReceiveRaw == 1
+        boolean padReceiveEffective = isTablet
+                ? (padReceiveRaw == 1
                 || (padReceiveRaw == -1
                 && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
-                && connService == 1);
+                && connService == 1))
+                : (padReceiveRaw == 1);
 
         JSONObject root = new JSONObject();
-        root.put("isTablet", isPadBuild());
+        root.put("isTablet", isTablet);
         root.put("processName", getCurrentProcessName(context));
         root.put("connectionServiceEnabled", connService == 1);
         root.put("privacyEnabled", privacy == 1);
@@ -511,9 +561,15 @@ public final class MilinkNotificationHelper {
     }
 
     public static JSONObject handleSetPadReceiveState(Context context, ClassLoader cl, JSONObject payload) throws Exception {
+        if (!isPadBuild()) {
+            JSONObject out = new JSONObject();
+            out.put("success", false);
+            out.put("error", "当前为手机形态，不使用平板近场接收开关");
+            return out;
+        }
         boolean enabled = payload.optBoolean("enabled", true);
         boolean wrote = Settings.Secure.putInt(context.getContentResolver(), KEY_PAD_RECEIVE_STATE, enabled ? 1 : 0);
-        if (enabled) {
+        if (enabled && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
             ensureNotificationServicesEnabled(context, cl);
         }
         JSONObject out = new JSONObject();
@@ -524,7 +580,9 @@ public final class MilinkNotificationHelper {
     }
 
     public static JSONObject handleStartDiscovery(Context context, ClassLoader cl) throws Exception {
-        ensureNotificationServicesEnabled(context, cl);
+        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+            ensureNotificationServicesEnabled(context, cl);
+        }
         triggerDiscoveryQuiet(context, cl);
         JSONObject out = new JSONObject();
         out.put("started", true);
@@ -552,7 +610,9 @@ public final class MilinkNotificationHelper {
         }
         boolean syncReplace = payload.optBoolean("replace", true);
 
-        ensureNotificationServicesEnabled(context, cl);
+        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+            ensureNotificationServicesEnabled(context, cl);
+        }
 
         // 读取当前已订阅的包名，计算增量订阅 / 退订
         List<String> existingApps = readDeviceSubscribedApps(context, cl, FEATURE_RECEIVE, deviceId);

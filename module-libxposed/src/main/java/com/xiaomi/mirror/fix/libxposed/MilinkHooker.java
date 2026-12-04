@@ -80,7 +80,7 @@ public class MilinkHooker {
                 onFailure.setAccessible(true);
                 module.hook(onFailure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                            if (MilinkNotificationHelper.shouldFallbackSubscribeCloudFailure()
                                     && MilinkNotificationHelper.invokeCloudCallbackSuccessFallback(chain.getThisObject())) {
                                 return null;
                             }
@@ -125,7 +125,8 @@ public class MilinkHooker {
             tMethod.setAccessible(true);
             module.hook(tMethod).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                        if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                                && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
                             return false;
                         }
                         return chain.proceed();
@@ -138,9 +139,9 @@ public class MilinkHooker {
             isWlan.setAccessible(true);
             module.hook(isWlan).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)
-                                && !chain.getArgs().isEmpty()
-                                && ((Number) chain.getArg(0)).intValue() == 1) {
+                        if (!chain.getArgs().isEmpty()
+                                && chain.getArg(0) instanceof Number
+                                && MilinkNotificationHelper.shouldOverrideNearbyWlanSupported(((Number) chain.getArg(0)).intValue())) {
                             return true;
                         }
                         return chain.proceed();
@@ -262,7 +263,8 @@ public class MilinkHooker {
             createExtras.setAccessible(true);
             module.hook(createExtras).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+                        if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                                && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
                             Context ctx = (Context) ctxField.get(chain.getThisObject());
                             String pkg = (String) chain.getArg(2);
                             Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);

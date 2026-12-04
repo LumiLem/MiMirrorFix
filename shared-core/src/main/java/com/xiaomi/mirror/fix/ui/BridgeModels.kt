@@ -622,7 +622,7 @@ enum class NotificationSolutionMode(
     NATIVE_ONLY(
         key = "native",
         label = "小米原生通知",
-        description = "通过设备互联直连推送，支持点击开小窗"
+        description = "通过设备互联直连推送，按本机接收端 / 发送端分别管理"
     ),
     VOICEASSIST_ONLY(
         key = "voiceassist",
@@ -641,19 +641,5 @@ enum class NotificationSolutionMode(
 
         fun fromKey(key: String?, isTablet: Boolean): NotificationSolutionMode =
             entries.find { it.key == key } ?: defaultForDevice(isTablet)
-    }
-}
-
-enum class DeviceRoleOverride(
-    val key: String,
-    val label: String
-) {
-    AUTO("auto", "自动识别"),
-    PHONE("phone", "手机端"),
-    TABLET("tablet", "平板端");
-
-    companion object {
-        fun fromKey(key: String?): DeviceRoleOverride =
-            entries.find { it.key == key } ?: AUTO
     }
 }

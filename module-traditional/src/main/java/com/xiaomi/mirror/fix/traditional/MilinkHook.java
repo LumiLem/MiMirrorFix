@@ -84,7 +84,7 @@ public class MilinkHook {
                 XposedHelpers.findAndHookMethod(cbCls, "onFailure", int.class, String.class, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                        if (MilinkNotificationHelper.shouldFallbackSubscribeCloudFailure()
                                 && MilinkNotificationHelper.invokeCloudCallbackSuccessFallback(param.thisObject)) {
                             param.setResult(null);
                         }
@@ -125,7 +125,8 @@ public class MilinkHook {
             XposedHelpers.findAndHookMethod(uiMgrCls, "t", devCls, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                    if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                            && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
                         param.setResult(false);
                     }
                 }
@@ -137,9 +138,9 @@ public class MilinkHook {
             XposedHelpers.findAndHookMethod(helperCls, "isNearbyWlanSupported", int.class, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)
+                    if (param.args != null && param.args.length > 0
                             && param.args[0] instanceof Number
-                            && ((Number) param.args[0]).intValue() == 1) {
+                            && MilinkNotificationHelper.shouldOverrideNearbyWlanSupported(((Number) param.args[0]).intValue())) {
                         param.setResult(true);
                     }
                 }
@@ -253,7 +254,8 @@ public class MilinkHook {
                     Bitmap.class, boolean.class, String.class, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+                            if (MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                                    && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
                                 Context ctx = (Context) ctxField.get(param.thisObject);
                                 String pkg = (String) param.args[2];
                                 Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
