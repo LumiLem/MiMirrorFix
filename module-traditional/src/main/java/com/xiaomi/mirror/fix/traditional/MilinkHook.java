@@ -99,17 +99,9 @@ public class MilinkHook {
     }
 
     private static void hookSettingsEntries(ClassLoader cl) {
-        String[][] fragmentTargets = new String[][]{
-                {"com.miui.circulate.world.ui.connectivitysettings.ConnectivityFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)},
-                {"com.miui.circulate.world.ui.connectivitysettings.GeneralFragment", String.valueOf(BridgeProtocol.TAB_INTERCONNECT)},
-                {"com.miui.circulate.world.ui.connectivitysettings.Notification.SendFragment", String.valueOf(BridgeProtocol.TAB_NOTIFICATION)},
-                {"com.miui.circulate.world.ui.connectivitysettings.NotificationMoreFragment", String.valueOf(BridgeProtocol.TAB_NOTIFICATION)}
-        };
-        for (String[] pair : fragmentTargets) {
-            final String clsName = pair[0];
-            final int defaultTab = Integer.parseInt(pair[1]);
+        for (MilinkSettingsEntryHelper.EntryTarget target : MilinkSettingsEntryHelper.ENTRY_TARGETS) {
             try {
-                Class<?> fragCls = cl.loadClass(clsName);
+                Class<?> fragCls = cl.loadClass(target.fragmentClass);
                 try {
                     XposedHelpers.findAndHookMethod(
                             fragCls,
@@ -123,7 +115,7 @@ public class MilinkHook {
                                             param.thisObject,
                                             cl,
                                             BridgeProtocol.PKG_TRADITIONAL,
-                                            defaultTab,
+                                            target,
                                             FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true)
                                     );
                                 }
@@ -142,7 +134,7 @@ public class MilinkHook {
                                             param.thisObject,
                                             cl,
                                             BridgeProtocol.PKG_TRADITIONAL,
-                                            defaultTab,
+                                            target,
                                             FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true)
                                     );
                                 }
@@ -150,7 +142,7 @@ public class MilinkHook {
                     );
                 } catch (Throwable ignored) {
                 }
-                XposedBridge.log(TAG + "Hooked settings entry in " + clsName);
+                XposedBridge.log(TAG + "Hooked settings entry in " + target.fragmentClass);
             } catch (Throwable ignored) {
             }
         }

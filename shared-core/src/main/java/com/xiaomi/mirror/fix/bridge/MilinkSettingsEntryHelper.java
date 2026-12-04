@@ -12,14 +12,43 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 在系统“设置 > 设备互联”页面中注入直达 MiMirrorFix Miuix 控制台的入口。
+ * 在系统“设置 > 设备互联”指定页面中注入直达 MiMirrorFix Miuix 控制台的入口。
  * 同时兼容 R8 混淆版 (HyperOS 4 设备互联 18.2+，PreferenceGroup.addPreference->l, OnPreferenceClickListener->Preference$d)
- * 与未混淆旧版，支持 ConnectivityFragment / GeneralFragment / SendFragment / NotificationMoreFragment。
+ * 与未混淆旧版，仅注入设备互联主页面 (ConnectivityFragment) 与同步本机通知页面 (SendFragment)。
  */
 public final class MilinkSettingsEntryHelper {
 
     public static final String PREF_KEY_ENTRY = "mimirrorfix_control_center_entry";
     private static final String TAG = "MiMirrorFix-Entry";
+
+    public static final class EntryTarget {
+        public final String fragmentClass;
+        public final int defaultTab;
+        public final String title;
+        public final String summary;
+
+        private EntryTarget(String fragmentClass, int defaultTab, String title, String summary) {
+            this.fragmentClass = fragmentClass;
+            this.defaultTab = defaultTab;
+            this.title = title;
+            this.summary = summary;
+        }
+    }
+
+    public static final EntryTarget[] ENTRY_TARGETS = new EntryTarget[]{
+            new EntryTarget(
+                    "com.miui.circulate.world.ui.connectivitysettings.ConnectivityFragment",
+                    BridgeProtocol.TAB_INTERCONNECT,
+                    "更多设备互联设置",
+                    "打开模块设备互联管理"
+            ),
+            new EntryTarget(
+                    "com.miui.circulate.world.ui.connectivitysettings.Notification.SendFragment",
+                    BridgeProtocol.TAB_NOTIFICATION,
+                    "管理超级小爱通知转发规则",
+                    null
+            )
+    };
 
     private MilinkSettingsEntryHelper() {
     }
@@ -28,10 +57,10 @@ public final class MilinkSettingsEntryHelper {
             Object fragment,
             ClassLoader cl,
             String preferredModulePkg,
-            int defaultTab,
+            EntryTarget target,
             boolean enabled
     ) {
-        if (fragment == null) return;
+        if (fragment == null || target == null) return;
         try {
             Object existing = findPreferenceOnFragment(fragment, PREF_KEY_ENTRY);
             if (!enabled) {
@@ -63,20 +92,22 @@ public final class MilinkSettingsEntryHelper {
             }
 
             invokeSet(pref, "setKey", String.class, PREF_KEY_ENTRY);
-            invokeSet(pref, "setTitle", CharSequence.class, "跨设备通知与互联控制台");
-            invokeSet(pref, "setSummary", CharSequence.class, "MiMirrorFix · 超级小爱通知转发规则 · AppFunctions 开关中心");
+            invokeSet(pref, "setTitle", CharSequence.class, target.title);
+            if (target.summary != null && !target.summary.isEmpty()) {
+                invokeSet(pref, "setSummary", CharSequence.class, target.summary);
+            }
             invokeSet(pref, "setOrder", int.class, 9999);
             invokeSet(pref, "setPersistent", boolean.class, false);
 
             if (preferredModulePkg != null && !preferredModulePkg.isEmpty()) {
                 Intent launchIntent = new Intent();
                 launchIntent.setClassName(preferredModulePkg, BridgeProtocol.UI_ACTIVITY_CLASS);
-                launchIntent.putExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, defaultTab);
+                launchIntent.putExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, target.defaultTab);
                 launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                 invokeSet(pref, "setIntent", Intent.class, launchIntent);
             }
 
-            attachClickListenerCompat(pref, targetCl, context, preferredModulePkg, defaultTab);
+            attachClickListenerCompat(pref, targetCl, context, preferredModulePkg, target.defaultTab);
 
             boolean added = addPreferenceCompat(fragment, prefScreen, pref, targetCl);
             Log.i(TAG, "Inject entry into " + fragment.getClass().getSimpleName() + ": " + added);
