@@ -275,8 +275,17 @@ fun NotificationsTab(
                                 if (rule.ruleText.isNotBlank()) append(" · ${rule.ruleText}")
                                 append("\n规则ID: ${rule.ruleId}（点击编辑或删除）")
                             }
+                            val displaySourceName = if (
+                                vaStatus.localDeviceId.isNotBlank() &&
+                                rule.sourceId == vaStatus.localDeviceId &&
+                                vaStatus.localDeviceName.isNotBlank()
+                            ) {
+                                vaStatus.localDeviceName
+                            } else {
+                                rule.sourceName.ifBlank { "本机" }
+                            }
                             ArrowPreference(
-                                title = "${rule.sourceName.ifBlank { "本机" }} → ${rule.targetName.ifBlank { rule.targetId }}",
+                                title = "$displaySourceName → ${rule.targetName.ifBlank { rule.targetId }}",
                                 summary = summary,
                                 onClick = {
                                     editingDevice = RemoteDeviceInfo(

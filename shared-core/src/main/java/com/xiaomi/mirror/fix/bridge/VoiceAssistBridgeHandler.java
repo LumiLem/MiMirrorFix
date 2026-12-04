@@ -49,7 +49,7 @@ public final class VoiceAssistBridgeHandler {
     private static volatile Object sForwardListener;
     private static volatile Context sAppContext;
 
-    private VoiceAssistBridgeHandler() {
+    private static volatile String sCachedNativeDeviceName = "";
     }
 
     public static void captureAppContext(Context context) {
@@ -211,6 +211,9 @@ public final class VoiceAssistBridgeHandler {
         return candidate;
     }
 
+    private VoiceAssistBridgeHandler() {
+    }
+
     private static JSONObject handlePing(Context context) throws Exception {
         JSONObject res = new JSONObject();
         res.put("alive", true);
@@ -233,7 +236,7 @@ public final class VoiceAssistBridgeHandler {
             }
         }
         res.put("localDeviceId", localId);
-        res.put("localDeviceName", resolveLocalDeviceName(context));
+        res.put("localDeviceName", resolveLocalDeviceName(context, localId));
         return res;
     }
 
@@ -285,46 +288,11 @@ public final class VoiceAssistBridgeHandler {
             return out;
         }
         ClassLoader cl = context.getClassLoader();
-        Class<?> contCls = cl.loadClass("kotlin.coroutines.Continuation");
-        Class<?> emptyCtxCls = cl.loadClass("kotlin.coroutines.EmptyCoroutineContext");
-        final Object emptyCtx = emptyCtxCls.getField("INSTANCE").get(null);
-
-        final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicReference<Object> resultRef = new AtomicReference<>();
-
-        Object continuation = Proxy.newProxyInstance(cl, new Class<?>[]{contCls}, (proxy, method, args) -> {
-            String name = method.getName();
-            if ("getContext".equals(name)) {
-                return emptyCtx;
-            } else if ("resumeWith".equals(name) && args != null && args.length == 1) {
-                resultRef.set(args[0]);
-                latch.countDown();
-                return null;
-            }
-            return null;
-        });
-
         Method getDeviceList = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
         if (getDeviceList == null) {
             throw new NoSuchMethodException("getDeviceList(Continuation) not found");
         }
-        Object syncOrSuspended = getDeviceList.invoke(sDeviceService, continuation);
-        // Kotlin suspend 函数同步返回实际结果（非 COROUTINE_SUSPENDED 哨兵）时直接取用
-        boolean isSuspended = syncOrSuspended != null && "COROUTINE_SUSPENDED".equals(syncOrSuspended.toString());
-        Object listObj;
-        if (!isSuspended && syncOrSuspended instanceof List) {
-            listObj = syncOrSuspended;
-        } else {
-            boolean done = latch.await(6, TimeUnit.SECONDS);
-            if (!done) {
-                throw new IllegalStateException("getDeviceList timed out");
-            }
-            listObj = resultRef.get();
-        }
-
-        if (listObj != null && listObj.getClass().getName().endsWith("Failure")) {
-            throw new IllegalStateException("getDeviceList failed: " + listObj);
-        }
+        Object listObj = invokeSuspend(cl, sDeviceService, getDeviceList);
 
         if (listObj instanceof List) {
             for (Object dev : (List<?>) listObj) {
@@ -425,13 +393,17 @@ public final class VoiceAssistBridgeHandler {
         ClassLoader cl = context.getClassLoader();
 
         String sourceId = payload.optString("sourceDeviceId", "");
-        String sourceName = payload.optString("sourceDeviceName", resolveLocalDeviceName(context));
         if (sourceId.isEmpty() && sDeviceService != null) {
             sourceId = String.valueOf(sDeviceService.getClass().getMethod("getLocalDeviceId").invoke(sDeviceService));
         }
         if (sourceId.isEmpty()) {
             throw new IllegalStateException("未获取到本机设备 ID，请确认设备互联与小爱连接服务已初始化");
         }
+        String unifiedSourceName = resolveLocalDeviceName(context, sourceId);
+        String payloadSourceName = payload.optString("sourceDeviceName", "");
+        String sourceName = (!unifiedSourceName.isEmpty() && !"本机".equals(unifiedSourceName))
+                ? unifiedSourceName
+                : (!payloadSourceName.isEmpty() ? payloadSourceName : "本机");
 
         String targetId = payload.getString("targetDeviceId");
         String targetName = payload.optString("targetDeviceName", targetId);
@@ -595,13 +567,152 @@ public final class VoiceAssistBridgeHandler {
         return obj;
     }
 
-    private static String resolveLocalDeviceName(Context context) {
+    /**
+     * 对齐超级小爱原生 ManageNotificationTool#localDeviceDisplayName 的命名格式：
+     * 优先通过 ManageNotificationTool / DeviceService 获取账号维度本机名并与 Build.DEVICE 用 "/" 拼接
+     * （例如 "柠小芒的 Xiaomi 14/houji"），未就绪时回退至系统设备名与 Build.DEVICE。
+     */
+    private static String resolveLocalDeviceName(Context context, String localDeviceId) {
+        if (context == null) {
+            return Build.DEVICE != null && !Build.DEVICE.isEmpty() ? Build.DEVICE : Build.MODEL;
+        }
+        ClassLoader cl = context.getClassLoader();
+
+        // 1. 若 ManageNotificationTool 已实例化，直接调用原生 localDeviceDisplayName
+        if (sManageTool != null && localDeviceId != null && !localDeviceId.isEmpty()) {
+            try {
+                Method m = findMethodByName(sManageTool.getClass(), "localDeviceDisplayName", 2);
+                if (m != null) {
+                    Object res = invokeSuspend(cl, sManageTool, m, localDeviceId);
+                    if (res instanceof String && !((String) res).trim().isEmpty() && !"本机".equals(((String) res).trim())) {
+                        String trimmed = ((String) res).trim();
+                        sCachedNativeDeviceName = trimmed;
+                        return trimmed;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 2. 通过 DeviceService (fm.b) 查询 getDeviceInfo 或 getDeviceList 中的本机记录
+        String accountDevName = "";
+        if (sDeviceService != null) {
+            if (localDeviceId != null && !localDeviceId.isEmpty()) {
+                try {
+                    Method getDevInfo = findMethodByName(sDeviceService.getClass(), "getDeviceInfo", 2);
+                    if (getDevInfo != null) {
+                        Object devInfo = invokeSuspend(cl, sDeviceService, getDevInfo, localDeviceId);
+                        if (devInfo != null) {
+                            String name = callString(devInfo, "getName");
+                            if (!name.trim().isEmpty()) {
+                                accountDevName = name.trim();
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            if (accountDevName.isEmpty()) {
+                try {
+                    Method getDevList = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+                    if (getDevList != null) {
+                        Object listObj = invokeSuspend(cl, sDeviceService, getDevList);
+                        if (listObj instanceof List) {
+                            for (Object dev : (List<?>) listObj) {
+                                if (dev != null && callBool(dev, "isCurrentDevice")) {
+                                    String name = callString(dev, "getName");
+                                    if (!name.trim().isEmpty()) {
+                                        accountDevName = name.trim();
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        if (!accountDevName.isEmpty()) {
+            String formatted = formatNativeDeviceDisplayName(accountDevName);
+            sCachedNativeDeviceName = formatted;
+            return formatted;
+        }
+        if (!sCachedNativeDeviceName.isEmpty()) {
+            return sCachedNativeDeviceName;
+        }
+
+        // 3. 通道尚未初始化时的系统设置回退（依旧保持 "<名称>/<Build.DEVICE>" 格式）
+        String fallbackName = "";
         try {
-            String market = Settings.Global.getString(context.getContentResolver(), "device_name");
-            if (market != null && !market.isEmpty()) return market;
+            String bt = Settings.Secure.getString(context.getContentResolver(), "bluetooth_name");
+            if (bt != null && !bt.trim().isEmpty()) fallbackName = bt.trim();
         } catch (Throwable ignored) {
         }
-        return Build.MODEL;
+        if (fallbackName.isEmpty()) {
+            try {
+                String market = Settings.Global.getString(context.getContentResolver(), "device_name");
+                if (market != null && !market.trim().isEmpty()) fallbackName = market.trim();
+            } catch (Throwable ignored) {
+            }
+        }
+        if (fallbackName.isEmpty()) {
+            fallbackName = Build.MODEL != null ? Build.MODEL.trim() : "";
+        }
+        String formatted = formatNativeDeviceDisplayName(fallbackName);
+        return formatted.isEmpty() ? "本机" : formatted;
+    }
+
+    private static String formatNativeDeviceDisplayName(String baseName) {
+        String p1 = baseName != null ? baseName.trim() : "";
+        String p2 = Build.DEVICE != null ? Build.DEVICE.trim() : "";
+        if (!p1.isEmpty() && !p2.isEmpty() && !p1.equals(p2) && !p1.endsWith("/" + p2)) {
+            return p1 + "/" + p2;
+        }
+        return !p1.isEmpty() ? p1 : p2;
+    }
+
+    private static Object invokeSuspend(ClassLoader cl, Object target, Method method, Object... leadingArgs) throws Exception {
+        Class<?> contCls = cl.loadClass("kotlin.coroutines.Continuation");
+        Class<?> emptyCtxCls = cl.loadClass("kotlin.coroutines.EmptyCoroutineContext");
+        final Object emptyCtx = emptyCtxCls.getField("INSTANCE").get(null);
+
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicReference<Object> resultRef = new AtomicReference<>();
+
+        Object continuation = Proxy.newProxyInstance(cl, new Class<?>[]{contCls}, (proxy, m, args) -> {
+            String name = m.getName();
+            if ("getContext".equals(name)) {
+                return emptyCtx;
+            } else if ("resumeWith".equals(name) && args != null && args.length == 1) {
+                resultRef.set(args[0]);
+                latch.countDown();
+                return null;
+            }
+            return null;
+        });
+
+        Object[] fullArgs = new Object[leadingArgs.length + 1];
+        System.arraycopy(leadingArgs, 0, fullArgs, 0, leadingArgs.length);
+        fullArgs[leadingArgs.length] = continuation;
+
+        Object syncOrSuspended = method.invoke(target, fullArgs);
+        boolean isSuspended = syncOrSuspended != null && "COROUTINE_SUSPENDED".equals(syncOrSuspended.toString());
+        Object result;
+        if (!isSuspended) {
+            result = syncOrSuspended;
+        } else {
+            boolean done = latch.await(6, TimeUnit.SECONDS);
+            if (!done) {
+                throw new IllegalStateException(method.getName() + " timed out");
+            }
+            result = resultRef.get();
+        }
+        if (result != null && result.getClass().getName().endsWith("Failure")) {
+            throw new IllegalStateException(method.getName() + " failed: " + result);
+        }
+        return result;
     }
 
     private static File findJsonFile(Context context, String fileName) {
