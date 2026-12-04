@@ -35,6 +35,35 @@ public class MilinkHook {
         hookDeviceItemLongClick(cl);
         hookBridgeProviderCall();
         hookSettingsEntries(cl);
+        hookDeviceTypeNameFixes(cl);
+    }
+
+    private static void hookDeviceTypeNameFixes(ClassLoader cl) {
+        String[] targets = new String[]{
+                MilinkBridgeHandler.CLS_DESKTOP_DEVICE_MGR,
+                MilinkBridgeHandler.CLS_UNLOCK_MGR
+        };
+        for (String clsName : targets) {
+            try {
+                Class<?> cls = cl.loadClass(clsName);
+                Method m = MilinkBridgeHandler.findGetDeviceTypeNameMethod(cls);
+                if (m != null) {
+                    XposedBridge.hookMethod(m, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (param.args != null && param.args.length > 0 && param.args[0] instanceof Number) {
+                                param.setResult(MilinkBridgeHandler.resolveDeviceTypeName(
+                                        ((Number) param.args[0]).intValue()
+                                ));
+                            }
+                        }
+                    });
+                    XposedBridge.log(TAG + "Hooked getDeviceTypeName fix in " + clsName);
+                }
+            } catch (Throwable t) {
+                XposedBridge.log(TAG + "Failed to hook getDeviceTypeName in " + clsName + ": " + t.getMessage());
+            }
+        }
     }
 
     private static void hookBridgeProviderCall() {

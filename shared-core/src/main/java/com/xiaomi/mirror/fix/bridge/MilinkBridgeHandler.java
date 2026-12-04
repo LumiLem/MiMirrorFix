@@ -16,6 +16,8 @@ import org.json.JSONObject;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.LinkedHashMap;
+import java.util.Map;
 
 /**
  * 运行在 com.milink.service 进程内的桥接服务端：
@@ -41,15 +43,31 @@ public final class MilinkBridgeHandler {
     private static final String[][] SECURE_KEY_PAIRS = new String[][]{
             {"connection_service", "pref_key_connectivity_service_state"},
             {"share_notification", "pref_key_connectivity_share_notification_state"},
-            {"share_launcher", "pref_key_connectivity_share_launcher_state"},
+            {"share_launcher", "pref_key_share_launcher_switch"},
             {"share_clipboard", "pref_key_connectivity_share_clipboard_state"},
             {"share_camera", "pref_key_connectivity_share_camera_state"},
             {"relay_app", "pref_key_connectivity_relay_app_state"},
-            {"corp_phone", "pref_key_connectivity_corp_phone_state"},
+            {"corp_phone", "pref_key_connectivity_relay_call_state"},
             {"corp_network", "pref_key_connectivity_corp_network_state"},
-            {"corp_network_auto_share", "pref_key_connectivity_corp_network_auto_share_state"},
-            {"share_file", "pref_key_connectivity_share_file_state"}
+            {"corp_network_auto_share", "pref_key_easy_tether_auto_connect_state"},
+            {"share_file", "pref_key_connectivity_share_file_state"},
+            {"mirror_switch", "pref_key_mirror_switch"},
+            {"connect_car", "pref_key_connectivity_connect_car_state"}
     };
+
+    private static final String[][] LEGACY_ALIAS_KEYS = new String[][]{
+            {"share_launcher", "pref_key_connectivity_share_launcher_state"},
+            {"corp_phone", "pref_key_connectivity_corp_phone_state"},
+            {"corp_network_auto_share", "pref_key_connectivity_corp_network_auto_share_state"}
+    };
+
+    private static final String[] DIRECT_SECURE_TARGETS = new String[]{
+            "mirror_switch",
+            "connect_car"
+    };
+
+    public static final String CLS_DESKTOP_DEVICE_MGR = "com.milink.service.osbot.handler.MilinkDesktopDeviceManager";
+    public static final String CLS_UNLOCK_MGR = "com.milink.service.osbot.handler.MilinkUnlockManager";
 
     private MilinkBridgeHandler() {
     }
@@ -156,12 +174,38 @@ public final class MilinkBridgeHandler {
                 String secureKey = findSecureKey(target);
                 if (secureKey != null) {
                     int rawVal = Settings.Secure.getInt(context.getContentResolver(), secureKey, -1);
+                    if (rawVal < 0) {
+                        String aliasKey = findAliasSecureKey(target);
+                        if (aliasKey != null) {
+                            int aliasVal = Settings.Secure.getInt(context.getContentResolver(), aliasKey, -1);
+                            if (aliasVal >= 0) {
+                                rawVal = aliasVal;
+                            }
+                        }
+                    }
                     item.put("secureKey", secureKey);
                     item.put("secureValue", rawVal);
                 }
+                item.put("nativeOnly", false);
                 connectivity.put(target, item);
             }
             invokeQuiet(connMgr, "release");
+        }
+        for (String target : DIRECT_SECURE_TARGETS) {
+            String secureKey = findSecureKey(target);
+            int rawVal = secureKey != null ? Settings.Secure.getInt(context.getContentResolver(), secureKey, -1) : -1;
+            JSONObject item = new JSONObject();
+            item.put("success", false);
+            item.put("nativeOnly", true);
+            item.put("secureKey", secureKey != null ? secureKey : "");
+            item.put("secureValue", rawVal);
+            if (rawVal >= 0) {
+                item.put("value", rawVal == 1);
+                item.put("raw", "{\"key\":\"" + target + "\",\"value\":" + (rawVal == 1) + "}");
+            } else {
+                item.put("raw", "Settings.Secure 暂未写入该键 (" + secureKey + ")");
+            }
+            connectivity.put(target, item);
         }
         root.put("connectivity", connectivity);
 
@@ -185,19 +229,21 @@ public final class MilinkBridgeHandler {
             invokeQuiet(posMgr, "release");
         }
 
-        Object deskMgr = newHandlerInstance(cl, "com.milink.service.osbot.handler.MilinkDesktopDeviceManager", context);
+        Object deskMgr = newHandlerInstance(cl, CLS_DESKTOP_DEVICE_MGR, context);
         if (deskMgr != null) {
             Method handleAction = findMethod(deskMgr.getClass(), "handleAction", String.class, String.class, String.class);
             root.put("desktopDevices", parseAppToolResult(handleAction.invoke(deskMgr, "list", null, null)));
             invokeQuiet(deskMgr, "release");
         }
+        root.put("desktopDeviceList", readFeatureDevicesJsonArray(context, cl, "share_launcher"));
 
-        Object unlockMgr = newHandlerInstance(cl, "com.milink.service.osbot.handler.MilinkUnlockManager", context);
+        Object unlockMgr = newHandlerInstance(cl, CLS_UNLOCK_MGR, context);
         if (unlockMgr != null) {
             Method handleAction = findMethod(unlockMgr.getClass(), "handleAction", String.class, String.class, String.class);
             root.put("unlockDevices", parseAppToolResult(handleAction.invoke(unlockMgr, "list", null, null)));
             invokeQuiet(unlockMgr, "release");
         }
+        root.put("unlockDeviceList", readFeatureDevicesJsonArray(context, cl, "share_unlock"));
 
         return root;
     }
@@ -206,6 +252,18 @@ public final class MilinkBridgeHandler {
         String target = payload.getString("target");
         boolean value = payload.getBoolean("value");
         boolean forceSecure = payload.optBoolean("forceSecure", false);
+
+        String secureKey = findSecureKey(target);
+        if (isDirectSecureTarget(target) && secureKey != null) {
+            boolean wrote = Settings.Secure.putInt(context.getContentResolver(), secureKey, value ? 1 : 0);
+            JSONObject directOut = new JSONObject();
+            directOut.put("success", wrote);
+            directOut.put("secureFallbackApplied", wrote);
+            directOut.put("raw", wrote
+                    ? (target + " 已写入 Settings.Secure (" + secureKey + "=" + (value ? 1 : 0) + ")")
+                    : ("写入 Settings.Secure 失败: " + secureKey));
+            return directOut;
+        }
 
         Object connMgr = newHandlerInstance(cl, "com.milink.service.osbot.handler.ConnectivitySettingManager", context);
         JSONObject out = new JSONObject();
@@ -216,9 +274,12 @@ public final class MilinkBridgeHandler {
             invokeQuiet(connMgr, "release");
         }
 
-        String secureKey = findSecureKey(target);
         if (secureKey != null && (forceSecure || !out.optBoolean("success", false))) {
             boolean wrote = Settings.Secure.putInt(context.getContentResolver(), secureKey, value ? 1 : 0);
+            String aliasKey = findAliasSecureKey(target);
+            if (aliasKey != null) {
+                Settings.Secure.putInt(context.getContentResolver(), aliasKey, value ? 1 : 0);
+            }
             if ("share_notification".equals(target)) {
                 Settings.Secure.putInt(context.getContentResolver(), "lyra_is_user_set_cross_notify_btn", 1);
             }
@@ -265,9 +326,9 @@ public final class MilinkBridgeHandler {
 
     private static JSONObject handleDesktopDevice(Context context, ClassLoader cl, JSONObject payload) throws Exception {
         String act = payload.optString("op", "list");
-        String device = payload.optString("device", null);
-        String val = payload.has("value") ? payload.optString("value", null) : null;
-        Object mgr = newHandlerInstance(cl, "com.milink.service.osbot.handler.MilinkDesktopDeviceManager", context);
+        String device = optNullable(payload, "device");
+        String val = optNullable(payload, "value");
+        Object mgr = newHandlerInstance(cl, CLS_DESKTOP_DEVICE_MGR, context);
         if (mgr == null) throw new IllegalStateException("MilinkDesktopDeviceManager not found");
         try {
             Method m = findMethod(mgr.getClass(), "handleAction", String.class, String.class, String.class);
@@ -279,9 +340,9 @@ public final class MilinkBridgeHandler {
 
     private static JSONObject handleUnlock(Context context, ClassLoader cl, JSONObject payload) throws Exception {
         String act = payload.optString("op", "list");
-        String device = payload.optString("device", null);
-        String val = payload.has("value") ? payload.optString("value", null) : null;
-        Object mgr = newHandlerInstance(cl, "com.milink.service.osbot.handler.MilinkUnlockManager", context);
+        String device = optNullable(payload, "device");
+        String val = optNullable(payload, "value");
+        Object mgr = newHandlerInstance(cl, CLS_UNLOCK_MGR, context);
         if (mgr == null) throw new IllegalStateException("MilinkUnlockManager not found");
         try {
             Method m = findMethod(mgr.getClass(), "handleAction", String.class, String.class, String.class);
@@ -344,6 +405,10 @@ public final class MilinkBridgeHandler {
             } finally {
                 invokeQuiet(mgr, "release");
             }
+        } else if ("desktopDevice".equals(handler)) {
+            return handleDesktopDevice(context, cl, payload);
+        } else if ("unlock".equals(handler)) {
+            return handleUnlock(context, cl, payload);
         }
         throw new IllegalArgumentException("Unsupported handler: " + handler);
     }
@@ -375,11 +440,180 @@ public final class MilinkBridgeHandler {
         return (val != null && val.isEmpty()) ? null : val;
     }
 
+    /**
+     * 查找 MilinkDesktopDeviceManager / MilinkUnlockManager 内的 getDeviceTypeName(int) 方法。
+     */
+    public static Method findGetDeviceTypeNameMethod(Class<?> cls) {
+        if (cls == null) return null;
+        try {
+            Method m = cls.getDeclaredMethod("getDeviceTypeName", int.class);
+            if (m.getReturnType() == String.class) {
+                m.setAccessible(true);
+                return m;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    /**
+     * 对齐 com.miui.circulate.world.ui.connectivitysettings.device.DeviceType 真实枚举值，
+     * 修复 MilinkDesktopDeviceManager / MilinkUnlockManager 将 PC(4) 误映射为“车机”的问题。
+     */
+    public static String resolveDeviceTypeName(int deviceType) {
+        switch (deviceType) {
+            case 1:
+                return "手机";
+            case 2:
+                return "平板";
+            case 3:
+                return "电视";
+            case 4:
+                return "PC";
+            case 5:
+                return "音箱";
+            case 6:
+                return "穿戴设备";
+            case 7:
+                return "Vela 音箱";
+            case 8:
+                return "车机";
+            case 9:
+                return "路由器";
+            case 10:
+                return "相机";
+            case 11:
+            case 1100:
+                return "iPhone";
+            case 12:
+            case 1200:
+                return "iPad";
+            case 13:
+                return "iMac";
+            case 14:
+                return "MacBook";
+            case 15:
+                return "Mac Studio";
+            case 16:
+                return "Mac mini";
+            case 17:
+                return "Mac Pro";
+            case 18:
+                return "眼镜";
+            case 19:
+                return "手表";
+            case 20:
+                return "Mac";
+            case 21:
+                return "其他电脑";
+            case 16777280:
+                return "Apple Watch";
+            default:
+                return deviceType > 0 ? ("设备(" + deviceType + ")") : "设备";
+        }
+    }
+
+    /**
+     * 直接解析 Settings.Secure 中 share_launcher / share_unlock 等 JSON 列表为结构化设备信息，
+     * 使用准确的 DeviceType 映射，并结合 DesktopSynergyManager 读取实时协同状态。
+     */
+    private static JSONArray readFeatureDevicesJsonArray(Context context, ClassLoader cl, String featureName) {
+        JSONArray result = new JSONArray();
+        if (context == null || featureName == null) return result;
+
+        Object synergyMgr = null;
+        Method isSynergyMethod = null;
+        if ("share_launcher".equals(featureName) && cl != null) {
+            try {
+                Class<?> cls = cl.loadClass("com.miui.circulate.api.protocol.synergy.manager.DesktopSynergyManager");
+                synergyMgr = cls.getDeclaredConstructor().newInstance();
+                Method initMethod = cls.getMethod("init", Context.class);
+                initMethod.setAccessible(true);
+                initMethod.invoke(synergyMgr, context);
+                isSynergyMethod = cls.getMethod("isSynergy", String.class);
+                isSynergyMethod.setAccessible(true);
+            } catch (Throwable ignored) {
+                synergyMgr = null;
+                isSynergyMethod = null;
+            }
+        }
+
+        try {
+            String raw = Settings.Secure.getString(context.getContentResolver(), featureName);
+            if (raw == null || raw.trim().isEmpty()) {
+                return result;
+            }
+            JSONObject root = new JSONObject(raw);
+            JSONArray featureItems = root.optJSONArray("featureItem");
+            if (featureItems == null) {
+                return result;
+            }
+            Map<String, JSONObject> dedupById = new LinkedHashMap<>();
+            for (int i = 0; i < featureItems.length(); i++) {
+                JSONObject item = featureItems.optJSONObject(i);
+                if (item == null) continue;
+                JSONArray devList = item.optJSONArray("deviceList");
+                if (devList == null) continue;
+                for (int j = 0; j < devList.length(); j++) {
+                    JSONObject d = devList.optJSONObject(j);
+                    if (d == null) continue;
+                    String id = d.optString("deviceId", "");
+                    if (id.isEmpty()) continue;
+                    int devType = d.optInt("deviceType", 0);
+                    int status = d.optInt("status", 0);
+                    long lastUsed = d.optLong("lastUsedTime", 0L);
+
+                    JSONObject existing = dedupById.get(id);
+                    if (existing != null && existing.optLong("lastUsedTime", 0L) >= lastUsed) {
+                        continue;
+                    }
+                    boolean synergy = false;
+                    if (synergyMgr != null && isSynergyMethod != null) {
+                        try {
+                            synergy = Boolean.TRUE.equals(isSynergyMethod.invoke(synergyMgr, id));
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    JSONObject entry = new JSONObject();
+                    entry.put("deviceId", id);
+                    entry.put("deviceName", d.optString("deviceName", id));
+                    entry.put("deviceType", devType);
+                    entry.put("deviceTypeName", resolveDeviceTypeName(devType));
+                    entry.put("status", status);
+                    entry.put("enabled", status == 1);
+                    entry.put("synergyActive", synergy);
+                    entry.put("lastUsedTime", lastUsed);
+                    entry.put("extra", d.optString("extra", ""));
+                    dedupById.put(id, entry);
+                }
+            }
+            for (JSONObject entry : dedupById.values()) {
+                result.put(entry);
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
     private static String findSecureKey(String target) {
         for (String[] pair : SECURE_KEY_PAIRS) {
             if (pair[0].equals(target)) return pair[1];
         }
         return null;
+    }
+
+    private static String findAliasSecureKey(String target) {
+        for (String[] pair : LEGACY_ALIAS_KEYS) {
+            if (pair[0].equals(target)) return pair[1];
+        }
+        return null;
+    }
+
+    private static boolean isDirectSecureTarget(String target) {
+        for (String direct : DIRECT_SECURE_TARGETS) {
+            if (direct.equals(target)) return true;
+        }
+        return false;
     }
 
     private static Object newHandlerInstance(ClassLoader cl, String className, Context context) {

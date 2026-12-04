@@ -10,6 +10,9 @@ data class ConnectivitySwitchState(
     val category: String,
     val checked: Boolean,
     val supported: Boolean,
+    val handlerSupported: Boolean = false,
+    val nativeOnly: Boolean = false,
+    val secureKey: String = "",
     val secureValue: Int,
     val rawMessage: String
 )
@@ -22,6 +25,18 @@ data class CastSettingState(
     val rawMessage: String
 )
 
+data class MilinkDeviceEntry(
+    val deviceId: String,
+    val deviceName: String,
+    val deviceType: Int,
+    val deviceTypeName: String,
+    val status: Int,
+    val enabled: Boolean,
+    val synergyActive: Boolean = false,
+    val lastUsedTime: Long = 0L,
+    val extra: String = ""
+)
+
 data class MilinkStatusSnapshot(
     val alive: Boolean = false,
     val pid: Int = 0,
@@ -32,7 +47,9 @@ data class MilinkStatusSnapshot(
     val desktopPosition: String = "unknown",
     val desktopPositionSupported: Boolean = false,
     val desktopDevicesRaw: String = "",
+    val desktopDevices: List<MilinkDeviceEntry> = emptyList(),
     val unlockDevicesRaw: String = "",
+    val unlockDevices: List<MilinkDeviceEntry> = emptyList(),
     val lyraUserSetCrossNotify: Int = -1
 )
 

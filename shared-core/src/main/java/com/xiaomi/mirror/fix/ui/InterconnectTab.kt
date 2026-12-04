@@ -24,13 +24,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.overlay.OverlayDialog
@@ -38,8 +41,12 @@ import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.CheckboxPreference
 import top.yukonga.miuix.kmp.preference.OverlayDropdownPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @Composable
 fun InterconnectTab(
@@ -52,13 +59,17 @@ fun InterconnectTab(
     onToggleConnectivity: (key: String, newValue: Boolean, forceSecure: Boolean) -> Unit,
     onToggleCast: (key: String, newValue: Boolean) -> Unit,
     onSetDesktopPosition: (position: String) -> Unit,
-    onRunAdvancedHandler: (handler: String, payload: JSONObject) -> Unit,
+    onToggleFeatureDevice: (feature: String, deviceId: String, newEnabled: Boolean) -> Unit,
+    onQueryFeatureDevice: (feature: String, deviceId: String, onResult: (String) -> Unit) -> Unit,
+    onDeleteAllowedDevice: (feature: String, deviceId: String) -> Unit,
+    onRunAdvancedHandler: (handler: String, payload: JSONObject, onResult: (title: String, body: String) -> Unit) -> Unit,
     onOpenMilinkSettings: () -> Unit
 ) {
     var forceSecureMode by remember { mutableStateOf(true) }
     var showRawDialogTitle by remember { mutableStateOf<String?>(null) }
     var showRawDialogText by remember { mutableStateOf("") }
     var showAdvancedDialog by remember { mutableStateOf(false) }
+    var inspectingDevice by remember { mutableStateOf<Pair<String, MilinkDeviceEntry>?>(null) }
 
     val grouped = remember(milinkStatus.connectivity) {
         milinkStatus.connectivity.groupBy { it.category }
@@ -115,8 +126,8 @@ fun InterconnectTab(
                         }
                     )
                     SwitchPreference(
-                        title = "系统隐藏项强写 Settings.Secure",
-                        summary = "当机型隐藏某开关时自动回退直写 Settings.Secure 与发广播",
+                        title = "系统受限项强写 Settings.Secure",
+                        summary = "当机型隐藏或 Handler 拦截某开关时自动同步写入真实 Settings.Secure 键与广播",
                         checked = forceSecureMode,
                         onCheckedChange = { forceSecureMode = it }
                     )
@@ -137,11 +148,7 @@ fun InterconnectTab(
                             .padding(horizontal = 12.dp)
                     ) {
                         itemsList.forEach { sw ->
-                            val statusTag = buildString {
-                                append(if (sw.checked) "当前: 开启" else "当前: 关闭")
-                                if (sw.secureValue >= 0) append(" · Secure=${sw.secureValue}")
-                                if (!sw.supported) append(" · 原生UI未公开")
-                            }
+                            val statusTag = formatSwitchStatusLine(sw)
                             SwitchPreference(
                                 title = sw.title,
                                 summary = "$statusTag\n${sw.summary}",
@@ -173,7 +180,11 @@ fun InterconnectTab(
                     }
                     OverlayDropdownPreference(
                         title = "Pad 妙享桌面手机窗口默认位置",
-                        summary = "当前: ${milinkStatus.desktopPosition} (desktopPosition)",
+                        summary = if (milinkStatus.desktopPositionSupported) {
+                            "当前: ${milinkStatus.desktopPosition} (desktopPosition)"
+                        } else {
+                            "当前设备暂未下发位置配置（仅支持妙享桌面受控端 / 平板侧生效）"
+                        },
                         items = positionItems,
                         selectedIndex = selectedPositionIdx,
                         onSelectedIndexChange = { idx ->
@@ -183,7 +194,29 @@ fun InterconnectTab(
                 }
             }
 
-            item { SmallTitle(text = "桌面设备 / 无感解锁与高级 Handler 调试") }
+            item { SmallTitle(text = "妙享桌面设备列表 (${milinkStatus.desktopDevices.size} 台)") }
+
+            item {
+                MilinkDeviceSectionCard(
+                    feature = "share_launcher",
+                    devices = milinkStatus.desktopDevices,
+                    emptyText = "暂无已记录的妙享桌面设备（可在连接平板/电脑后下拉刷新）",
+                    onSelectDevice = { dev -> inspectingDevice = "share_launcher" to dev }
+                )
+            }
+
+            item { SmallTitle(text = "无感解锁设备列表 (${milinkStatus.unlockDevices.size} 台)") }
+
+            item {
+                MilinkDeviceSectionCard(
+                    feature = "share_unlock",
+                    devices = milinkStatus.unlockDevices,
+                    emptyText = "暂无已记录的无感解锁关联设备",
+                    onSelectDevice = { dev -> inspectingDevice = "share_unlock" to dev }
+                )
+            }
+
+            item { SmallTitle(text = "原始接口数据与底层 AppFunction 调试") }
 
             item {
                 Card(
@@ -192,24 +225,26 @@ fun InterconnectTab(
                         .padding(horizontal = 12.dp)
                 ) {
                     ArrowPreference(
-                        title = "查看桌面设备列表 (desktopDeviceSwitch)",
-                        summary = milinkStatus.desktopDevicesRaw.ifBlank { "点击查看接口原始返回" },
+                        title = "查看 desktopDeviceSwitch 原始返回",
+                        summary = milinkStatus.desktopDevicesRaw.lineSequence().firstOrNull().orEmpty()
+                            .ifBlank { "点击查看接口原始文本" },
                         onClick = {
-                            showRawDialogTitle = "desktopDeviceSwitch 返回内容"
+                            showRawDialogTitle = "desktopDeviceSwitch 原始返回"
                             showRawDialogText = milinkStatus.desktopDevicesRaw.ifBlank { "(空或暂未查询到设备)" }
                         }
                     )
                     ArrowPreference(
-                        title = "查看无感解锁设备状态 (unlockSwitch)",
-                        summary = milinkStatus.unlockDevicesRaw.ifBlank { "点击查看接口原始返回" },
+                        title = "查看 unlockSwitch 原始返回",
+                        summary = milinkStatus.unlockDevicesRaw.lineSequence().firstOrNull().orEmpty()
+                            .ifBlank { "点击查看接口原始文本" },
                         onClick = {
-                            showRawDialogTitle = "unlockSwitch 返回内容"
+                            showRawDialogTitle = "unlockSwitch 原始返回"
                             showRawDialogText = milinkStatus.unlockDevicesRaw.ifBlank { "(空或暂未查询到设备)" }
                         }
                     )
                     ArrowPreference(
                         title = "高级 AppFunction Handler 调用器",
-                        summary = "直接调用 deviceControl / screenMedia / tvControl / desktopDevice / unlock",
+                        summary = "按模块预设快捷调用 deviceControl / tvControl / screenMedia / desktopDevice / unlock",
                         onClick = { showAdvancedDialog = true }
                     )
                 }
@@ -231,24 +266,206 @@ fun InterconnectTab(
         )
     }
 
+    inspectingDevice?.let { (feature, dev) ->
+        FeatureDeviceActionDialog(
+            feature = feature,
+            device = dev,
+            onDismiss = { inspectingDevice = null },
+            onToggle = { newEnabled ->
+                onToggleFeatureDevice(feature, dev.deviceId, newEnabled)
+                inspectingDevice = null
+            },
+            onQuery = { onResult ->
+                onQueryFeatureDevice(feature, dev.deviceId, onResult)
+            },
+            onDelete = {
+                onDeleteAllowedDevice(feature, dev.deviceId)
+                inspectingDevice = null
+            }
+        )
+    }
+
     AdvancedHandlerDialog(
         show = showAdvancedDialog,
+        knownDevices = milinkStatus.desktopDevices,
         onDismiss = { showAdvancedDialog = false },
         onExecute = { handler, payload ->
-            onRunAdvancedHandler(handler, payload)
             showAdvancedDialog = false
+            onRunAdvancedHandler(handler, payload) { title, body ->
+                showRawDialogTitle = title
+                showRawDialogText = body
+            }
         }
     )
 }
 
 @Composable
+private fun MilinkDeviceSectionCard(
+    feature: String,
+    devices: List<MilinkDeviceEntry>,
+    emptyText: String,
+    onSelectDevice: (MilinkDeviceEntry) -> Unit
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+    ) {
+        if (devices.isEmpty()) {
+            BasicComponent(
+                title = "暂无设备",
+                summary = emptyText
+            )
+        } else {
+            devices.forEachIndexed { index, dev ->
+                val badges = buildList {
+                    add(dev.deviceTypeName to BadgeTone.PRIMARY)
+                    if (dev.synergyActive) {
+                        add("协同中" to BadgeTone.SUCCESS)
+                    }
+                    add(if (dev.enabled) "已开启" to BadgeTone.SUCCESS else "已关闭" to BadgeTone.WARNING)
+                }
+                val timeDesc = formatDeviceLastUsed(dev.lastUsedTime)
+                val subtitle = buildString {
+                    append("ID: ${dev.deviceId}")
+                    if (timeDesc.isNotEmpty()) append(" · 最近使用: $timeDesc")
+                    if (feature == "share_unlock" && dev.extra.isNotBlank()) {
+                        append(" · ${dev.extra}")
+                    }
+                }
+                DeviceListItemRow(
+                    title = dev.deviceName.ifBlank { dev.deviceId },
+                    badges = badges,
+                    subtitle = subtitle,
+                    onClick = { onSelectDevice(dev) }
+                )
+                if (index < devices.lastIndex) {
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FeatureDeviceActionDialog(
+    feature: String,
+    device: MilinkDeviceEntry,
+    onDismiss: () -> Unit,
+    onToggle: (Boolean) -> Unit,
+    onQuery: ((String) -> Unit) -> Unit,
+    onDelete: () -> Unit
+) {
+    val featureLabel = if (feature == "share_unlock") "无感解锁" else "妙享桌面"
+    var liveQueryResult by remember(device.deviceId, feature) { mutableStateOf<String?>(null) }
+    var confirmDelete by remember(device.deviceId, feature) { mutableStateOf(false) }
+
+    val detailText = buildString {
+        append("设备名称: ${device.deviceName}\n")
+        append("设备类型: ${device.deviceTypeName} (deviceType=${device.deviceType})\n")
+        append("设备 ID: ${device.deviceId}\n")
+        append("当前状态: ${if (device.enabled) "已开启 (status=1)" else "已关闭 (status=${device.status})"}")
+        if (feature == "share_launcher") {
+            append(" · ${if (device.synergyActive) "协同中" else "待机"}")
+        }
+        val lastUsed = formatDeviceLastUsed(device.lastUsedTime)
+        if (lastUsed.isNotEmpty()) {
+            append("\n最近使用: $lastUsed")
+        }
+        if (!liveQueryResult.isNullOrBlank()) {
+            append("\n\n实时查询结果:\n$liveQueryResult")
+        }
+        if (confirmDelete) {
+            append("\n\n确认删除后，设备互联将从「$featureLabel」允许设备列表中移除该设备。")
+        }
+    }
+
+    OverlayDialog(
+        show = true,
+        title = "$featureLabel · ${device.deviceName}",
+        summary = detailText,
+        insideMargin = DpSize(0.dp, 24.dp),
+        onDismissRequest = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (!confirmDelete) {
+                TextButton(
+                    text = if (device.enabled) "关闭该设备的$featureLabel" else "开启该设备的$featureLabel",
+                    onClick = { onToggle(!device.enabled) },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TextButton(
+                        text = "实时查询状态",
+                        onClick = { onQuery { result -> liveQueryResult = result } },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "删除设备",
+                        onClick = { confirmDelete = true },
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                TextButton(
+                    text = "关闭",
+                    onClick = onDismiss,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    TextButton(
+                        text = "取消",
+                        onClick = { confirmDelete = false },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "确认删除",
+                        onClick = onDelete,
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AdvancedHandlerDialog(
     show: Boolean,
+    knownDevices: List<MilinkDeviceEntry>,
     onDismiss: () -> Unit,
     onExecute: (String, JSONObject) -> Unit
 ) {
-    val handlers = listOf("deviceControl", "tvControl", "screenMedia", "desktopDevice", "unlock")
+    val handlers = remember {
+        listOf("deviceControl", "tvControl", "screenMedia", "desktopDevice", "unlock")
+    }
+    val presetsByHandler = remember {
+        mapOf(
+            "deviceControl" to listOf("get_status", "ring", "stop_ring", "start_network_sharing"),
+            "tvControl" to listOf("scan_devices", "pause", "volume_up", "switch_channel"),
+            "screenMedia" to listOf("scan_devices", "screen_cast", "app_relay", "media_relay"),
+            "desktopDevice" to listOf("list", "query", "set"),
+            "unlock" to listOf("list", "query", "set")
+        )
+    }
+
     var selectedIdx by remember { mutableIntStateOf(0) }
+    val selectedHandler = handlers[selectedIdx]
+    val presets = presetsByHandler[selectedHandler] ?: listOf("get_status")
+
     var opText by remember { mutableStateOf("get_status") }
     var deviceText by remember { mutableStateOf("") }
     var extraText by remember { mutableStateOf("") }
@@ -256,14 +473,14 @@ private fun AdvancedHandlerDialog(
     OverlayDialog(
         show = show,
         title = "AppFunction 底层调试调用",
-        summary = "直接经由 com.milink.service 进程调用内部 Handler",
+        summary = "经由 com.milink.service 进程调用内部 Handler，执行后弹窗展示完整结果",
         insideMargin = DpSize(0.dp, 24.dp),
         onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 460.dp)
+                .heightIn(max = 500.dp)
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -271,21 +488,62 @@ private fun AdvancedHandlerDialog(
                 CheckboxPreference(
                     title = name,
                     summary = when (name) {
-                        "deviceControl" -> "action=get_status / ring / stop_ring / start_network_sharing"
-                        "tvControl" -> "action=scan_devices / switch_channel / pause / volume_up 等"
-                        "screenMedia" -> "action=scan_devices / screen_cast / app_relay / media_relay"
-                        "desktopDevice" -> "action=list / get_status / set"
-                        else -> "action=list / get_status / set"
+                        "deviceControl" -> "耳机/手表/手机控制与状态 (get_status / ring / stop_ring)"
+                        "tvControl" -> "电视控制与扫描 (scan_devices / pause / volume_up)"
+                        "screenMedia" -> "投屏与接力 (scan_devices / screen_cast / app_relay)"
+                        "desktopDevice" -> "妙享桌面设备列表与开关 (list / query / set)"
+                        else -> "无感解锁设备列表与开关 (list / query / set)"
                     },
                     checked = selectedIdx == idx,
-                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                    onCheckedChange = { if (it) selectedIdx = idx }
+                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
+                    onCheckedChange = { checked ->
+                        if (checked && selectedIdx != idx) {
+                            selectedIdx = idx
+                            opText = (presetsByHandler[name] ?: listOf("list")).first()
+                        }
+                    }
                 )
             }
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "常用 action 快捷预设:",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                )
+                presets.chunked(2).forEach { rowPresets ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        rowPresets.forEach { preset ->
+                            TextButton(
+                                text = preset,
+                                onClick = { opText = preset },
+                                colors = if (opText == preset) {
+                                    ButtonDefaults.textButtonColorsPrimary()
+                                } else {
+                                    ButtonDefaults.textButtonColors()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (rowPresets.size == 1) {
+                            Spacer(modifier = Modifier.weight(1f))
+                        }
+                    }
+                }
+            }
+
             TextField(
                 value = opText,
                 onValueChange = { opText = it },
-                label = "action / op (如 list / get_status / scan_devices)",
+                label = "action / op",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier
@@ -295,17 +553,37 @@ private fun AdvancedHandlerDialog(
             TextField(
                 value = deviceText,
                 onValueChange = { deviceText = it },
-                label = "device 名称或 ID（可选）",
+                label = "device 名称或设备 ID（可选）",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
             )
+            if (knownDevices.isNotEmpty() && (selectedHandler == "desktopDevice" || selectedHandler == "unlock")) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    knownDevices.take(2).forEach { dev ->
+                        TextButton(
+                            text = "填 ${dev.deviceName}",
+                            onClick = { deviceText = dev.deviceId },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
             TextField(
                 value = extraText,
                 onValueChange = { extraText = it },
-                label = "附加参数（deviceType / value，可选）",
+                label = if (selectedHandler == "desktopDevice" || selectedHandler == "unlock") {
+                    "value（set 时填 true / false）"
+                } else {
+                    "deviceType（如 phone / pad / tv，可选）"
+                },
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier
@@ -331,16 +609,59 @@ private fun AdvancedHandlerDialog(
                             put("op", opText.trim())
                             if (deviceText.isNotBlank()) put("device", deviceText.trim())
                             if (extraText.isNotBlank()) {
-                                put("deviceType", extraText.trim())
-                                put("value", extraText.trim())
+                                if (selectedHandler == "desktopDevice" || selectedHandler == "unlock") {
+                                    put("value", extraText.trim())
+                                } else {
+                                    put("deviceType", extraText.trim())
+                                }
                             }
                         }
-                        onExecute(handlers[selectedIdx], payload)
+                        onExecute(selectedHandler, payload)
                     },
                     colors = ButtonDefaults.textButtonColorsPrimary(),
                     modifier = Modifier.weight(1f)
                 )
             }
         }
+    }
+}
+
+private fun formatSwitchStatusLine(sw: ConnectivitySwitchState): String = buildString {
+    val stateLabel = when {
+        sw.handlerSupported -> if (sw.checked) "开启" else "关闭"
+        sw.nativeOnly -> when (sw.secureValue) {
+            1 -> "开启"
+            0 -> "关闭"
+            else -> "未写入"
+        }
+        sw.secureValue >= 0 -> if (sw.checked) "开启" else "关闭"
+        else -> "未写入(系统默认1)"
+    }
+    append("当前: $stateLabel")
+    when {
+        sw.handlerSupported -> append(" · AppFunction 可控")
+        sw.nativeOnly -> append(" · Secure 直写")
+        sw.secureValue >= 0 -> append(" · Secure 直控 (${sw.secureKey})")
+        else -> {
+            val reason = sw.rawMessage
+                .lineSequence()
+                .firstOrNull()
+                ?.trim()
+                ?.takeIf { it.isNotEmpty() && !it.startsWith("{") }
+                ?: "Handler 判定受限"
+            append(" · $reason")
+        }
+    }
+    if (sw.secureValue >= 0 && sw.handlerSupported) {
+        append(" · Secure=${sw.secureValue}")
+    }
+}
+
+private fun formatDeviceLastUsed(timestampMs: Long): String {
+    if (timestampMs <= 0L) return ""
+    return try {
+        SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault()).format(Date(timestampMs))
+    } catch (_: Throwable) {
+        ""
     }
 }

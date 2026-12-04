@@ -29,14 +29,16 @@ class BridgeClient(private val context: Context) {
     private val connectivityMeta = listOf(
         Triple("share_notification", "跨设备通知开关 (传统/Lyra)", "同步通知到已登录同账号的平板与电脑 (pref_key_connectivity_share_notification_state)"),
         Triple("connection_service", "互联服务总开关", "HyperOS 跨设备互联基础发现与连接总控 (connection_service)"),
-        Triple("share_launcher", "妙享桌面开关", "允许在平板/电脑打开手机应用窗口或镜像桌面 (share_launcher)"),
+        Triple("share_launcher", "妙享桌面开关", "允许在平板/电脑打开手机应用窗口或镜像桌面 (pref_key_share_launcher_switch)"),
+        Triple("mirror_switch", "跨屏镜像总开关", "允许在跨屏协同/妙享桌面中投射手机屏幕镜像 (pref_key_mirror_switch)"),
         Triple("share_clipboard", "跨设备剪贴板开关", "同账号设备间无缝同步文本与图片剪贴板 (share_clipboard)"),
         Triple("share_camera", "跨设备相机开关", "将手机摄像头共享给平板或电脑作为协同相机 (share_camera)"),
         Triple("relay_app", "应用接力开关", "在靠近的设备间接续当前运行的应用会话 (relay_app)"),
         Triple("share_file", "跨设备文件开关", "允许通过设备互联快速互传或跨端访问文件 (share_file)"),
         Triple("corp_network", "通信共享开关", "允许平板/电脑自动连接并共享本机蜂窝移动网络 (corp_network)"),
-        Triple("corp_network_auto_share", "通信共享自动连接", "同账号靠近时免确认自动接入移动网络共享 (corp_network_auto_share)"),
-        Triple("corp_phone", "跨设备通话开关", "支持在平板/电脑上接听或回拨手机来电 (corp_phone)")
+        Triple("corp_network_auto_share", "通信共享自动连接", "同账号靠近时免确认自动接入移动网络共享 (pref_key_easy_tether_auto_connect_state)"),
+        Triple("corp_phone", "跨设备通话开关", "支持在平板/电脑上接听或回拨手机来电 (pref_key_connectivity_relay_call_state)"),
+        Triple("connect_car", "车联互通开关", "允许连接智能车机使用 CarWith 等车载互联能力 (pref_key_connectivity_connect_car_state)")
     )
 
     suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
@@ -119,6 +121,8 @@ class BridgeClient(private val context: Context) {
         val connectivityList = connectivityMeta.map { (key, title, desc) ->
             val obj = connJson.optJSONObject(key)
             val success = obj?.optBoolean("success", false) ?: false
+            val nativeOnly = obj?.optBoolean("nativeOnly", false) ?: false
+            val secureKey = obj?.optString("secureKey", "") ?: ""
             val rawMsg = obj?.optString("raw", "") ?: ""
             val secureVal = obj?.optInt("secureValue", -1) ?: -1
             val parsedVal = when {
@@ -130,7 +134,8 @@ class BridgeClient(private val context: Context) {
             }
             val category = when (key) {
                 "share_notification", "connection_service" -> "核心状态"
-                "share_launcher", "share_clipboard", "share_camera", "relay_app", "share_file" -> "跨端协同能力"
+                "share_launcher", "mirror_switch", "share_clipboard", "share_camera", "relay_app", "share_file" -> "跨端协同能力"
+                "connect_car" -> "车联扩展"
                 else -> "通信共享"
             }
             ConnectivitySwitchState(
@@ -140,6 +145,9 @@ class BridgeClient(private val context: Context) {
                 category = category,
                 checked = parsedVal,
                 supported = success || secureVal >= 0,
+                handlerSupported = success,
+                nativeOnly = nativeOnly,
+                secureKey = secureKey,
                 secureValue = secureVal,
                 rawMessage = rawMsg
             )
@@ -167,7 +175,9 @@ class BridgeClient(private val context: Context) {
         }
 
         val deskDevicesRaw = root.optJSONObject("desktopDevices")?.optString("raw", "") ?: ""
+        val desktopDeviceList = parseMilinkDeviceList(root.optJSONArray("desktopDeviceList"))
         val unlockRaw = root.optJSONObject("unlockDevices")?.optString("raw", "") ?: ""
+        val unlockDeviceList = parseMilinkDeviceList(root.optJSONArray("unlockDeviceList"))
 
         MilinkStatusSnapshot(
             alive = true,
@@ -178,8 +188,38 @@ class BridgeClient(private val context: Context) {
             desktopPosition = posVal,
             desktopPositionSupported = posObj?.optBoolean("success", false) ?: false,
             desktopDevicesRaw = deskDevicesRaw,
+            desktopDevices = desktopDeviceList,
             unlockDevicesRaw = unlockRaw,
+            unlockDevices = unlockDeviceList,
             lyraUserSetCrossNotify = root.optInt("lyraUserSetCrossNotify", -1)
+        )
+    }
+
+    private fun parseMilinkDeviceList(arr: JSONArray?): List<MilinkDeviceEntry> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = mutableListOf<MilinkDeviceEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("deviceId", "")
+            if (id.isEmpty()) continue
+            list.add(
+                MilinkDeviceEntry(
+                    deviceId = id,
+                    deviceName = obj.optString("deviceName", id),
+                    deviceType = obj.optInt("deviceType", 0),
+                    deviceTypeName = obj.optString("deviceTypeName", "设备"),
+                    status = obj.optInt("status", 0),
+                    enabled = obj.optBoolean("enabled", false),
+                    synergyActive = obj.optBoolean("synergyActive", false),
+                    lastUsedTime = obj.optLong("lastUsedTime", 0L),
+                    extra = obj.optString("extra", "")
+                )
+            )
+        }
+        return list.sortedWith(
+            compareByDescending<MilinkDeviceEntry> { it.synergyActive }
+                .thenByDescending { it.enabled }
+                .thenByDescending { it.lastUsedTime }
         )
     }
 

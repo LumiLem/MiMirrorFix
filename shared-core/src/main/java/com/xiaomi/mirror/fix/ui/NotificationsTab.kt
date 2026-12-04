@@ -424,7 +424,7 @@ fun NotificationsTab(
     )
 }
 
-private enum class BadgeTone {
+internal enum class BadgeTone {
     SUCCESS,
     PRIMARY,
     WARNING,
@@ -440,7 +440,7 @@ private fun isRuleTextRedundant(ruleText: String, breakdown: String): Boolean {
 }
 
 @Composable
-private fun DeviceListItemRow(
+internal fun DeviceListItemRow(
     title: String,
     badges: List<Pair<String, BadgeTone>>,
     subtitle: String,
@@ -488,7 +488,7 @@ private fun DeviceListItemRow(
 }
 
 @Composable
-private fun StatusBadge(
+internal fun StatusBadge(
     text: String,
     tone: BadgeTone
 ) {

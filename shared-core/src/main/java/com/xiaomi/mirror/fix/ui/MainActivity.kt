@@ -353,7 +353,7 @@ private fun ControlCenterApp(
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
-                    onRunAdvancedHandler = { handler, payload ->
+                    onRunAdvancedHandler = { handler, payload, onResult ->
                         scope.launch {
                             val action = when (handler) {
                                 "desktopDevice" -> "desktop_device_action"
@@ -364,10 +364,60 @@ private fun ControlCenterApp(
                                 if (action == "invoke_handler") put("handler", handler)
                             }
                             val res = client.callMilink(action, req)
+                            val body = if (res.ok) {
+                                val raw = res.data.optString("raw", "")
+                                if (raw.isNotBlank()) raw else res.data.toString(2)
+                            } else {
+                                "调用失败: ${res.error}"
+                            }
                             busyMessage = if (res.ok) {
-                                "$handler 返回: ${res.data.optString("raw", res.data.toString())}"
+                                "$handler (${payload.optString("op")}) 已完成"
                             } else {
                                 "$handler 调用失败: ${res.error}"
+                            }
+                            onResult("$handler (${payload.optString("op")}) 返回", body)
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onToggleFeatureDevice = { feature, deviceId, newEnabled ->
+                        scope.launch {
+                            val action = if (feature == "share_unlock") "unlock_action" else "desktop_device_action"
+                            val payload = JSONObject()
+                                .put("op", "set")
+                                .put("device", deviceId)
+                                .put("value", newEnabled.toString())
+                            val res = client.callMilink(action, payload)
+                            busyMessage = if (res.ok) {
+                                res.data.optString("raw", if (newEnabled) "已开启设备授权" else "已关闭设备授权")
+                            } else {
+                                "更新设备状态失败: ${res.error}"
+                            }
+                            milinkStatus = client.fetchMilinkSnapshot()
+                        }
+                    },
+                    onQueryFeatureDevice = { feature, deviceId, onResult ->
+                        scope.launch {
+                            val action = if (feature == "share_unlock") "unlock_action" else "desktop_device_action"
+                            val payload = JSONObject()
+                                .put("op", "query")
+                                .put("device", deviceId)
+                            val res = client.callMilink(action, payload)
+                            onResult(
+                                if (res.ok) res.data.optString("raw", res.data.toString(2))
+                                else "查询失败: ${res.error}"
+                            )
+                        }
+                    },
+                    onDeleteAllowedDevice = { feature, deviceId ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("feature", feature)
+                                .put("deviceId", deviceId)
+                            val res = client.callMilink("delete_allowed_device", payload)
+                            busyMessage = if (res.ok) {
+                                "已移除设备 $deviceId ($feature)"
+                            } else {
+                                "移除设备失败: ${res.error}"
                             }
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
