@@ -462,12 +462,6 @@ private fun ControlCenterApp(
                     },
                     onSwitchTab = { tab -> scope.launch { pagerState.animateScrollToPage(tab) } },
                     onRefreshAll = { refreshAll() },
-                    onOpenMilinkSettings = {
-                        scope.launch {
-                            val msg = client.openMilinkSettingsPage(activity)
-                            if (msg != null) busyMessage = msg
-                        }
-                    },
                     onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
             }

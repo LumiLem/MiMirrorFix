@@ -70,7 +70,6 @@ fun ModuleTab(
     onToggleLauncherIcon: (Boolean) -> Unit,
     onSwitchTab: (Int) -> Unit,
     onRefreshAll: () -> Unit,
-    onOpenMilinkSettings: () -> Unit,
     onOpenAppDetails: (String) -> Unit
 ) {
     val themeModes = remember {
@@ -273,11 +272,6 @@ fun ModuleTab(
                         summary = "隐藏后仍可从 LSPosed 模块设置或「设置 > 设备互联 > 更多设备互联设置」打开",
                         checked = launcherVisible,
                         onCheckedChange = onToggleLauncherIcon
-                    )
-                    ArrowPreference(
-                        title = "打开系统「设置 > 设备互联」",
-                        summary = "也可从系统设置底部注入的快捷入口打开本控制台",
-                        onClick = onOpenMilinkSettings
                     )
                     ArrowPreference(
                         title = "重新检测作用域与桥接状态",
