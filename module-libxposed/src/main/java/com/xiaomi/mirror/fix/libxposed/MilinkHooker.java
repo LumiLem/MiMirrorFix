@@ -205,6 +205,20 @@ public class MilinkHooker {
                         return chain.proceed();
                     });
             MainModule.log("Hooked NotificationHandler.isDeviceSupported");
+            try {
+                Class<?> respCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.data.ResponseBody");
+                Method lambdaOnResp = handlerCls.getDeclaredMethod(
+                        "lambda$onResponse$3", respCls, String.class, String.class);
+                lambdaOnResp.setAccessible(true);
+                module.hook(lambdaOnResp).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            if (MilinkNotificationHelper.shouldIgnoreCloudUnsubscribeResponse(chain.getArg(0))) {
+                                return null;
+                            }
+                            return chain.proceed();
+                        });
+            } catch (Throwable ignored) {
+            }
         } catch (Throwable ignored) {
         }
         try {
@@ -263,19 +277,25 @@ public class MilinkHooker {
                     });
         } catch (Throwable ignored) {
         }
-        try {
-            Class<?> procCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_PROCESSOR);
-            Class<?> msgCls = cl.loadClass("com.xiaomi.dist.notification.common.data.NotificationMessage");
-            Method getShowType = procCls.getDeclaredMethod("getNotificationShowType", msgCls);
-            getShowType.setAccessible(true);
-            module.hook(getShowType).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        int orig = ((Number) chain.proceed()).intValue();
-                        return MilinkNotificationHelper.resolveExtendedShowTypeAfter(
-                                chain.getThisObject(), chain.getArg(0), orig);
-                    });
-            MainModule.log("Hooked NotificationProcessor.getNotificationShowType");
-        } catch (Throwable ignored) {
+        for (String procClsName : new String[]{
+                MilinkNotificationHelper.CLS_NOTIFICATION_PROCESSOR,
+                MilinkNotificationHelper.CLS_NOTIFICATION_PROCESSOR_LEGACY
+        }) {
+            try {
+                Class<?> procCls = cl.loadClass(procClsName);
+                Class<?> msgCls = cl.loadClass("com.xiaomi.dist.notification.common.data.NotificationMessage");
+                Method getShowType = procCls.getDeclaredMethod("getNotificationShowType", msgCls);
+                getShowType.setAccessible(true);
+                module.hook(getShowType).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> {
+                            int orig = ((Number) chain.proceed()).intValue();
+                            return MilinkNotificationHelper.resolveExtendedShowTypeAfter(
+                                    chain.getThisObject(), chain.getArg(0), orig);
+                        });
+                MainModule.log("Hooked NotificationProcessor.getNotificationShowType in " + procClsName);
+                break;
+            } catch (Throwable ignored) {
+            }
         }
         try {
             Class<?> ctrlCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER);

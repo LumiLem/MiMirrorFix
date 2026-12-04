@@ -63,6 +63,8 @@ public final class MilinkNotificationHelper {
             "com.xiaomi.dist.notification.listener.handle.NotificationHandler";
     public static final String CLS_NOTIFICATION_PROCESSOR =
             "com.xiaomi.dist.notification.trans.client.receive.NotificationProcessor";
+    public static final String CLS_NOTIFICATION_PROCESSOR_LEGACY =
+            "com.xiaomi.dist.notification.trans.receive.NotificationProcessor";
     public static final String CLS_NOTIFICATION_CONTROLLER =
             "com.xiaomi.dist.notification.handler.NotificationController";
     public static final String CLS_SUBSCRIBE_CONTROLLER =
@@ -174,7 +176,8 @@ public final class MilinkNotificationHelper {
     }
 
     /**
-     * 对于非预置白名单应用通知，过滤掉纯粹无交互/无胶囊意义的后台常驻进度条，保留常规提醒与焦点通知。
+     * 对于非预置白名单应用通知，仅过滤无交互价值的纯媒体控制、纯进度条及无按钮的前台保活常驻条；
+     * 保留带操作按钮的常驻提醒（如安装器确认通知）、焦点通知与验证码通知等。
      */
     public static boolean shouldSkipUnknownOngoing(Context context, ClassLoader cl, StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return false;
@@ -188,19 +191,49 @@ public final class MilinkNotificationHelper {
                 return false;
             }
             Notification n = sbn.getNotification();
+            Bundle extras = n.extras;
+            boolean hasFocus = extras != null && !TextUtils.isEmpty(extras.getString("miui.focus.param"));
+            boolean hasVerify = extras != null && !TextUtils.isEmpty(extras.getString("verify_code"));
+            if (hasFocus || hasVerify) {
+                return false;
+            }
             if (Notification.CATEGORY_TRANSPORT.equals(n.category)
-                    || Notification.CATEGORY_PROGRESS.equals(n.category)) {
+                    || Notification.CATEGORY_PROGRESS.equals(n.category)
+                    || Notification.CATEGORY_SERVICE.equals(n.category)) {
                 return true;
             }
             if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
-                Bundle extras = n.extras;
-                boolean hasFocus = extras != null && !TextUtils.isEmpty(extras.getString("miui.focus.param"));
-                boolean hasVerify = extras != null && !TextUtils.isEmpty(extras.getString("verify_code"));
-                return !hasFocus && !hasVerify;
+                boolean hasProgress = extras != null
+                        && (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+                        || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false));
+                if (hasProgress) {
+                    return true;
+                }
+                boolean isFgService = (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
+                boolean hasActions = n.actions != null && n.actions.length > 0;
+                return isFgService && !hasActions;
             }
         } catch (Throwable ignored) {
         }
         return false;
+    }
+
+    /**
+     * 拦截 NotificationHandler 云端投递响应中的自动退订逻辑（错误码 24764 / 24765），
+     * 防止开启「突破白名单应用限制」时因云端校验差异将本机已订阅的第三方应用清空。
+     */
+    public static boolean shouldIgnoreCloudUnsubscribeResponse(Object responseBody) {
+        if (responseBody == null) return false;
+        if (!isNativeNotifyUnlockedForCurrentDevice()
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+            return false;
+        }
+        try {
+            int code = ((Number) responseBody.getClass().getMethod("getCode").invoke(responseBody)).intValue();
+            return code == 24764 || code == 24765;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isKnownAppPkg(Context context, ClassLoader cl, String pkg) {
