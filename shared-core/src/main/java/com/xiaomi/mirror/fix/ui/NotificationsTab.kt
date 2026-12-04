@@ -59,15 +59,7 @@ fun NotificationsTab(
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onUpsertRule: (
         target: RemoteDeviceInfo,
-        mode: RulePresetMode,
-        selectedApps: List<String>,
-        excludedApps: List<String>,
-        onlyIsland: Boolean,
-        includeSmsVerifyCode: Boolean,
-        senderRegex: String,
-        includeTextRegex: String,
-        excludeTextRegex: String,
-        customRuleText: String
+        draft: PresetAppCatalog.RuleDraft
     ) -> Unit,
     onDeleteRule: (ForwardRuleInfo) -> Unit
 ) {
@@ -75,7 +67,18 @@ fun NotificationsTab(
     var showManualTargetDialog by remember { mutableStateOf(false) }
 
     val legacyNotifySwitch = milinkStatus.connectivity.find { it.key == "share_notification" }
-    val remoteDevices = remember(devices) { devices.filter { !it.isCurrentDevice } }
+    val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
+    val remoteDevices = remember(devices, rules) {
+        val activeTargets = rules.asSequence().filter { it.status == "active" }.map { it.targetId }.toSet()
+        devices.filter { !it.isCurrentDevice }
+            .sortedWith(
+                compareByDescending<RemoteDeviceInfo> { it.continuityReachable }
+                    .thenByDescending { it.isOnline }
+                    .thenByDescending { it.deviceId in activeTargets }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
+    val deviceMap = remember(devices) { devices.associateBy { it.deviceId } }
 
     PullToRefresh(
         isRefreshing = isRefreshing,
@@ -157,10 +160,14 @@ fun NotificationsTab(
                             onCheckedChange = onToggleLegacyShareNotification
                         )
                     }
+                    BasicComponent(
+                        title = "触发时机说明",
+                        summary = "手机锁屏/息屏或处于跨屏镜像中触发转发；亮屏解锁且未镜像时系统会自动跳过"
+                    )
                 }
             }
 
-            item { SmallTitle(text = "可接收设备（点击配置或修改规则）") }
+            item { SmallTitle(text = "可接收设备（点击配置或新建规则）") }
 
             if (!vaStatus.alive || (!vaStatus.hasDeviceService && remoteDevices.isEmpty())) {
                 item {
@@ -233,24 +240,34 @@ fun NotificationsTab(
                     ) {
                         remoteDevices.forEachIndexed { idx, dev ->
                             val activeRule = rules.find { it.targetId == dev.deviceId && it.status == "active" }
-                            val onlineText = buildString {
-                                append(if (dev.isOnline) "在线" else "离线")
-                                if (dev.continuityReachable) append(" · 互联可达")
-                                if (dev.mitalkOnline) append(" · MiTalk在线")
-                                append(if (dev.permissionGranted) " · 已授权" else " · 未授权")
-                                if (activeRule != null) {
-                                    append("\n已启用: ${activeRule.ruleText.ifBlank { "自定义规则" }}")
-                                }
+                            val channelLabel = when {
+                                dev.continuityReachable -> "可转发(互联可达)"
+                                dev.isOnline -> "在线(互联待就绪)"
+                                else -> "当前离线"
+                            }
+                            val mitalkLabel = if (dev.mitalkOnline) " · MiTalk在线" else ""
+                            val sourceLabel = if (dev.source.isNotBlank()) " · ${dev.source}" else ""
+                            val authLabel = if (dev.permissionGranted) " · 已授权" else " · 未授权"
+                            val ruleHint = if (activeRule != null) {
+                                "\n已配置规则 (${activeRule.ruleId}) · 点击修改"
+                            } else {
+                                "\n未配置规则 · 点击新建"
                             }
                             ArrowPreference(
                                 title = dev.name.ifBlank { dev.deviceId },
-                                summary = onlineText,
+                                summary = "$channelLabel$mitalkLabel$authLabel$sourceLabel$ruleHint",
                                 onClick = { editingDevice = dev }
                             )
                             if (idx < remoteDevices.lastIndex) {
                                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                             }
                         }
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        ArrowPreference(
+                            title = "手动添加其他目标设备",
+                            summary = "若目标设备暂未出现在发现列表，可手动输入设备 ID 配置",
+                            onClick = { showManualTargetDialog = true }
+                        )
                     }
                 }
             }
@@ -270,11 +287,6 @@ fun NotificationsTab(
                         )
                     } else {
                         rules.forEachIndexed { idx, rule ->
-                            val summary = buildString {
-                                append("状态: ${rule.status}")
-                                if (rule.ruleText.isNotBlank()) append(" · ${rule.ruleText}")
-                                append("\n规则ID: ${rule.ruleId}（点击编辑或删除）")
-                            }
                             val displaySourceName = if (
                                 vaStatus.localDeviceId.isNotBlank() &&
                                 rule.sourceId == vaStatus.localDeviceId &&
@@ -284,11 +296,29 @@ fun NotificationsTab(
                             } else {
                                 rule.sourceName.ifBlank { "本机" }
                             }
+                            val matchedTarget = deviceMap[rule.targetId]
+                            val targetState = when {
+                                matchedTarget == null -> "未在发现列表"
+                                matchedTarget.continuityReachable -> "目标在线·互联可达"
+                                matchedTarget.isOnline -> "目标在线"
+                                else -> "目标离线"
+                            }
+                            val statusText = if (rule.status == "active") "生效中" else rule.status
+                            val breakdown = PresetAppCatalog.summarizeRuleBreakdown(rule, appLabelMap)
+                            val summary = buildString {
+                                append("状态: $statusText · $targetState · ID: ${rule.ruleId}")
+                                if (breakdown.isNotBlank()) {
+                                    append("\n条件: $breakdown")
+                                }
+                                if (rule.ruleText.isNotBlank()) {
+                                    append("\n说明: ${rule.ruleText}")
+                                }
+                            }
                             ArrowPreference(
                                 title = "$displaySourceName → ${rule.targetName.ifBlank { rule.targetId }}",
                                 summary = summary,
                                 onClick = {
-                                    editingDevice = RemoteDeviceInfo(
+                                    editingDevice = matchedTarget ?: RemoteDeviceInfo(
                                         deviceId = rule.targetId,
                                         name = rule.targetName.ifBlank { rule.targetId },
                                         source = "rule",
@@ -322,19 +352,8 @@ fun NotificationsTab(
             onDeleteRule(rule)
             editingDevice = null
         },
-        onSave = { dev, mode, selectedApps, excludedApps, onlyIsland, includeSms, senderRegex, includeText, excludeText, ruleText ->
-            onUpsertRule(
-                dev,
-                mode,
-                selectedApps,
-                excludedApps,
-                onlyIsland,
-                includeSms,
-                senderRegex,
-                includeText,
-                excludeText,
-                ruleText
-            )
+        onSave = { dev, draft ->
+            onUpsertRule(dev, draft)
             editingDevice = null
         }
     )
@@ -359,6 +378,12 @@ fun NotificationsTab(
     )
 }
 
+private enum class AppPickTarget {
+    NORMAL_APPS,
+    ISLAND_APPS,
+    EXCLUDED_APPS
+}
+
 @Composable
 private fun RuleEditorDialog(
     device: RemoteDeviceInfo?,
@@ -368,15 +393,7 @@ private fun RuleEditorDialog(
     onDelete: (ForwardRuleInfo) -> Unit,
     onSave: (
         target: RemoteDeviceInfo,
-        mode: RulePresetMode,
-        selectedApps: List<String>,
-        excludedApps: List<String>,
-        onlyIsland: Boolean,
-        includeSmsVerifyCode: Boolean,
-        senderRegex: String,
-        includeTextRegex: String,
-        excludeTextRegex: String,
-        customRuleText: String
+        draft: PresetAppCatalog.RuleDraft
     ) -> Unit
 ) {
     val dev = device
@@ -385,30 +402,40 @@ private fun RuleEditorDialog(
         PresetAppCatalog.parseExistingRule(existingRule)
     }
 
-    var mode by remember(dev?.deviceId, ruleKey) {
-        mutableStateOf(parsed.mode)
-    }
-    var selectedApps by remember(dev?.deviceId, ruleKey) {
-        mutableStateOf(parsed.selectedApps)
-    }
-    var excludedApps by remember(dev?.deviceId, ruleKey) {
-        mutableStateOf(parsed.excludedApps)
-    }
-    var onlyIsland by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.onlyIsland) }
-    var includeSmsVerifyCode by remember(dev?.deviceId, ruleKey) {
-        mutableStateOf(parsed.includeSmsVerifyCode)
-    }
+    var mode by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.mode) }
+    var selectedApps by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.selectedApps) }
+    var selectedIslandApps by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.selectedIslandApps) }
+    var excludedApps by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.excludedApps) }
+    var includeSmsVerifyCode by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.includeSmsVerifyCode) }
     var senderRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.senderRegex) }
     var includeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.includeTextRegex) }
     var excludeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.excludeTextRegex) }
-    var showAppPicker by remember { mutableStateOf(false) }
-    var pickingExcluded by remember { mutableStateOf(false) }
-    val appLabelMap = remember(installedApps) {
-        buildMap {
-            putAll(PresetAppCatalog.defaultImPackages)
-            putAll(PresetAppCatalog.defaultIslandPackages)
-            put(PresetAppCatalog.SMS_PACKAGE, "短信")
-            installedApps.forEach { put(it.packageName, it.label) }
+    var customRuleText by remember(dev?.deviceId, ruleKey) { mutableStateOf("") }
+    var pickerTarget by remember(dev?.deviceId, ruleKey) { mutableStateOf<AppPickTarget?>(null) }
+    var showDeleteConfirm by remember(dev?.deviceId, ruleKey) { mutableStateOf(false) }
+
+    val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
+    val draft = PresetAppCatalog.RuleDraft(
+        mode = mode,
+        selectedApps = selectedApps,
+        selectedIslandApps = selectedIslandApps,
+        excludedApps = excludedApps,
+        includeSmsVerifyCode = includeSmsVerifyCode,
+        senderRegex = senderRegex,
+        includeTextRegex = includeTextRegex,
+        excludeTextRegex = excludeTextRegex,
+        customRuleText = customRuleText
+    )
+    val validationError = remember(draft) { PresetAppCatalog.validateRuleDraft(draft) }
+    val senderError = remember(senderRegex) { PresetAppCatalog.validateRegex(senderRegex) }
+    val includeError = remember(includeTextRegex) { PresetAppCatalog.validateRegex(includeTextRegex) }
+    val excludeError = remember(excludeTextRegex) { PresetAppCatalog.validateRegex(excludeTextRegex) }
+    val autoPreviewDesc = remember(draft, appLabelMap) {
+        PresetAppCatalog.buildAndGroupsForPreset(draft, appLabelMap).second
+    }
+    val hasSpacedKeywords = remember(senderRegex, includeTextRegex, excludeTextRegex) {
+        listOf(senderRegex, includeTextRegex, excludeTextRegex).any { text ->
+            text.isNotBlank() && Regex("[\\s,，、]").containsMatchIn(text.trim())
         }
     }
 
@@ -416,7 +443,7 @@ private fun RuleEditorDialog(
         show = dev != null,
         title = if (dev != null) "配置通知转发 → ${dev.name}" else "",
         summary = if (existingRule != null && existingRule.ruleText.isNotBlank()) {
-            "当前规则: ${existingRule.ruleText}"
+            "当前生效: ${existingRule.ruleText}"
         } else {
             "直接写入超级小爱 NotificationSubscriptionStore，实时生效"
         },
@@ -427,7 +454,7 @@ private fun RuleEditorDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(max = 460.dp),
+                    .heightIn(max = 500.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LazyColumn(
@@ -438,14 +465,6 @@ private fun RuleEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     item {
-                        if (parsed.hasMixedCustomBranches) {
-                            Text(
-                                text = "提示：原规则同时包含普通应用与仅焦点应用分组，已自动合并为所选应用；保存后将按当前「仅焦点通知」开关统一生效。",
-                                fontSize = 12.sp,
-                                color = MiuixTheme.colorScheme.primary,
-                                modifier = Modifier.padding(horizontal = 24.dp, vertical = 2.dp)
-                            )
-                        }
                         Text(
                             text = "转发范围模板",
                             fontWeight = FontWeight.SemiBold,
@@ -468,30 +487,30 @@ private fun RuleEditorDialog(
 
                     if (mode == RulePresetMode.CUSTOM_APPS) {
                         item {
-                            val selectedSummary = selectedApps
-                                .take(5)
-                                .joinToString("、") { appLabelMap[it] ?: it }
-                                .let { if (selectedApps.size > 5) "$it 等 ${selectedApps.size} 个应用" else it }
-                                .ifBlank { "点击选择已安装应用" }
+                            val selectedSummary = PresetAppCatalog
+                                .formatAppListShort(selectedApps, appLabelMap, limit = 5)
+                                .ifBlank { "点击选择要转发全部通知的应用" }
                             ArrowPreference(
-                                title = "选择要转发的应用 (${selectedApps.size} 个已选)",
+                                title = "全部通知应用 (${selectedApps.size} 个)",
                                 summary = selectedSummary,
                                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                                onClick = {
-                                    pickingExcluded = false
-                                    showAppPicker = true
-                                }
+                                onClick = { pickerTarget = AppPickTarget.NORMAL_APPS }
                             )
                         }
                         item {
-                            SwitchPreference(
-                                title = "上述应用仅转发焦点通知 (超级岛)",
-                                summary = "要求通知携带焦点标识 (isIsland=true)",
-                                checked = onlyIsland,
+                            val islandSummary = PresetAppCatalog
+                                .formatAppListShort(selectedIslandApps, appLabelMap, limit = 5)
+                                .ifBlank { "可选：额外指定仅转发超级岛焦点通知的应用" }
+                            ArrowPreference(
+                                title = "仅焦点通知应用 (${selectedIslandApps.size} 个)",
+                                summary = islandSummary,
                                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                                onCheckedChange = { onlyIsland = it }
+                                onClick = { pickerTarget = AppPickTarget.ISLAND_APPS }
                             )
                         }
+                    }
+
+                    if (mode == RulePresetMode.CUSTOM_APPS || mode == RulePresetMode.ISLAND_ONLY) {
                         item {
                             SwitchPreference(
                                 title = "附带短信验证码",
@@ -504,58 +523,129 @@ private fun RuleEditorDialog(
                     }
 
                     item {
-                        val excludedSummary = if (excludedApps.isEmpty()) {
-                            "点击选择不希望转发的应用"
-                        } else {
-                            excludedApps.take(5).joinToString("、") { appLabelMap[it] ?: it } +
-                                if (excludedApps.size > 5) " 等 ${excludedApps.size} 个" else ""
-                        }
+                        val excludedSummary = PresetAppCatalog
+                            .formatAppListShort(excludedApps, appLabelMap, limit = 5)
+                            .ifBlank { "点击选择不希望转发的应用" }
                         ArrowPreference(
                             title = "全局排除应用 (${excludedApps.size} 个)",
                             summary = excludedSummary,
                             insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
-                            onClick = {
-                                pickingExcluded = true
-                                showAppPicker = true
-                            }
+                            onClick = { pickerTarget = AppPickTarget.EXCLUDED_APPS }
                         )
                     }
 
                     item {
-                        TextField(
-                            value = senderRegex,
-                            onValueChange = { senderRegex = it },
-                            label = "仅允许发送人正则（可选，如 张三|老板）",
-                            useLabelAsPlaceholder = true,
-                            singleLine = true,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                        )
+                                .padding(horizontal = 24.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextField(
+                                value = senderRegex,
+                                onValueChange = { senderRegex = it },
+                                label = "仅允许发送人（正则或空格/逗号分隔，如 张三|老板）",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (senderError != null) {
+                                Text(
+                                    text = "正则语法错误: $senderError",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
                     }
                     item {
-                        TextField(
-                            value = includeTextRegex,
-                            onValueChange = { includeTextRegex = it },
-                            label = "必须包含关键词正则（可选，如 验证码|加急）",
-                            useLabelAsPlaceholder = true,
-                            singleLine = true,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                        )
+                                .padding(horizontal = 24.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextField(
+                                value = includeTextRegex,
+                                onValueChange = { includeTextRegex = it },
+                                label = "必须包含关键词（如 验证码|加急 或空格分隔）",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (includeError != null) {
+                                Text(
+                                    text = "正则语法错误: $includeError",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
                     }
                     item {
-                        TextField(
-                            value = excludeTextRegex,
-                            onValueChange = { excludeTextRegex = it },
-                            label = "屏蔽关键词正则（可选，如 广告|推广|营销）",
-                            useLabelAsPlaceholder = true,
-                            singleLine = true,
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 24.dp)
-                        )
+                                .padding(horizontal = 24.dp, vertical = 2.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            TextField(
+                                value = excludeTextRegex,
+                                onValueChange = { excludeTextRegex = it },
+                                label = "屏蔽关键词（如 广告|推广|营销）",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            if (excludeError != null) {
+                                Text(
+                                    text = "正则语法错误: $excludeError",
+                                    fontSize = 12.sp,
+                                    color = MiuixTheme.colorScheme.onErrorContainer
+                                )
+                            }
+                        }
+                    }
+                    if (hasSpacedKeywords) {
+                        item {
+                            TextButton(
+                                text = "将空格/逗号分隔的关键词快捷转为 | 正则",
+                                onClick = {
+                                    senderRegex = PresetAppCatalog.keywordsToRegex(senderRegex)
+                                    includeTextRegex = PresetAppCatalog.keywordsToRegex(includeTextRegex)
+                                    excludeTextRegex = PresetAppCatalog.keywordsToRegex(excludeTextRegex)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 24.dp)
+                            )
+                        }
+                    }
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            TextField(
+                                value = customRuleText,
+                                onValueChange = { customRuleText = it },
+                                label = "规则备注名（可选，留空按条件自动生成摘要）",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = validationError ?: "保存后规则描述: ${customRuleText.trim().ifBlank { autoPreviewDesc }}",
+                                fontSize = 12.sp,
+                                color = if (validationError != null) {
+                                    MiuixTheme.colorScheme.onErrorContainer
+                                } else {
+                                    MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -569,7 +659,7 @@ private fun RuleEditorDialog(
                     if (existingRule != null) {
                         TextButton(
                             text = "删除规则",
-                            onClick = { onDelete(existingRule) },
+                            onClick = { showDeleteConfirm = true },
                             modifier = Modifier.weight(1f)
                         )
                     } else {
@@ -582,30 +672,15 @@ private fun RuleEditorDialog(
                     TextButton(
                         text = "保存并生效",
                         onClick = {
-                            val (_, autoDesc) = PresetAppCatalog.buildAndGroupsForPreset(
-                                mode,
-                                selectedApps,
-                                excludedApps,
-                                onlyIsland,
-                                includeSmsVerifyCode,
-                                senderRegex,
-                                includeTextRegex,
-                                excludeTextRegex
-                            )
-                            onSave(
-                                dev,
-                                mode,
-                                selectedApps,
-                                excludedApps,
-                                onlyIsland,
-                                includeSmsVerifyCode,
-                                senderRegex,
-                                includeTextRegex,
-                                excludeTextRegex,
-                                autoDesc
-                            )
+                            if (validationError == null) {
+                                onSave(dev, draft)
+                            }
                         },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        colors = if (validationError == null) {
+                            ButtonDefaults.textButtonColorsPrimary()
+                        } else {
+                            ButtonDefaults.textButtonColors()
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -613,19 +688,67 @@ private fun RuleEditorDialog(
         }
     }
 
-    AppMultiPickerDialog(
-        show = showAppPicker,
-        title = if (pickingExcluded) "选择全局排除的应用" else "勾选允许转发通知的应用",
-        apps = installedApps,
-        initialSelected = if (pickingExcluded) excludedApps else selectedApps,
-        onDismiss = { showAppPicker = false },
-        onConfirm = { picked ->
-            if (pickingExcluded) {
-                excludedApps = picked
-            } else {
-                selectedApps = picked
+    if (existingRule != null) {
+        OverlayDialog(
+            show = showDeleteConfirm,
+            title = "确认删除转发规则？",
+            summary = "将移除「${dev?.name ?: existingRule.targetName}」的转发规则 (${existingRule.ruleId})，删除后该设备将不再收到通知转发。",
+            onDismissRequest = { showDeleteConfirm = false }
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                TextButton(
+                    text = "取消",
+                    onClick = { showDeleteConfirm = false },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "确认删除",
+                    onClick = {
+                        showDeleteConfirm = false
+                        onDelete(existingRule)
+                    },
+                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                    modifier = Modifier.weight(1f)
+                )
             }
-            showAppPicker = false
+        }
+    }
+
+    val activeTarget = pickerTarget
+    val pickerTitle = when (activeTarget) {
+        AppPickTarget.NORMAL_APPS -> "勾选转发全部通知的应用"
+        AppPickTarget.ISLAND_APPS -> "勾选仅转发焦点通知的应用"
+        AppPickTarget.EXCLUDED_APPS -> "选择全局排除的应用"
+        null -> ""
+    }
+    val initialForPicker = when (activeTarget) {
+        AppPickTarget.NORMAL_APPS -> selectedApps
+        AppPickTarget.ISLAND_APPS -> selectedIslandApps
+        AppPickTarget.EXCLUDED_APPS -> excludedApps
+        null -> emptyList()
+    }
+    AppMultiPickerDialog(
+        show = activeTarget != null,
+        title = pickerTitle,
+        apps = installedApps,
+        initialSelected = initialForPicker,
+        onDismiss = { pickerTarget = null },
+        onConfirm = { picked ->
+            when (activeTarget) {
+                AppPickTarget.NORMAL_APPS -> {
+                    selectedApps = picked
+                    val pickedSet = picked.toSet()
+                    selectedIslandApps = selectedIslandApps.filter { it !in pickedSet }
+                }
+                AppPickTarget.ISLAND_APPS -> {
+                    selectedIslandApps = picked
+                    val pickedSet = picked.toSet()
+                    selectedApps = selectedApps.filter { it !in pickedSet }
+                }
+                AppPickTarget.EXCLUDED_APPS -> excludedApps = picked
+                null -> Unit
+            }
+            pickerTarget = null
         }
     )
 }
@@ -640,27 +763,56 @@ private fun AppMultiPickerDialog(
     onConfirm: (List<String>) -> Unit
 ) {
     var query by remember(show) { mutableStateOf("") }
+    var showSystemApps by remember(show) { mutableStateOf(false) }
     var currentSelected by remember(show, initialSelected) { mutableStateOf(initialSelected.toSet()) }
+    val pinnedInitial = remember(show, initialSelected) { initialSelected.toSet() }
 
-    val filtered = remember(apps, query) {
+    val mergedApps = remember(apps, pinnedInitial) {
+        val installedSet = apps.asSequence().map { it.packageName }.toSet()
+        val missingFromDevice = pinnedInitial
+            .filter { it !in installedSet }
+            .map { pkg ->
+                val known = PresetAppCatalog.defaultImPackages[pkg]
+                    ?: PresetAppCatalog.defaultIslandPackages[pkg]
+                    ?: if (pkg == PresetAppCatalog.SMS_PACKAGE) "短信" else pkg
+                InstalledAppInfo(
+                    packageName = pkg,
+                    label = "$known [本机未安装]",
+                    isSystem = false
+                )
+            }
+        (missingFromDevice + apps).sortedWith(
+            compareByDescending<InstalledAppInfo> { it.packageName in pinnedInitial }
+                .thenByDescending { PresetAppCatalog.isPresetApp(it.packageName) }
+                .thenBy { it.isSystem }
+                .thenBy { it.label.lowercase() }
+        )
+    }
+
+    val filtered = remember(mergedApps, query, showSystemApps, currentSelected) {
         val q = query.trim().lowercase()
-        if (q.isEmpty()) apps else apps.filter {
-            it.label.lowercase().contains(q) || it.packageName.lowercase().contains(q)
+        mergedApps.filter { app ->
+            val sysVisible = showSystemApps || !app.isSystem ||
+                PresetAppCatalog.isPresetApp(app.packageName) || app.packageName in currentSelected
+            val matchQuery = q.isEmpty() ||
+                app.label.lowercase().contains(q) ||
+                app.packageName.lowercase().contains(q)
+            sysVisible && matchQuery
         }
     }
 
     OverlayDialog(
         show = show,
         title = title,
-        summary = "已勾选 ${currentSelected.size} 个应用",
+        summary = "已勾选 ${currentSelected.size} 个应用（已选置顶显示）",
         insideMargin = DpSize(0.dp, 24.dp),
         onDismissRequest = onDismiss
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 440.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .heightIn(max = 480.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TextField(
                 value = query,
@@ -672,6 +824,43 @@ private fun AppMultiPickerDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
             )
+            SwitchPreference(
+                title = "显示系统应用",
+                summary = "包含日历、时钟、邮件、笔记等系统可启动应用",
+                checked = showSystemApps,
+                insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                onCheckedChange = { showSystemApps = it }
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 24.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                TextButton(
+                    text = "清空",
+                    onClick = { currentSelected = emptySet() },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "+常用IM",
+                    onClick = {
+                        val available = apps.map { it.packageName }.toSet()
+                        val imInstalled = PresetAppCatalog.defaultImPackages.keys.filter { it in available }
+                        currentSelected = currentSelected + if (imInstalled.isNotEmpty()) imInstalled else PresetAppCatalog.defaultImPackages.keys
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "+常用焦点",
+                    onClick = {
+                        val available = apps.map { it.packageName }.toSet()
+                        val islandInstalled = PresetAppCatalog.defaultIslandPackages.keys.filter { it in available }
+                        currentSelected = currentSelected + if (islandInstalled.isNotEmpty()) islandInstalled else PresetAppCatalog.defaultIslandPackages.keys
+                    },
+                    modifier = Modifier.weight(1f)
+                )
+            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -680,8 +869,9 @@ private fun AppMultiPickerDialog(
             ) {
                 items(filtered, key = { it.packageName }) { app ->
                     val checked = app.packageName in currentSelected
+                    val sysTag = if (app.isSystem) " [系统]" else ""
                     CheckboxPreference(
-                        title = app.label,
+                        title = "${app.label}$sysTag",
                         summary = app.packageName,
                         checked = checked,
                         insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp),

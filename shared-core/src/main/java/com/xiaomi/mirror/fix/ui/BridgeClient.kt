@@ -283,11 +283,12 @@ class BridgeClient(private val context: Context) {
         val list = pm.getInstalledApplications(PackageManager.GET_META_DATA)
         list.asSequence()
             .filter { it.packageName !in PresetAppCatalog.blockedPackages }
-            .filter {
-                val isSys = (it.flags and ApplicationInfo.FLAG_SYSTEM) != 0
-                !isSys || it.packageName in PresetAppCatalog.defaultImPackages ||
-                    it.packageName in PresetAppCatalog.defaultIslandPackages ||
-                    it.packageName == PresetAppCatalog.SMS_PACKAGE
+            .distinctBy { it.packageName }
+            .filter { app ->
+                val isSys = (app.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+                val isUpdatedSys = (app.flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0
+                !isSys || isUpdatedSys || PresetAppCatalog.isPresetApp(app.packageName) ||
+                    pm.getLaunchIntentForPackage(app.packageName) != null
             }
             .map {
                 val label = try {
@@ -300,10 +301,8 @@ class BridgeClient(private val context: Context) {
             }
             .sortedWith(
                 compareByDescending<InstalledAppInfo> {
-                    it.packageName in PresetAppCatalog.defaultImPackages ||
-                        it.packageName in PresetAppCatalog.defaultIslandPackages ||
-                        it.packageName == PresetAppCatalog.SMS_PACKAGE
-                }.thenBy { it.label.lowercase() }
+                    PresetAppCatalog.isPresetApp(it.packageName)
+                }.thenBy { it.isSystem }.thenBy { it.label.lowercase() }
             )
             .toList()
     }

@@ -141,25 +141,35 @@ object PresetAppCatalog {
 
     const val SMS_PACKAGE = "com.android.mms"
 
-    data class ParsedRuleConfig(
+    fun isPresetApp(pkg: String): Boolean =
+        pkg in defaultImPackages || pkg in defaultIslandPackages || pkg == SMS_PACKAGE
+
+    fun buildAppLabelMap(installedApps: List<InstalledAppInfo>): Map<String, String> = buildMap {
+        putAll(defaultImPackages)
+        putAll(defaultIslandPackages)
+        put(SMS_PACKAGE, "短信")
+        installedApps.forEach { put(it.packageName, it.label) }
+    }
+
+    data class RuleDraft(
         val mode: RulePresetMode = RulePresetMode.DEFAULT_SMART,
         val selectedApps: List<String> = defaultImPackages.keys.toList(),
+        val selectedIslandApps: List<String> = emptyList(),
         val excludedApps: List<String> = emptyList(),
-        val onlyIsland: Boolean = false,
         val includeSmsVerifyCode: Boolean = true,
         val senderRegex: String = "",
         val includeTextRegex: String = "",
         val excludeTextRegex: String = "",
-        val hasMixedCustomBranches: Boolean = false
+        val customRuleText: String = ""
     )
 
-    fun parseExistingRule(rule: ForwardRuleInfo?): ParsedRuleConfig {
-        if (rule == null) return ParsedRuleConfig()
+    fun parseExistingRule(rule: ForwardRuleInfo?): RuleDraft {
+        if (rule == null) return RuleDraft()
 
         val excluded = linkedSetOf<String>()
-        var sender = ""
-        var includeText = ""
-        var excludeText = ""
+        val senderPatterns = linkedSetOf<String>()
+        val includeTextPatterns = linkedSetOf<String>()
+        val excludeTextPatterns = linkedSetOf<String>()
 
         val nonSmsAppBranches = mutableListOf<Pair<Set<String>, Boolean>>()
         var hasSmsVerifyBranch = false
@@ -201,14 +211,22 @@ object PresetAppCatalog {
                             }
                         }
                         "sender" -> {
-                            if (cond.op in setOf("regex", "contains", "eq") && cond.value.isNotBlank()) {
-                                sender = cond.value
+                            val v = cond.value.trim()
+                            if (v.isNotEmpty()) {
+                                when (cond.op) {
+                                    "regex" -> senderPatterns.add(v)
+                                    "contains", "eq" -> senderPatterns.add(Regex.escape(v))
+                                }
                             }
                         }
                         "text" -> {
-                            when (cond.op) {
-                                "regex", "contains" -> if (cond.value.isNotBlank()) includeText = cond.value
-                                "not_regex", "not_contains" -> if (cond.value.isNotBlank()) excludeText = cond.value
+                            val v = cond.value.trim()
+                            if (v.isNotEmpty()) {
+                                when (cond.op) {
+                                    "regex" -> includeTextPatterns.add(v)
+                                    "contains" -> includeTextPatterns.add(Regex.escape(v))
+                                    "not_regex" -> excludeTextPatterns.add(v)
+                                }
                             }
                         }
                     }
@@ -226,6 +244,10 @@ object PresetAppCatalog {
             }
         }
 
+        val sender = joinPatterns(senderPatterns)
+        val includeText = joinPatterns(includeTextPatterns)
+        val excludeText = joinPatterns(excludeTextPatterns)
+
         val imKeys = defaultImPackages.keys.toSet()
         val islandKeys = defaultIslandPackages.keys.toSet()
         val matchesDefaultSmart = hasSmsVerifyBranch &&
@@ -236,63 +258,153 @@ object PresetAppCatalog {
             }
 
         return when {
-            matchesDefaultSmart -> ParsedRuleConfig(
+            matchesDefaultSmart -> RuleDraft(
                 mode = RulePresetMode.DEFAULT_SMART,
                 selectedApps = defaultImPackages.keys.toList(),
+                selectedIslandApps = emptyList(),
                 excludedApps = excluded.toList(),
-                onlyIsland = false,
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
                 excludeTextRegex = excludeText
             )
             nonSmsAppBranches.isNotEmpty() -> {
-                val allApps = nonSmsAppBranches.flatMap { it.first }.distinct()
-                val allIsland = nonSmsAppBranches.all { it.second }
-                val anyIsland = nonSmsAppBranches.any { it.second }
-                ParsedRuleConfig(
+                val normalApps = nonSmsAppBranches.filter { !it.second }.flatMap { it.first }.distinct()
+                val normalSet = normalApps.toSet()
+                val islandOnlyApps = nonSmsAppBranches
+                    .filter { it.second }
+                    .flatMap { it.first }
+                    .distinct()
+                    .filter { it !in normalSet }
+                RuleDraft(
                     mode = RulePresetMode.CUSTOM_APPS,
-                    selectedApps = allApps,
+                    selectedApps = normalApps,
+                    selectedIslandApps = islandOnlyApps,
                     excludedApps = excluded.toList(),
-                    onlyIsland = allIsland,
                     includeSmsVerifyCode = hasSmsVerifyBranch,
                     senderRegex = sender,
                     includeTextRegex = includeText,
-                    excludeTextRegex = excludeText,
-                    hasMixedCustomBranches = anyIsland && !allIsland
+                    excludeTextRegex = excludeText
                 )
             }
-            hasGlobalIslandBranch -> ParsedRuleConfig(
+            hasGlobalIslandBranch -> RuleDraft(
                 mode = RulePresetMode.ISLAND_ONLY,
                 selectedApps = defaultImPackages.keys.toList(),
+                selectedIslandApps = emptyList(),
                 excludedApps = excluded.toList(),
-                onlyIsland = false,
                 includeSmsVerifyCode = hasSmsVerifyBranch,
                 senderRegex = sender,
                 includeTextRegex = includeText,
                 excludeTextRegex = excludeText
             )
-            hasSmsVerifyBranch -> ParsedRuleConfig(
+            hasSmsVerifyBranch -> RuleDraft(
                 mode = RulePresetMode.VERIFY_CODE_ONLY,
                 selectedApps = defaultImPackages.keys.toList(),
+                selectedIslandApps = emptyList(),
                 excludedApps = excluded.toList(),
-                onlyIsland = false,
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
                 excludeTextRegex = excludeText
             )
-            else -> ParsedRuleConfig(
+            else -> RuleDraft(
                 mode = RulePresetMode.ALL_NOTIFICATIONS,
                 selectedApps = defaultImPackages.keys.toList(),
+                selectedIslandApps = emptyList(),
                 excludedApps = excluded.toList(),
-                onlyIsland = false,
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
                 excludeTextRegex = excludeText
             )
         }
+    }
+
+    private fun joinPatterns(patterns: Set<String>): String = when (patterns.size) {
+        0 -> ""
+        1 -> patterns.first()
+        else -> patterns.joinToString("|") { "(?:$it)" }
+    }
+
+    fun validateRegex(pattern: String): String? {
+        val trimmed = pattern.trim()
+        if (trimmed.isEmpty()) return null
+        return try {
+            Regex(trimmed)
+            null
+        } catch (t: Throwable) {
+            t.message?.lineSequence()?.firstOrNull()?.take(80) ?: "正则表达式语法错误"
+        }
+    }
+
+    fun keywordsToRegex(raw: String): String {
+        val tokens = raw.trim()
+            .split(Regex("[\\s,，、]+"))
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        return if (tokens.isEmpty()) "" else tokens.joinToString("|")
+    }
+
+    fun validateRuleDraft(draft: RuleDraft): String? {
+        if (draft.mode == RulePresetMode.CUSTOM_APPS) {
+            val validNormal = draft.selectedApps.any { it.isNotBlank() && it !in blockedPackages }
+            val validIsland = draft.selectedIslandApps.any { it.isNotBlank() && it !in blockedPackages }
+            if (!validNormal && !validIsland && !draft.includeSmsVerifyCode) {
+                return "自定义模式下请至少勾选 1 个应用或开启短信验证码（若想停用请删除规则）"
+            }
+        }
+        validateRegex(draft.senderRegex)?.let { return "发送人正则有误: $it" }
+        validateRegex(draft.includeTextRegex)?.let { return "包含关键词正则有误: $it" }
+        validateRegex(draft.excludeTextRegex)?.let { return "屏蔽关键词正则有误: $it" }
+        return null
+    }
+
+    fun formatAppListShort(
+        pkgs: List<String>,
+        appLabelMap: Map<String, String>,
+        limit: Int = 3
+    ): String {
+        if (pkgs.isEmpty()) return ""
+        val head = pkgs.take(limit).joinToString("、") { appLabelMap[it] ?: it }
+        return if (pkgs.size > limit) "$head 等${pkgs.size}个" else head
+    }
+
+    fun summarizeRuleBreakdown(
+        rule: ForwardRuleInfo,
+        appLabelMap: Map<String, String>
+    ): String {
+        val parsed = parseExistingRule(rule)
+        val parts = mutableListOf<String>()
+        when (parsed.mode) {
+            RulePresetMode.DEFAULT_SMART -> parts.add("默认重要消息(IM+焦点+验证码)")
+            RulePresetMode.CUSTOM_APPS -> {
+                if (parsed.selectedApps.isNotEmpty()) {
+                    parts.add("全部通知(${formatAppListShort(parsed.selectedApps, appLabelMap)})")
+                }
+                if (parsed.selectedIslandApps.isNotEmpty()) {
+                    parts.add("仅焦点(${formatAppListShort(parsed.selectedIslandApps, appLabelMap)})")
+                }
+                if (parsed.includeSmsVerifyCode) {
+                    parts.add("短信验证码")
+                }
+            }
+            RulePresetMode.ISLAND_ONLY -> {
+                parts.add("全部超级岛焦点通知")
+                if (parsed.includeSmsVerifyCode) parts.add("短信验证码")
+            }
+            RulePresetMode.VERIFY_CODE_ONLY -> parts.add("仅短信验证码")
+            RulePresetMode.ALL_NOTIFICATIONS -> parts.add("全部应用通知")
+        }
+        if (parsed.excludedApps.isNotEmpty()) {
+            parts.add("排除 ${parsed.excludedApps.size} 个应用")
+        }
+        val filtersCount = listOf(parsed.senderRegex, parsed.includeTextRegex, parsed.excludeTextRegex)
+            .count { it.isNotBlank() }
+        if (filtersCount > 0) {
+            parts.add("${filtersCount}项关键词/发送人过滤")
+        }
+        return parts.joinToString(" · ")
     }
 
     private fun parsePackageArray(raw: String, out: MutableSet<String>) {
@@ -322,19 +434,13 @@ object PresetAppCatalog {
     )
 
     fun buildAndGroupsForPreset(
-        mode: RulePresetMode,
-        selectedApps: List<String>,
-        excludedApps: List<String>,
-        onlyIslandForCustom: Boolean,
-        includeSmsVerifyCode: Boolean,
-        senderRegex: String,
-        includeTextRegex: String,
-        excludeTextRegex: String
+        draft: RuleDraft,
+        appLabelMap: Map<String, String> = emptyMap()
     ): Pair<JSONArray, String> {
         val groups = JSONArray()
         val summaryParts = mutableListOf<String>()
 
-        when (mode) {
+        when (draft.mode) {
             RulePresetMode.DEFAULT_SMART -> {
                 val branches = JSONArray()
                 branches.put(JSONArray().put(cond("app", "in", JSONArray(defaultImPackages.keys.toList()).toString())))
@@ -354,31 +460,51 @@ object PresetAppCatalog {
 
             RulePresetMode.CUSTOM_APPS -> {
                 val branches = JSONArray()
-                val cleaned = selectedApps.filter { it.isNotBlank() && it !in blockedPackages }.distinct()
-                if (cleaned.isNotEmpty()) {
-                    val branch = JSONArray().put(cond("app", "in", JSONArray(cleaned).toString()))
-                    if (onlyIslandForCustom) {
-                        branch.put(cond("isIsland", "is", "true"))
-                    }
-                    branches.put(branch)
+                val cleanedNormal = draft.selectedApps
+                    .filter { it.isNotBlank() && it !in blockedPackages }
+                    .distinct()
+                val normalSet = cleanedNormal.toSet()
+                val cleanedIsland = draft.selectedIslandApps
+                    .filter { it.isNotBlank() && it !in blockedPackages && it !in normalSet }
+                    .distinct()
+
+                if (cleanedNormal.isNotEmpty()) {
+                    branches.put(JSONArray().put(cond("app", "in", JSONArray(cleanedNormal).toString())))
+                    summaryParts.add("全部通知(${formatAppListShort(cleanedNormal, appLabelMap)})")
                 }
-                if (includeSmsVerifyCode && SMS_PACKAGE !in cleaned) {
+                if (cleanedIsland.isNotEmpty()) {
+                    val islandBranch = JSONArray()
+                        .put(cond("app", "in", JSONArray(cleanedIsland).toString()))
+                        .put(cond("isIsland", "is", "true"))
+                    branches.put(islandBranch)
+                    summaryParts.add("仅焦点(${formatAppListShort(cleanedIsland, appLabelMap)})")
+                }
+                if (draft.includeSmsVerifyCode && SMS_PACKAGE !in normalSet) {
                     branches.put(
                         JSONArray()
                             .put(cond("app", "in", JSONArray(listOf(SMS_PACKAGE)).toString()))
                             .put(cond("isVerifyCode", "is", "true"))
                     )
+                    summaryParts.add("短信验证码")
                 }
                 if (branches.length() > 0) {
                     groups.put(JSONObject().put("branches", branches))
                 }
-                summaryParts.add("指定 ${cleaned.size} 个应用" + if (onlyIslandForCustom) "(仅焦点)" else "")
             }
 
             RulePresetMode.ISLAND_ONLY -> {
-                val branch = JSONArray().put(cond("isIsland", "is", "true"))
-                groups.put(JSONObject().put("branches", JSONArray().put(branch)))
+                val branches = JSONArray()
+                branches.put(JSONArray().put(cond("isIsland", "is", "true")))
                 summaryParts.add("仅焦点通知")
+                if (draft.includeSmsVerifyCode) {
+                    branches.put(
+                        JSONArray()
+                            .put(cond("app", "in", JSONArray(listOf(SMS_PACKAGE)).toString()))
+                            .put(cond("isVerifyCode", "is", "true"))
+                    )
+                    summaryParts.add("短信验证码")
+                }
+                groups.put(JSONObject().put("branches", branches))
             }
 
             RulePresetMode.VERIFY_CODE_ONLY -> {
@@ -394,22 +520,22 @@ object PresetAppCatalog {
             }
         }
 
-        val cleanedExclude = excludedApps.filter { it.isNotBlank() }.distinct()
+        val cleanedExclude = draft.excludedApps.filter { it.isNotBlank() }.distinct()
         if (cleanedExclude.isNotEmpty()) {
             groups.put(singleCondGroup("app", "not_in", JSONArray(cleanedExclude).toString()))
             summaryParts.add("排除 ${cleanedExclude.size} 个应用")
         }
-        if (senderRegex.isNotBlank()) {
-            groups.put(singleCondGroup("sender", "regex", senderRegex.trim()))
-            summaryParts.add("发送人匹配:${senderRegex.trim()}")
+        if (draft.senderRegex.isNotBlank()) {
+            groups.put(singleCondGroup("sender", "regex", draft.senderRegex.trim()))
+            summaryParts.add("发送人匹配:${draft.senderRegex.trim()}")
         }
-        if (includeTextRegex.isNotBlank()) {
-            groups.put(singleCondGroup("text", "regex", includeTextRegex.trim()))
-            summaryParts.add("包含:${includeTextRegex.trim()}")
+        if (draft.includeTextRegex.isNotBlank()) {
+            groups.put(singleCondGroup("text", "regex", draft.includeTextRegex.trim()))
+            summaryParts.add("包含:${draft.includeTextRegex.trim()}")
         }
-        if (excludeTextRegex.isNotBlank()) {
-            groups.put(singleCondGroup("text", "not_regex", excludeTextRegex.trim()))
-            summaryParts.add("屏蔽:${excludeTextRegex.trim()}")
+        if (draft.excludeTextRegex.isNotBlank()) {
+            groups.put(singleCondGroup("text", "not_regex", draft.excludeTextRegex.trim()))
+            summaryParts.add("屏蔽:${draft.excludeTextRegex.trim()}")
         }
 
         return Pair(groups, summaryParts.joinToString(" · "))

@@ -245,25 +245,17 @@ private fun ControlCenterApp(
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
-                    onUpsertRule = { target, mode, selectedApps, excludedApps, onlyIsland, includeSms, senderRegex, includeText, excludeText, ruleText ->
+                    onUpsertRule = { target, draft ->
                         scope.launch {
-                            val (groups, desc) = PresetAppCatalog.buildAndGroupsForPreset(
-                                mode = mode,
-                                selectedApps = selectedApps,
-                                excludedApps = excludedApps,
-                                onlyIslandForCustom = onlyIsland,
-                                includeSmsVerifyCode = includeSms,
-                                senderRegex = senderRegex,
-                                includeTextRegex = includeText,
-                                excludeTextRegex = excludeText
-                            )
+                            val appLabels = PresetAppCatalog.buildAppLabelMap(installedApps)
+                            val (groups, desc) = PresetAppCatalog.buildAndGroupsForPreset(draft, appLabels)
                             val payload = JSONObject().apply {
                                 put("sourceDeviceId", vaStatus.localDeviceId)
                                 put("sourceDeviceName", vaStatus.localDeviceName)
                                 put("targetDeviceId", target.deviceId)
                                 put("targetDeviceName", target.name)
                                 put("andGroups", groups)
-                                put("ruleText", ruleText.ifBlank { desc })
+                                put("ruleText", draft.customRuleText.trim().ifBlank { desc })
                             }
                             val res = client.callVoiceAssist("upsert_rule", payload)
                             busyMessage = if (res.ok) {
