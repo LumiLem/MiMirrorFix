@@ -311,6 +311,11 @@ private fun ControlCenterApp(
                     isRefreshing = isRefreshing,
                     milinkStatus = milinkStatus,
                     busyMessage = busyMessage,
+                    milinkDeleteEnabled = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE),
+                    onToggleMilinkDelete = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, enabled)
+                    },
                     onRefresh = { refreshAll() },
                     onToggleConnectivity = { key, newVal, forceSecure ->
                         scope.launch {

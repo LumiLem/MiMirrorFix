@@ -55,6 +55,8 @@ fun InterconnectTab(
     isRefreshing: Boolean,
     milinkStatus: MilinkStatusSnapshot,
     busyMessage: String?,
+    milinkDeleteEnabled: Boolean,
+    onToggleMilinkDelete: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onToggleConnectivity: (key: String, newValue: Boolean, forceSecure: Boolean) -> Unit,
     onToggleCast: (key: String, newValue: Boolean) -> Unit,
@@ -130,6 +132,12 @@ fun InterconnectTab(
                         summary = "当机型隐藏或 Handler 拦截某开关时自动同步写入真实 Settings.Secure 键与广播",
                         checked = forceSecureMode,
                         onCheckedChange = { forceSecureMode = it }
+                    )
+                    SwitchPreference(
+                        title = "长按已允许设备快捷删除",
+                        summary = "在系统「设置 > 设备互联」设备列表中长按设备项，弹出确认框并移除设备",
+                        checked = milinkDeleteEnabled,
+                        onCheckedChange = onToggleMilinkDelete
                     )
                     ArrowPreference(
                         title = "打开系统「设置 > 设备互联」页面",

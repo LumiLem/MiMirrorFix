@@ -25,7 +25,6 @@ public final class FeatureConfig {
     public static final String KEY_INJECT_MILINK_SETTINGS = "inject_milink_settings_entry";
 
     // 超级小爱 (com.miui.voiceassist)
-    public static final String KEY_ENABLE_VOICEASSIST_BRIDGE = "enable_voiceassist_bridge";
     public static final String KEY_BYPASS_VA_LOCKSCREEN = "bypass_va_lockscreen_restriction";
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
 
@@ -37,7 +36,6 @@ public final class FeatureConfig {
             KEY_FIX_SYSTEM_SERVER_TASK,
             KEY_FIX_MILINK_DELETE_DEVICE,
             KEY_INJECT_MILINK_SETTINGS,
-            KEY_ENABLE_VOICEASSIST_BRIDGE,
             KEY_BYPASS_VA_LOCKSCREEN,
             KEY_FORWARD_FOCUS_ISLAND
     };

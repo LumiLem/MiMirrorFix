@@ -208,45 +208,6 @@ fun ModuleTab(
                 }
             }
 
-            item { SmallTitle(text = "设备互联与超级小爱模块增强") }
-
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    SwitchPreference(
-                        title = "修复设备互联删除弹窗空白 / 长按快捷删除",
-                        summary = "在系统「设置 > 设备互联」长按已允许设备弹出原生删除确认框（适配 HyperOS 4）",
-                        checked = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE] ?: true,
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, it) }
-                    )
-                    SwitchPreference(
-                        title = "在「设置 > 设备互联」注入控制台入口",
-                        summary = "在设备互联及通知设置页面底部显示快捷入口，重新打开设置页即刻生效",
-                        checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS] ?: true,
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, it) }
-                    )
-                    SwitchPreference(
-                        title = "启用超级小爱跨设备通知控制桥接",
-                        summary = "允许本控制台读写超级小爱转发规则库与在线设备状态",
-                        checked = featureStates[FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE] ?: true,
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_ENABLE_VOICEASSIST_BRIDGE, it) }
-                    )
-                    SwitchPreference(
-                        title = "去除超级小爱「仅锁屏转发」限制",
-                        summary = "开启后手机亮屏解锁状态下也会按规则转发通知（即时同步生效）",
-                        checked = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
-                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, it) }
-                    )
-                    SwitchPreference(
-                        title = "跨端同步超级岛 / 焦点通知样式",
-                        summary = "原通知为超级岛/焦点通知时，在目标设备还原其超级岛样式（需收发双端安装模块）",
-                        checked = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
-                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND),
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, it) }
-                    )
-                }
-            }
-
             item { SmallTitle(text = "静态作用域与强行停止重启（点击可跳转应用详情）") }
 
             item {
@@ -302,8 +263,14 @@ fun ModuleTab(
                         }
                     )
                     SwitchPreference(
+                        title = "在「设置 > 设备互联」注入控制台入口",
+                        summary = "在设备互联主页面与同步本机通知页显示直达本控制台的入口，重新打开设置页生效",
+                        checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS] ?: true,
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, it) }
+                    )
+                    SwitchPreference(
                         title = "在桌面显示应用图标",
-                        summary = "隐藏后仍可从 LSPosed 模块设置或「设置 > 设备互联 > 跨设备通知与互联控制台」打开",
+                        summary = "隐藏后仍可从 LSPosed 模块设置或「设置 > 设备互联 > 更多设备互联设置」打开",
                         checked = launcherVisible,
                         onCheckedChange = onToggleLauncherIcon
                     )
