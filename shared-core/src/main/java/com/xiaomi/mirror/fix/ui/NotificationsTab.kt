@@ -1613,7 +1613,7 @@ private fun NativeSubscriptionEditorDialog(
         }
     }
 
-    AppPickerDialog(
+    AppMultiPickerDialog(
         show = showAppPicker,
         title = "选择要从「$devName」订阅的应用",
         apps = if (nativeAllAppsEnabled) {
