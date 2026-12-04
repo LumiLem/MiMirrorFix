@@ -269,7 +269,6 @@ fun NotificationsTab(
                     onToggleUnlockPadNativeNotify = onToggleUnlockPadNativeNotify,
                     onTogglePadReceiveState = onTogglePadReceiveState,
                     onGrantNativeNls = onGrantNativeNls,
-                    onOpenNlsSettings = onOpenNlsSettings,
                     onToggleNativeBypassLockScreen = onToggleNativeBypassLockScreen,
                     onToggleNativeAllApps = onToggleNativeAllApps,
                     onToggleNativeBidirectional = onToggleNativeBidirectional,
@@ -386,7 +385,6 @@ private fun LazyListScope.nativeNotifySection(
     onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
     onTogglePadReceiveState: (Boolean) -> Unit,
     onGrantNativeNls: () -> Unit,
-    onOpenNlsSettings: () -> Unit,
     onToggleNativeBypassLockScreen: (Boolean) -> Unit,
     onToggleNativeAllApps: (Boolean) -> Unit,
     onToggleNativeBidirectional: (Boolean) -> Unit,
@@ -604,22 +602,17 @@ private fun LazyListScope.nativeNotifySection(
             BasicComponent(
                 title = "发送端通知监听权",
                 summary = if (nativeNotifyState.nlsEnabled) {
-                    "已授权：NotifTransListenerService 可向外转发本机通知"
+                    "系统已预授权：设备互联自带系统级监听权，无需在设置页手动开启"
                 } else {
-                    "未授权：无法捕获并向外发送本机通知"
+                    "未检测到监听权：设备互联由系统预授权（手动列表通常不显示），异常时可尝试自动修复"
                 }
             )
 
             if (nativeNotifyState.alive && !nativeNotifyState.nlsEnabled) {
                 ArrowPreference(
-                    title = "一键授予通知监听权",
-                    summary = "自动启用 NotifTransListenerService 并重绑监听",
+                    title = "尝试自动修复监听权限",
+                    summary = "启用 NotifTransListenerService 并刷新系统授权",
                     onClick = onGrantNativeNls
-                )
-                ArrowPreference(
-                    title = "前往系统通知使用权设置页",
-                    summary = "若系统限制自动授权，可手动勾选「设备互联」",
-                    onClick = onOpenNlsSettings
                 )
             }
 

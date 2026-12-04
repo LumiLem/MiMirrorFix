@@ -1056,12 +1056,23 @@ public final class MilinkNotificationHelper {
     }
 
     private static boolean isNlsListenerEnabled(Context context) {
+        if (context == null) return false;
+        try {
+            NotificationManager nm = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                ComponentName cn = new ComponentName(context.getPackageName(), CLS_NOTIF_TRANS_LISTENER_SERVICE);
+                Method isGranted = nm.getClass().getMethod("isNotificationListenerAccessGranted", ComponentName.class);
+                if (Boolean.TRUE.equals(isGranted.invoke(nm, cn))) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
         try {
             String enabled = Settings.Secure.getString(
                     context.getContentResolver(), "enabled_notification_listeners");
-            if (enabled == null) return false;
-            return enabled.contains("com.milink.service/com.xiaomi.dist.notification.listener.NotifTransListenerService")
-                    || enabled.contains("com.xiaomi.dist.notification.listener.NotifTransListenerService");
+            return enabled != null && (enabled.contains(CLS_NOTIF_TRANS_LISTENER_SERVICE)
+                    || enabled.contains(context.getPackageName() + "/" + CLS_NOTIF_TRANS_LISTENER_SERVICE));
         } catch (Throwable ignored) {
             return false;
         }
