@@ -47,6 +47,22 @@ import top.yukonga.miuix.kmp.theme.ThemeController
 
 class MainActivity : ComponentActivity() {
 
+    private var resumeTick by mutableStateOf(0)
+    private var hasPaused = false
+
+    override fun onPause() {
+        super.onPause()
+        hasPaused = true
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (hasPaused) {
+            hasPaused = false
+            resumeTick += 1
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -89,6 +105,7 @@ class MainActivity : ComponentActivity() {
                     client = client,
                     modulePackageName = packageName,
                     initialTab = initialTab.coerceIn(0, 2),
+                    resumeTick = resumeTick,
                     colorSchemeMode = colorSchemeMode,
                     onChangeColorSchemeMode = { mode ->
                         colorSchemeMode = mode
@@ -110,6 +127,7 @@ private fun ControlCenterApp(
     client: BridgeClient,
     modulePackageName: String,
     initialTab: Int,
+    resumeTick: Int,
     colorSchemeMode: ColorSchemeMode,
     onChangeColorSchemeMode: (ColorSchemeMode) -> Unit,
     solutionMode: NotificationSolutionMode,
@@ -199,6 +217,11 @@ private fun ControlCenterApp(
 
     LaunchedEffect(Unit) {
         refreshAll()
+    }
+    LaunchedEffect(resumeTick) {
+        if (resumeTick > 0) {
+            refreshAll()
+        }
     }
 
     val pageTitle = when (pagerState.currentPage) {

@@ -173,6 +173,7 @@ public final class MilinkNotificationHelper {
             return size() > 64;
         }
     };
+    private static final ThreadLocal<Boolean> FORCE_WLAN_OVERRIDE = new ThreadLocal<>();
 
     private MilinkNotificationHelper() {
     }
@@ -418,8 +419,18 @@ public final class MilinkNotificationHelper {
                         }
                     }
                 }
-                server.getClass().getMethod("publish", String.class, entityCls)
-                        .invoke(server, targetDeviceId, entity);
+                boolean forceWlan = CLASS_MMF_APP_CATALOG.equals(className);
+                if (forceWlan) {
+                    FORCE_WLAN_OVERRIDE.set(Boolean.TRUE);
+                }
+                try {
+                    server.getClass().getMethod("publish", String.class, entityCls)
+                            .invoke(server, targetDeviceId, entity);
+                } finally {
+                    if (forceWlan) {
+                        FORCE_WLAN_OVERRIDE.remove();
+                    }
+                }
                 return true;
             } catch (Throwable ignored) {
             }
@@ -964,6 +975,9 @@ public final class MilinkNotificationHelper {
      * - 手机端：开启跨形态支持后，放行 PAD (2) 以兼容向平板近场推送。
      */
     public static boolean shouldOverrideNearbyWlanSupported(int deviceType) {
+        if (Boolean.TRUE.equals(FORCE_WLAN_OVERRIDE.get())) {
+            return deviceType == 1 || deviceType == 2;
+        }
         if (!isNativeNotifyUnlockedForCurrentDevice()
                 || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
             return false;

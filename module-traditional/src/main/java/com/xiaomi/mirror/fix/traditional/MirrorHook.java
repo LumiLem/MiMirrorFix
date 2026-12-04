@@ -51,6 +51,19 @@ public class MirrorHook {
                                 }
                             }
                         }
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            String method = (String) param.args[0];
+                            Bundle override = MirrorBridgeHandler.handleAfterProviderCall(
+                                    (ContentProvider) param.thisObject,
+                                    method,
+                                    (Bundle) param.args[2],
+                                    (Bundle) param.getResult()
+                            );
+                            if (override != null) {
+                                param.setResult(override);
+                            }
+                        }
                     }
             );
             XposedBridge.log(TAG + "Hooked ContentProvider.call bridge in com.xiaomi.mirror");
@@ -121,7 +134,8 @@ public class MirrorHook {
             }
         }
 
-        // 双重保险：拦截 ToSetPasswordDialog 的创建与展示 (新版 q4.n / 旧版 m4.m)
+        // 双重保险：拦截 ToSetPasswordDialog 的创建与展示 (18.06+ E4.n / 18.03+ q4.n / 旧版 m4.m)
+        hookToSetPasswordDialog(cl, "E4.n");
         hookToSetPasswordDialog(cl, "q4.n");
         hookToSetPasswordDialog(cl, "m4.m");
     }
@@ -157,14 +171,28 @@ public class MirrorHook {
      * 新版 (18.03+) 为 s4.t0.P()；旧版为 o4.u0.O()。
      */
     private static void hookTransitionReadyState(ClassLoader cl) {
-        // 新版 SystemUtils: s4.t0.P()
+        String[][] variants = new String[][]{
+            {"G4.x0", "M", "P"}, // 18.06+
+            {"s4.t0", "M", "P"}, // 18.03+
+            {"o4.u0", "L", "O"}, // 旧版
+        };
+        for (String[] v : variants) {
+            if (tryHookTransitionReadyVariant(cl, v[0], v[1], v[2])) {
+                return;
+            }
+        }
+        XposedBridge.log(TAG + "Failed to hook getTransitionReadyState: no matching SystemUtils variant");
+    }
+
+    private static boolean tryHookTransitionReadyVariant(
+            ClassLoader cl, String clsName, String topMethod, String readyMethod) {
         try {
-            Class<?> cls = cl.loadClass("s4.t0");
-            cls.getDeclaredMethod("M", int.class);
-            Method pMethod = cls.getDeclaredMethod("P");
-            if (Modifier.isStatic(pMethod.getModifiers()) && pMethod.getReturnType() == boolean.class) {
-                pMethod.setAccessible(true);
-                XposedBridge.hookMethod(pMethod, new XC_MethodHook() {
+            Class<?> cls = cl.loadClass(clsName);
+            cls.getDeclaredMethod(topMethod, int.class);
+            Method method = cls.getDeclaredMethod(readyMethod);
+            if (Modifier.isStatic(method.getModifiers()) && method.getReturnType() == boolean.class) {
+                method.setAccessible(true);
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true)) {
@@ -172,115 +200,72 @@ public class MirrorHook {
                         }
                     }
                 });
-                XposedBridge.log(TAG + "Hooked s4.t0.P() -> true");
-                return;
+                XposedBridge.log(TAG + "Hooked " + clsName + "." + readyMethod + "() -> true");
+                return true;
             }
         } catch (Throwable ignored) {}
-
-        // 旧版 SystemUtils: o4.u0.O()
-        try {
-            Class<?> cls = cl.loadClass("o4.u0");
-            cls.getDeclaredMethod("L", int.class);
-            Method oMethod = cls.getDeclaredMethod("O");
-            if (Modifier.isStatic(oMethod.getModifiers()) && oMethod.getReturnType() == boolean.class) {
-                oMethod.setAccessible(true);
-                XposedBridge.hookMethod(oMethod, new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true)) {
-                            param.setResult(true);
-                        }
-                    }
-                });
-                XposedBridge.log(TAG + "Hooked o4.u0.O() -> true");
-                return;
-            }
-        } catch (Throwable t) {
-            XposedBridge.log(TAG + "Failed to hook getTransitionReadyState: " + t.getMessage());
-        }
+        return false;
     }
 
     /**
      * 3. 解决“openAppScreen fail, is not SupportSubScreen”导致跨屏从小窗连接后消失的问题
-     * 新版 (18.03+) 为 Z3.c.p() 与 b4.d；旧版为 W3.c.o() 与 Y3.d。
+     * 18.06+ 为 n4.c.p() & p4.d；18.03+ 为 Z3.c.p() & b4.d；旧版为 W3.c.o() & Y3.d。
      */
     private static void hookSupportSubScreen(ClassLoader cl) {
-        boolean hookedNew = false;
+        String[][] variants = new String[][]{
+            {"n4.c", "p4.d", "p"}, // 18.06+
+            {"Z3.c", "b4.d", "p"}, // 18.03+
+            {"W3.c", "Y3.d", "o"}, // 旧版
+        };
+        for (String[] v : variants) {
+            if (tryHookSupportSubScreenVariant(cl, v[0], v[1], v[2])) {
+                return;
+            }
+        }
+        XposedBridge.log(TAG + "Failed to hook SupportSubScreen: no matching variant");
+    }
 
+    private static boolean tryHookSupportSubScreenVariant(
+            ClassLoader cl, String flagClsName, String listClsName, String flagMethodName) {
         try {
-            Class<?> z3c = cl.loadClass("Z3.c");
-            Class<?> b4d = cl.loadClass("b4.d");
-            Method iMethod = b4d.getDeclaredMethod("i", String.class);
-            Method mMethod = b4d.getDeclaredMethod("m", Context.class);
-            Method pMethod = z3c.getDeclaredMethod("p");
-            if (Modifier.isStatic(pMethod.getModifiers()) && pMethod.getReturnType() == boolean.class
-                    && Modifier.isStatic(iMethod.getModifiers()) && iMethod.getReturnType() == boolean.class
-                    && Modifier.isStatic(mMethod.getModifiers())) {
-                pMethod.setAccessible(true);
-                XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
-                    @Override
-                    protected void beforeHookedMethod(MethodHookParam param) {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
-                            param.setResult(true);
-                        }
-                    }
-                };
-                XposedBridge.hookMethod(pMethod, subScreenTrueHook);
-                XposedBridge.log(TAG + "Hooked Z3.c.p() -> true (enable all apps subscreen)");
-
-                for (Method m : b4d.getDeclaredMethods()) {
-                    if (Modifier.isStatic(m.getModifiers())
-                            && m.getReturnType() == boolean.class
-                            && m.getParameterTypes().length == 1
-                            && m.getParameterTypes()[0] == String.class) {
-                        m.setAccessible(true);
-                        XposedBridge.hookMethod(m, subScreenTrueHook);
-                        XposedBridge.log(TAG + "Hooked b4.d." + m.getName() + "(String) -> true");
+            Class<?> listCls = cl.loadClass(listClsName);
+            Method iMethod = listCls.getDeclaredMethod("i", String.class);
+            Method mMethod = listCls.getDeclaredMethod("m", Context.class);
+            if (!Modifier.isStatic(iMethod.getModifiers()) || iMethod.getReturnType() != boolean.class
+                    || !Modifier.isStatic(mMethod.getModifiers())) {
+                return false;
+            }
+            XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
+                        param.setResult(true);
                     }
                 }
-                hookedNew = true;
-            }
-        } catch (Throwable ignored) {}
-
-        if (!hookedNew) {
+            };
             try {
-                Class<?> y3d = cl.loadClass("Y3.d");
-                Method iMethod = y3d.getDeclaredMethod("i", String.class);
-                Method mMethod = y3d.getDeclaredMethod("m", Context.class);
-                if (Modifier.isStatic(iMethod.getModifiers()) && iMethod.getReturnType() == boolean.class
-                        && Modifier.isStatic(mMethod.getModifiers())) {
-                    XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
-                        @Override
-                        protected void beforeHookedMethod(MethodHookParam param) {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
-                                param.setResult(true);
-                            }
-                        }
-                    };
-                    try {
-                        Class<?> w3c = cl.loadClass("W3.c");
-                        Method oMethod = XposedHelpers.findMethodExactIfExists(w3c, "o");
-                        if (oMethod != null && oMethod.getReturnType() == boolean.class) {
-                            XposedBridge.hookMethod(oMethod, subScreenTrueHook);
-                            XposedBridge.log(TAG + "Hooked W3.c.o() -> true (enable all apps subscreen)");
-                        }
-                    } catch (Throwable t) {
-                        XposedBridge.log(TAG + "Failed to hook W3.c.o: " + t.getMessage());
-                    }
-
-                    for (Method m : y3d.getDeclaredMethods()) {
-                        if (Modifier.isStatic(m.getModifiers())
-                                && m.getReturnType() == boolean.class
-                                && m.getParameterTypes().length == 1
-                                && m.getParameterTypes()[0] == String.class) {
-                            XposedBridge.hookMethod(m, subScreenTrueHook);
-                            XposedBridge.log(TAG + "Hooked Y3.d." + m.getName() + "(String) -> true");
-                        }
-                    }
+                Class<?> flagCls = cl.loadClass(flagClsName);
+                Method flagMethod = flagCls.getDeclaredMethod(flagMethodName);
+                if (Modifier.isStatic(flagMethod.getModifiers()) && flagMethod.getReturnType() == boolean.class) {
+                    flagMethod.setAccessible(true);
+                    XposedBridge.hookMethod(flagMethod, subScreenTrueHook);
+                    XposedBridge.log(TAG + "Hooked " + flagClsName + "." + flagMethodName + "() -> true (enable all apps subscreen)");
                 }
-            } catch (Throwable t) {
-                XposedBridge.log(TAG + "Failed to hook Y3.d: " + t.getMessage());
+            } catch (Throwable ignored) {}
+
+            for (Method m : listCls.getDeclaredMethods()) {
+                if (Modifier.isStatic(m.getModifiers())
+                        && m.getReturnType() == boolean.class
+                        && m.getParameterTypes().length == 1
+                        && m.getParameterTypes()[0] == String.class) {
+                    m.setAccessible(true);
+                    XposedBridge.hookMethod(m, subScreenTrueHook);
+                    XposedBridge.log(TAG + "Hooked " + listClsName + "." + m.getName() + "(String) -> true");
+                }
             }
+            return true;
+        } catch (Throwable ignored) {
+            return false;
         }
     }
 
