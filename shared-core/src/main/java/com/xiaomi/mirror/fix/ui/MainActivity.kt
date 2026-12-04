@@ -107,6 +107,7 @@ private fun ControlCenterApp(
 
     var isRefreshing by remember { mutableStateOf(false) }
     var milinkStatus by remember { mutableStateOf(MilinkStatusSnapshot()) }
+    var nativeNotifyState by remember { mutableStateOf(NativeNotifyState()) }
     var vaStatus by remember { mutableStateOf(VoiceAssistStatus()) }
     var mirrorStatus by remember { mutableStateOf(MirrorStatus()) }
     var remoteDevices by remember { mutableStateOf(emptyList<RemoteDeviceInfo>()) }
@@ -136,6 +137,7 @@ private fun ControlCenterApp(
                 frameworkSummary = FeatureConfig.getUiFrameworkSummary()
                 mirrorStatus = client.fetchMirrorStatus()
                 milinkStatus = client.fetchMilinkSnapshot()
+                nativeNotifyState = client.fetchNativeNotifyState()
                 val (vs, pair) = client.fetchVoiceAssistState()
                 vaStatus = vs
                 remoteDevices = pair.first
@@ -215,6 +217,7 @@ private fun ControlCenterApp(
                     isRefreshing = isRefreshing,
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
+                    nativeNotifyState = nativeNotifyState,
                     devices = remoteDevices,
                     rules = forwardRules,
                     installedApps = installedApps,
@@ -228,6 +231,101 @@ private fun ControlCenterApp(
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND),
                     onToggleSyncFocusIsland = { enabled ->
                         toggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, enabled)
+                    },
+                    unlockPadNativeNotify = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY),
+                    onToggleUnlockPadNativeNotify = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, enabled)
+                        scope.launch {
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    nativeBypassLockScreen = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN),
+                    onToggleNativeBypassLockScreen = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN, enabled)
+                    },
+                    nativeAllApps = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS),
+                    onToggleNativeAllApps = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, enabled)
+                    },
+                    nativeBidirectional = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL),
+                    onToggleNativeBidirectional = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, enabled)
+                        if (enabled) {
+                            scope.launch {
+                                client.callMilinkNotif("start_native_notify_discovery")
+                                nativeNotifyState = client.fetchNativeNotifyState()
+                            }
+                        }
+                    },
+                    onTogglePadReceiveState = { enabled ->
+                        scope.launch {
+                            val res = client.callMilinkNotif(
+                                "set_pad_receive_state",
+                                JSONObject().put("enabled", enabled)
+                            )
+                            busyMessage = if (res.ok && res.data.optBoolean("success", false)) {
+                                "平板近场跨设备通知接收已${if (enabled) "开启" else "关闭"}"
+                            } else {
+                                "设置失败: ${res.error}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    onStartNativeDiscovery = {
+                        scope.launch {
+                            val res = client.callMilinkNotif("start_native_notify_discovery")
+                            busyMessage = if (res.ok) {
+                                "已触发近场设备扫描，请确保手机与平板登录同一小米账号并开启互联"
+                            } else {
+                                "扫描失败: ${res.error}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    onOpenNativeNotificationSettings = {
+                        scope.launch {
+                            val msg = client.openFeatureNotificationPage(activity)
+                            if (msg != null) busyMessage = msg
+                        }
+                    },
+                    onSaveNativeSubscription = { deviceId, packages ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("deviceId", deviceId)
+                                .put("packages", org.json.JSONArray(packages))
+                                .put("replace", true)
+                            val res = client.callMilinkNotif("native_notify_subscribe", payload)
+                            val code = res.data.optInt("code", -1)
+                            busyMessage = when {
+                                res.ok && res.data.optBoolean("success", false) ->
+                                    "已保存对 $deviceId 的订阅 (${packages.size} 个应用)"
+                                code == -2 ->
+                                    "请在目标手机上点击弹窗「允许跨设备通知」授权后重试"
+                                code == -1 ->
+                                    "对端设备跨设备互联或通知开关未开启"
+                                else ->
+                                    "订阅返回 ($code): ${res.data.optString("message", res.error)}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
+                    },
+                    onRemoveNativeSubscription = { feature, deviceId ->
+                        scope.launch {
+                            val payload = JSONObject()
+                                .put("feature", feature)
+                                .put("deviceId", deviceId)
+                            val res = client.callMilinkNotif("native_notify_remove_sub", payload)
+                            busyMessage = if (res.ok) {
+                                "已移除原生通知订阅设备 $deviceId"
+                            } else {
+                                "移除失败: ${res.error}"
+                            }
+                            nativeNotifyState = client.fetchNativeNotifyState()
+                        }
                     },
                     onRefresh = { refreshAll() },
                     onGrantNls = {

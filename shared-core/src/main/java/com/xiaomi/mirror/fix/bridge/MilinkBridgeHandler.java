@@ -108,6 +108,18 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(handleDeleteAllowedDevice(context, payload).toString());
                 case "get_settings_pending_intent":
                     return handleGetSettingsPendingIntent(context);
+                case "get_native_notify_state":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleGetState(context, cl).toString());
+                case "set_pad_receive_state":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetPadReceiveState(context, cl, payload).toString());
+                case "start_native_notify_discovery":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleStartDiscovery(context, cl).toString());
+                case "native_notify_subscribe":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSubscribeApps(context, cl, payload).toString());
+                case "native_notify_remove_sub":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleRemoveSubscription(context, cl, payload).toString());
+                case "get_feature_notify_pending_intent":
+                    return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context);
                 default:
                     return BridgeProtocol.errorBundle("unknown milink action: " + action);
             }

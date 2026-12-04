@@ -24,6 +24,12 @@ public final class FeatureConfig {
     public static final String KEY_FIX_MILINK_DELETE_DEVICE = "fix_milink_delete_device";
     public static final String KEY_INJECT_MILINK_SETTINGS = "inject_milink_settings_entry";
 
+    // 设备互联 - 平板原生跨设备通知 (com.milink.service)
+    public static final String KEY_UNLOCK_PAD_NATIVE_NOTIFY = "unlock_pad_native_notify";
+    public static final String KEY_NATIVE_NOTIFY_BIDIRECTIONAL = "native_notify_bidirectional";
+    public static final String KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN = "native_notify_bypass_lockscreen";
+    public static final String KEY_NATIVE_NOTIFY_ALL_APPS = "native_notify_all_apps";
+
     // 超级小爱 (com.miui.voiceassist)
     public static final String KEY_BYPASS_VA_LOCKSCREEN = "bypass_va_lockscreen_restriction";
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
@@ -36,12 +42,18 @@ public final class FeatureConfig {
             KEY_FIX_SYSTEM_SERVER_TASK,
             KEY_FIX_MILINK_DELETE_DEVICE,
             KEY_INJECT_MILINK_SETTINGS,
+            KEY_UNLOCK_PAD_NATIVE_NOTIFY,
+            KEY_NATIVE_NOTIFY_BIDIRECTIONAL,
+            KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN,
+            KEY_NATIVE_NOTIFY_ALL_APPS,
             KEY_BYPASS_VA_LOCKSCREEN,
             KEY_FORWARD_FOCUS_ISLAND
     };
 
     public static boolean getDefaultValue(String key) {
-        return !KEY_BYPASS_VA_LOCKSCREEN.equals(key);
+        return !KEY_BYPASS_VA_LOCKSCREEN.equals(key)
+                && !KEY_NATIVE_NOTIFY_BIDIRECTIONAL.equals(key)
+                && !KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN.equals(key);
     }
 
     public interface Reader {

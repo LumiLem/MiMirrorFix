@@ -7,8 +7,10 @@ import android.content.ContentProvider;
 import android.content.Context;
 import android.content.ContextWrapper;
 import android.content.DialogInterface;
+import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.service.notification.StatusBarNotification;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.widget.Button;
@@ -17,6 +19,7 @@ import android.widget.Toast;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MilinkBridgeHandler;
+import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper;
 import com.xiaomi.mirror.fix.bridge.MilinkSettingsEntryHelper;
 
 import de.robv.android.xposed.XC_MethodHook;
@@ -36,6 +39,232 @@ public class MilinkHook {
         hookBridgeProviderCall();
         hookSettingsEntries(cl);
         hookDeviceTypeNameFixes(cl);
+        hookNativeNotifications(cl);
+    }
+
+    private static void hookNativeNotifications(ClassLoader cl) {
+        // 1. 平板隐藏跨设备通知设置入口放开
+        try {
+            Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_CONNECTIVITY_HELPER);
+            XposedHelpers.findAndHookMethod(cls, "z", Context.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    boolean orig = Boolean.TRUE.equals(param.getResult());
+                    if (MilinkNotificationHelper.shouldRevealSettingsOnTablet(orig)) {
+                        param.setResult(false);
+                    }
+                }
+            });
+            XposedBridge.log(TAG + "Hooked ConnectivityHelper.z");
+        } catch (Throwable ignored) {
+        }
+
+        // 2. 平板近场接收开关
+        try {
+            Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_SETTING);
+            XposedHelpers.findAndHookMethod(cls, "isPadSwitchEnabled", Context.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    boolean orig = Boolean.TRUE.equals(param.getResult());
+                    param.setResult(MilinkNotificationHelper.isPadReceiveSwitchAllowed(
+                            (Context) param.args[0], orig));
+                }
+            });
+            XposedBridge.log(TAG + "Hooked NotificationTransSetting.isPadSwitchEnabled");
+        } catch (Throwable ignored) {
+        }
+
+        // 3. 订阅 / 退订云端失败本地成功兜底
+        for (String cbClsName : new String[]{
+                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_1,
+                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_2
+        }) {
+            try {
+                Class<?> cbCls = cl.loadClass(cbClsName);
+                XposedHelpers.findAndHookMethod(cbCls, "onFailure", int.class, String.class, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                                && MilinkNotificationHelper.invokeCloudCallbackSuccessFallback(param.thisObject)) {
+                            param.setResult(null);
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked cloud failure fallback in " + cbClsName);
+            } catch (Throwable ignored) {
+            }
+        }
+
+        // 4. LyraDiscover：平板本机能力兜底 + 双向发现过滤增补
+        try {
+            Class<?> lyraCls = cl.loadClass(MilinkNotificationHelper.CLS_LYRA_DISCOVER);
+            Class<?> snCls = cl.loadClass("com.xiaomi.continuity.ServiceName");
+            XposedHelpers.findAndHookMethod(lyraCls, "isLocalServiceDataSupport", snCls, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    boolean orig = Boolean.TRUE.equals(param.getResult());
+                    if (!orig && MilinkNotificationHelper.canFallbackLocalServiceSupport(param.thisObject)) {
+                        param.setResult(true);
+                    }
+                }
+            });
+            XposedHelpers.findAndHookMethod(lyraCls, "startDiscovery", new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    MilinkNotificationHelper.addPadFilterOnStartDiscovery(param.thisObject, cl);
+                }
+            });
+            XposedBridge.log(TAG + "Hooked LyraDiscover");
+        } catch (Throwable ignored) {
+        }
+
+        // 5. 双向发现 UI 过滤放行 & 近场 WLAN 双向直连
+        try {
+            Class<?> uiMgrCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_DEVICE_MANAGER_UI);
+            Class<?> devCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFI_DEVICE);
+            XposedHelpers.findAndHookMethod(uiMgrCls, "t", devCls, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) {
+                        param.setResult(false);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> helperCls = cl.loadClass(MilinkNotificationHelper.CLS_NEARBY_DEVICE_HELPER);
+            XposedHelpers.findAndHookMethod(helperCls, "isNearbyWlanSupported", int.class, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)
+                            && param.args[0] instanceof Number
+                            && ((Number) param.args[0]).intValue() == 1) {
+                        param.setResult(true);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> listenerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_DEVICE_LISTENER);
+            Class<?> sfCls = cl.loadClass("com.xiaomi.continuity.networking.ServiceFilter");
+            XposedHelpers.findAndHookMethod(listenerCls, "lambda$registerServiceListener$0", sfCls, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    MilinkNotificationHelper.injectPhoneFilterToTransListener(param.args[0]);
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+
+        // 6. 发送端：去除亮屏解锁限制 + 第三方常驻条抑制 + 缺失标题/正文补全
+        try {
+            Class<?> handlerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_HANDLER);
+            Class<?> subInfoCls = cl.loadClass(MilinkNotificationHelper.CLS_DEVICE_SUB_INFO);
+            XposedHelpers.findAndHookMethod(handlerCls, "isDeviceSupported",
+                    StatusBarNotification.class, subInfoCls, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN, false)) {
+                                Boolean bypassed = MilinkNotificationHelper.evaluateDeviceSupportedBypassLockScreen(
+                                        param.thisObject,
+                                        (StatusBarNotification) param.args[0],
+                                        param.args[1]);
+                                if (bypassed != null) {
+                                    param.setResult(bypassed);
+                                }
+                            }
+                        }
+                    });
+            XposedBridge.log(TAG + "Hooked NotificationHandler.isDeviceSupported");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> filterCls = cl.loadClass(MilinkNotificationHelper.CLS_APP_NOTIFICATION_FILTER);
+            Field ctxField = filterCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            XposedHelpers.findAndHookMethod(filterCls, "filter", StatusBarNotification.class, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                    if (Boolean.TRUE.equals(param.getResult())) {
+                        Context ctx = (Context) ctxField.get(param.thisObject);
+                        StatusBarNotification sbn = (StatusBarNotification) param.args[0];
+                        if (MilinkNotificationHelper.shouldSkipUnknownOngoing(ctx, cl, sbn)) {
+                            param.setResult(false);
+                        }
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> builderCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_BUILDER);
+            Field ctxField = builderCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            Class<?> tdCls = cl.loadClass("com.xiaomi.continuity.networking.TrustedDeviceInfo");
+            XposedHelpers.findAndHookMethod(builderCls, "buildNotificationMessage",
+                    StatusBarNotification.class, String.class, tdCls, String.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            Context ctx = (Context) ctxField.get(param.thisObject);
+                            MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(
+                                    ctx, (StatusBarNotification) param.args[0]);
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
+
+        // 7. 破除 6 应用白名单限制：防止查询退订自定义包名 & 接收端放行 UNKNOWN 包名 + 本机应用图标
+        try {
+            Class<?> scCls = cl.loadClass(MilinkNotificationHelper.CLS_SUBSCRIBE_CONTROLLER);
+            Class<?> cbCls = cl.loadClass(MilinkNotificationHelper.CLS_I_SUBSCRIBE_RESULT);
+            XposedHelpers.findAndHookMethod(scCls, "querySubscribeInfo", String.class, cbCls, new XC_MethodHook() {
+                @Override
+                protected void beforeHookedMethod(MethodHookParam param) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)
+                            && MilinkNotificationHelper.performExtendedQuerySubscribeInfo(
+                            param.thisObject, (String) param.args[0], param.args[1])) {
+                        param.setResult(null);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> procCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_PROCESSOR);
+            Class<?> msgCls = cl.loadClass("com.xiaomi.dist.notification.common.data.NotificationMessage");
+            XposedHelpers.findAndHookMethod(procCls, "getNotificationShowType", msgCls, new XC_MethodHook() {
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    int orig = ((Number) param.getResult()).intValue();
+                    param.setResult(MilinkNotificationHelper.resolveExtendedShowTypeAfter(
+                            param.thisObject, param.args[0], orig));
+                }
+            });
+            XposedBridge.log(TAG + "Hooked NotificationProcessor.getNotificationShowType");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> ctrlCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_CONTROLLER);
+            Field ctxField = ctrlCls.getDeclaredField("mContext");
+            ctxField.setAccessible(true);
+            XposedHelpers.findAndHookMethod(ctrlCls, "createNotificationExtras",
+                    Bitmap.class, boolean.class, String.class, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+                                Context ctx = (Context) ctxField.get(param.thisObject);
+                                String pkg = (String) param.args[2];
+                                Bitmap customBmp = MilinkNotificationHelper.resolveThirdPartyAppIconBitmap(ctx, pkg);
+                                if (customBmp != null) {
+                                    param.args[0] = customBmp;
+                                }
+                            }
+                        }
+                    });
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void hookDeviceTypeNameFixes(ClassLoader cl) {

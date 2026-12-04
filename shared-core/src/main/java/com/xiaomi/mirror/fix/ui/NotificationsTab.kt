@@ -51,6 +51,12 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
 import top.yukonga.miuix.kmp.utils.scrollEndHaptic
 
+private enum class NotificationSolutionFilter(val label: String) {
+    ALL("双方案共存"),
+    NATIVE_ONLY("小米原生通知"),
+    VOICEASSIST_ONLY("超级小爱转发")
+}
+
 @Composable
 fun NotificationsTab(
     innerPadding: PaddingValues,
@@ -58,6 +64,7 @@ fun NotificationsTab(
     isRefreshing: Boolean,
     vaStatus: VoiceAssistStatus,
     milinkStatus: MilinkStatusSnapshot,
+    nativeNotifyState: NativeNotifyState,
     devices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
@@ -66,6 +73,19 @@ fun NotificationsTab(
     onToggleBypassLockScreen: (Boolean) -> Unit,
     syncFocusIsland: Boolean,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
+    unlockPadNativeNotify: Boolean,
+    onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
+    nativeBypassLockScreen: Boolean,
+    onToggleNativeBypassLockScreen: (Boolean) -> Unit,
+    nativeAllApps: Boolean,
+    onToggleNativeAllApps: (Boolean) -> Unit,
+    nativeBidirectional: Boolean,
+    onToggleNativeBidirectional: (Boolean) -> Unit,
+    onTogglePadReceiveState: (Boolean) -> Unit,
+    onStartNativeDiscovery: () -> Unit,
+    onOpenNativeNotificationSettings: () -> Unit,
+    onSaveNativeSubscription: (deviceId: String, packages: List<String>) -> Unit,
+    onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit,
     onRefresh: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
@@ -76,11 +96,39 @@ fun NotificationsTab(
     ) -> Unit,
     onDeleteRule: (ForwardRuleInfo) -> Unit
 ) {
+    var solutionFilter by remember { mutableStateOf(NotificationSolutionFilter.ALL) }
     var editingDevice by remember { mutableStateOf<RemoteDeviceInfo?>(null) }
     var showManualTargetDialog by remember { mutableStateOf(false) }
+    var editingNativeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showManualNativeDialog by remember { mutableStateOf(false) }
 
     val legacyNotifySwitch = milinkStatus.connectivity.find { it.key == "share_notification" }
     val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
+    val mergedNativeDevices = remember(nativeNotifyState) {
+        val map = linkedMapOf<String, NativeNotifyDeviceInfo>()
+        nativeNotifyState.discoveredDevices.forEach { map[it.deviceId] = it }
+        nativeNotifyState.receiveSubscriptions.forEach { sub ->
+            if (!map.containsKey(sub.deviceId)) {
+                map[sub.deviceId] = NativeNotifyDeviceInfo(
+                    deviceId = sub.deviceId,
+                    deviceName = sub.deviceName,
+                    deviceType = sub.deviceType,
+                    deviceTypeName = sub.deviceTypeName,
+                    isOnline = false,
+                    subscribeStatus = 1,
+                    source = "subscribed"
+                )
+            }
+        }
+        map.values.sortedWith(
+            compareByDescending<NativeNotifyDeviceInfo> { dev ->
+                nativeNotifyState.receiveSubscriptions.any { it.deviceId == dev.deviceId && it.apps.isNotEmpty() }
+            }.thenByDescending { it.isOnline }.thenBy { it.deviceName.lowercase() }
+        )
+    }
+    val nativeReceiveSubMap = remember(nativeNotifyState.receiveSubscriptions) {
+        nativeNotifyState.receiveSubscriptions.associateBy { it.deviceId }
+    }
     val remoteDevices = remember(devices, rules) {
         val activeTargets = rules.asSequence().filter { it.status == "active" }.map { it.targetId }.toSet()
         devices.filter { !it.isCurrentDevice }
@@ -125,7 +173,276 @@ fun NotificationsTab(
                 }
             }
 
-            item { SmallTitle(text = "超级小爱跨设备通知引擎") }
+            item { SmallTitle(text = "跨设备通知方案选择") }
+
+            item {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp),
+                    insideMargin = PaddingValues(14.dp)
+                ) {
+                    val nativeActiveCount = nativeNotifyState.receiveSubscriptions.count { it.apps.isNotEmpty() }
+                    Text(
+                        text = "支持「小米设备互联原生通知（近场直连 + 小窗打开）」与「超级小爱通知转发（全应用/超级岛）」双方案并存，按需单独启用或组合使用。",
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NotificationSolutionFilter.entries.forEach { candidate ->
+                            val selected = solutionFilter == candidate
+                            TextButton(
+                                text = candidate.label,
+                                onClick = { solutionFilter = candidate },
+                                colors = if (selected) {
+                                    ButtonDefaults.textButtonColorsPrimary()
+                                } else {
+                                    ButtonDefaults.textButtonColors()
+                                },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        StatusBadge(
+                            text = if (nativeNotifyState.padReceiveEnabled) "原生近场接收:已开启" else "原生近场接收:未开启",
+                            tone = if (nativeNotifyState.padReceiveEnabled) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                        )
+                        StatusBadge(
+                            text = "原生订阅设备:$nativeActiveCount",
+                            tone = if (nativeActiveCount > 0) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
+                        )
+                        StatusBadge(
+                            text = "小爱规则:${rules.size}",
+                            tone = if (rules.isNotEmpty()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
+                        )
+                    }
+                }
+            }
+
+            if (solutionFilter != NotificationSolutionFilter.VOICEASSIST_ONLY) {
+                item { SmallTitle(text = "小米原生跨设备通知 (com.milink.service)") }
+
+                item {
+                    Card(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp)
+                    ) {
+                        val nativeBridgeSummary = if (nativeNotifyState.alive) {
+                            buildString {
+                                append("进程:${nativeNotifyState.processName.ifBlank { "crossdeviceservice" }} · ")
+                                append("形态:${if (nativeNotifyState.isTablet) "平板" else "手机"} · ")
+                                append("互联总开关:${if (nativeNotifyState.connectionServiceEnabled) "已开" else "关闭"} · ")
+                                append("隐私:${if (nativeNotifyState.privacyEnabled) "已授权" else "未开启"}")
+                                append("\n近场接收:${if (nativeNotifyState.padReceiveEnabled) "开启" else "关闭"}")
+                                append(" · 发送监听权:${if (nativeNotifyState.nlsEnabled) "已授权" else "未开启"}")
+                            }
+                        } else {
+                            nativeNotifyState.error ?: "设备互联通知通道未连接（请在 LSPosed 勾选 com.milink.service 并重启设备互联）"
+                        }
+
+                        BasicComponent(
+                            title = if (nativeNotifyState.alive) "原生跨设备通知通道已挂载" else "原生通知通道未连接",
+                            summary = nativeBridgeSummary
+                        )
+
+                        SwitchPreference(
+                            title = "解锁平板原生跨设备通知功能",
+                            summary = if (unlockPadNativeNotify) {
+                                "已开启：放开平板设置入口、本机发现支持及云端订阅校验本地兜底"
+                            } else {
+                                "已关闭：恢复系统默认限制（平板端不可用原生跨设备通知）"
+                            },
+                            checked = unlockPadNativeNotify,
+                            onCheckedChange = onToggleUnlockPadNativeNotify
+                        )
+
+                        SwitchPreference(
+                            title = "平板近场接收开关 (WLAN 直连)",
+                            summary = if (nativeNotifyState.padReceiveEnabled) {
+                                "已开启：接收同账号局域网手机推送过来的跨设备通知，支持点击打开手机小窗"
+                            } else {
+                                "已关闭：屏蔽所有来自附近设备的近场通知弹窗"
+                            },
+                            checked = nativeNotifyState.padReceiveEnabled,
+                            onCheckedChange = onTogglePadReceiveState
+                        )
+
+                        SwitchPreference(
+                            title = "去除亮屏解锁限制（亮屏也同步）",
+                            summary = if (nativeBypassLockScreen) {
+                                "已开启：发送端亮屏解锁使用时也会实时同步（需发送端也安装启用模块）"
+                            } else {
+                                "已关闭：遵守原生策略，仅在发送端息屏或锁屏状态下转发通知"
+                            },
+                            checked = nativeBypassLockScreen,
+                            onCheckedChange = onToggleNativeBypassLockScreen
+                        )
+
+                        SwitchPreference(
+                            title = "突破 6 应用白名单限制（全应用可扩展）",
+                            summary = if (nativeAllApps) {
+                                "已开启：除微信/QQ/飞书/钉钉/企微/短信外，支持订阅并展示任意第三方应用通知（需收发双端安装）"
+                            } else {
+                                "已关闭：仅允许系统原生白名单内的 6 款预置应用流转"
+                            },
+                            checked = nativeAllApps,
+                            onCheckedChange = onToggleNativeAllApps
+                        )
+
+                        SwitchPreference(
+                            title = "允许「平板 ↔ 手机」双向发现与反向同步（可选）",
+                            summary = if (nativeBidirectional) {
+                                "已开启：手机可发现平板、平板也可作为发送端通过 WLAN 向手机反向推送通知"
+                            } else {
+                                "已关闭（默认）：主要面向「手机 → 平板」接收场景，减少手机端额外扫描开销"
+                            },
+                            checked = nativeBidirectional,
+                            onCheckedChange = onToggleNativeBidirectional
+                        )
+
+                        if (legacyNotifySwitch != null) {
+                            SwitchPreference(
+                                title = "系统跨设备通知开关 (share_notification)",
+                                summary = "同步控制手机/通用跨设备通知发送总开关 (${if (legacyNotifySwitch.checked) "开启" else "关闭"})",
+                                checked = legacyNotifySwitch.checked,
+                                onCheckedChange = onToggleLegacyShareNotification
+                            )
+                        }
+
+                        ArrowPreference(
+                            title = "打开系统原生「跨设备通知」设置页",
+                            summary = "直接拉起系统设备互联的跨设备通知收发管理界面 (FeatureNotificationActivity)",
+                            onClick = onOpenNativeNotificationSettings
+                        )
+                    }
+                }
+
+                item { SmallTitle(text = "原生通知订阅设备（手机 → 平板）") }
+
+                if (mergedNativeDevices.isEmpty()) {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp),
+                            insideMargin = PaddingValues(16.dp)
+                        ) {
+                            Text(
+                                text = "暂未扫描到附近的同账号手机/平板。请确保两端已登录同一小米账号、开启蓝牙与同一 WLAN，并在「设备互联」页开启互联服务总开关。",
+                                fontSize = 14.sp,
+                                color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                TextButton(
+                                    text = "立即扫描附近设备",
+                                    onClick = onStartNativeDiscovery,
+                                    colors = ButtonDefaults.textButtonColorsPrimary(),
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(
+                                    text = "手动输入设备 ID",
+                                    onClick = { showManualNativeDialog = true },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            mergedNativeDevices.forEachIndexed { idx, dev ->
+                                val sub = nativeReceiveSubMap[dev.deviceId]
+                                val subCount = sub?.apps?.size ?: 0
+                                val badges = buildList {
+                                    add(dev.deviceTypeName to BadgeTone.PRIMARY)
+                                    add(
+                                        if (dev.isOnline) "近场在线" to BadgeTone.SUCCESS
+                                        else "已缓存/离线" to BadgeTone.NEUTRAL
+                                    )
+                                    add(
+                                        if (subCount > 0) "已订阅 $subCount 个应用" to BadgeTone.SUCCESS
+                                        else "未订阅" to BadgeTone.WARNING
+                                    )
+                                }
+                                val previewApps = sub?.apps?.take(4)
+                                    ?.joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
+                                    .orEmpty()
+                                val subtitle = if (subCount > 0) {
+                                    "已订阅: $previewApps${if (subCount > 4) " 等共${subCount}个" else ""} · 点击修改或扩容第三方应用"
+                                } else {
+                                    "设备 ID: ${dev.deviceId} · 点击配置并向该设备发起跨设备通知订阅"
+                                }
+                                DeviceListItemRow(
+                                    title = dev.deviceName.ifBlank { dev.deviceId },
+                                    badges = badges,
+                                    subtitle = subtitle,
+                                    onClick = {
+                                        editingNativeTarget = dev.deviceId to dev.deviceName.ifBlank { dev.deviceId }
+                                    }
+                                )
+                                if (idx < mergedNativeDevices.lastIndex) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
+                            }
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            ArrowPreference(
+                                title = "重新扫描附近可订阅设备",
+                                summary = "主动触发 Lyra 发现（蓝牙/WLAN）并刷新在线列表",
+                                onClick = onStartNativeDiscovery
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                            ArrowPreference(
+                                title = "手动指定设备 ID 进行订阅",
+                                summary = "若列表未显示目标设备，可直接填入 deviceId 管理订阅",
+                                onClick = { showManualNativeDialog = true }
+                            )
+                        }
+                    }
+                }
+
+                if (nativeNotifyState.sendSubscriptions.isNotEmpty()) {
+                    item { SmallTitle(text = "正在向外发送本机通知 (${nativeNotifyState.sendSubscriptions.size})") }
+                    item {
+                        Card(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp)
+                        ) {
+                            nativeNotifyState.sendSubscriptions.forEachIndexed { idx, entry ->
+                                val previewApps = entry.apps.take(4)
+                                    .joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
+                                DeviceListItemRow(
+                                    title = "${entry.deviceName.ifBlank { entry.deviceId }} (${entry.deviceTypeName})",
+                                    badges = listOf(
+                                        (if (entry.deviceSwitch == 1) "发送开启" else "发送暂停") to
+                                            (if (entry.deviceSwitch == 1) BadgeTone.SUCCESS else BadgeTone.NEUTRAL),
+                                        "订阅 ${entry.apps.size} 应用" to BadgeTone.PRIMARY
+                                    ),
+                                    subtitle = "接收本机应用: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""}（点击移除该订阅端）",
+                                    onClick = {
+                                        onRemoveNativeSubscription("notification_trans_feature", entry.deviceId)
+                                    }
+                                )
+                                if (idx < nativeNotifyState.sendSubscriptions.lastIndex) {
+                                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (solutionFilter != NotificationSolutionFilter.NATIVE_ONLY) {
+            item { SmallTitle(text = "超级小爱跨设备通知引擎 (com.miui.voiceassist)") }
 
             item {
                 Card(
@@ -165,14 +482,6 @@ fun NotificationsTab(
                         )
                     }
 
-                    if (legacyNotifySwitch != null) {
-                        SwitchPreference(
-                            title = "传统跨设备通知开关 (Lyra)",
-                            summary = "同步控制小米互联通信服务通知流转 (${if (legacyNotifySwitch.checked) "开启" else "关闭"})",
-                            checked = legacyNotifySwitch.checked,
-                            onCheckedChange = onToggleLegacyShareNotification
-                        )
-                    }
                     SwitchPreference(
                         title = "去除仅锁屏转发限制（亮屏也转发）",
                         summary = if (bypassLockScreen) {
@@ -384,6 +693,7 @@ fun NotificationsTab(
                     }
                 }
             }
+            }
         }
     }
 
@@ -420,6 +730,31 @@ fun NotificationsTab(
                 continuityReachable = false,
                 permissionGranted = false
             )
+        }
+    )
+
+    NativeSubscriptionEditorDialog(
+        target = editingNativeTarget,
+        existingSub = editingNativeTarget?.first?.let { nativeReceiveSubMap[it] },
+        installedApps = installedApps,
+        nativeAllAppsEnabled = nativeAllApps,
+        onDismiss = { editingNativeTarget = null },
+        onSave = { deviceId, packages ->
+            onSaveNativeSubscription(deviceId, packages)
+            editingNativeTarget = null
+        },
+        onRemove = { deviceId ->
+            onRemoveNativeSubscription("notification_receive_feature", deviceId)
+            editingNativeTarget = null
+        }
+    )
+
+    ManualDeviceDialog(
+        show = showManualNativeDialog,
+        onDismiss = { showManualNativeDialog = false },
+        onConfirm = { devId, devName ->
+            showManualNativeDialog = false
+            editingNativeTarget = devId to devName.ifBlank { devId }
         }
     )
 }
@@ -1110,6 +1445,211 @@ private fun ManualDeviceDialog(
                     modifier = Modifier.weight(1f)
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun NativeSubscriptionEditorDialog(
+    target: Pair<String, String>?,
+    existingSub: NativeSubscriptionEntry?,
+    installedApps: List<InstalledAppInfo>,
+    nativeAllAppsEnabled: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (deviceId: String, packages: List<String>) -> Unit,
+    onRemove: (deviceId: String) -> Unit
+) {
+    val devId = target?.first
+    val devName = target?.second ?: ""
+    val subKey = existingSub?.apps?.joinToString(",") ?: "new"
+    var selectedPackages by remember(devId, subKey) {
+        val initList = if (existingSub != null && existingSub.apps.isNotEmpty()) {
+            existingSub.apps
+        } else {
+            nativePresetAppPackages
+        }
+        mutableStateOf(initList.distinct())
+    }
+    var showAppPicker by remember(devId) { mutableStateOf(false) }
+    var extraPkgInput by remember(devId) { mutableStateOf("") }
+    var showDeleteConfirm by remember(devId) { mutableStateOf(false) }
+
+    val appLabelMap = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
+    val allUserApps = remember(installedApps) {
+        val userPkgs = installedApps.filter { !it.isSystem || it.packageName in nativePresetAppPackages }
+            .map { it.packageName }
+        (nativePresetAppPackages + userPkgs).distinct()
+    }
+
+    OverlayDialog(
+        show = devId != null,
+        title = if (devId != null) "原生通知订阅 ← $devName" else "",
+        summary = "当前已选 ${selectedPackages.size} 个应用（${if (nativeAllAppsEnabled) "已启用全应用扩展" else "仅限系统预置 6 款"}）",
+        insideMargin = DpSize(0.dp, 24.dp),
+        onDismissRequest = onDismiss
+    ) {
+        if (devId != null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 500.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "快速应用集预设",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp,
+                    color = MiuixTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    TextButton(
+                        text = "预置6款",
+                        onClick = { selectedPackages = nativePresetAppPackages },
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "全部第三方 (${allUserApps.size})",
+                        onClick = {
+                            selectedPackages = if (nativeAllAppsEnabled) allUserApps else nativePresetAppPackages
+                        },
+                        enabled = nativeAllAppsEnabled,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                ArrowPreference(
+                    title = "从已安装列表中勾选 (${selectedPackages.size} 个)",
+                    summary = selectedPackages.take(6)
+                        .joinToString("、") { appLabelMap[it] ?: it }
+                        .ifBlank { "点击选择要订阅的应用" },
+                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
+                    onClick = { showAppPicker = true }
+                )
+
+                if (nativeAllAppsEnabled) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TextField(
+                            value = extraPkgInput,
+                            onValueChange = { extraPkgInput = it },
+                            label = "追加手机端独有包名（如 com.example.app）",
+                            useLabelAsPlaceholder = true,
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            text = "添加",
+                            onClick = {
+                                val pkg = extraPkgInput.trim()
+                                if (pkg.isNotEmpty() && pkg !in selectedPackages) {
+                                    selectedPackages = selectedPackages + pkg
+                                    extraPkgInput = ""
+                                }
+                            }
+                        )
+                    }
+                } else {
+                    Text(
+                        text = "提示：开启上方「突破 6 应用白名单限制」开关后，可订阅对端手机安装的任意第三方应用。",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                        modifier = Modifier.padding(horizontal = 24.dp)
+                    )
+                }
+
+                Text(
+                    text = "说明：保存后将通过 Continuity 向「$devName」发起近场订阅。首次连接时手机端会弹出授权确认窗，允许后再点一次保存即可开始流转。",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    modifier = Modifier.padding(horizontal = 24.dp)
+                )
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (existingSub != null) {
+                        TextButton(
+                            text = "移除订阅",
+                            onClick = { showDeleteConfirm = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                    } else {
+                        TextButton(
+                            text = "取消",
+                            onClick = onDismiss,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    TextButton(
+                        text = "保存订阅 (${selectedPackages.size})",
+                        onClick = {
+                            val toSave = if (nativeAllAppsEnabled) {
+                                selectedPackages
+                            } else {
+                                selectedPackages.filter { it in nativePresetAppPackages }
+                            }
+                            onSave(devId, toSave)
+                        },
+                        enabled = selectedPackages.isNotEmpty(),
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+
+    AppPickerDialog(
+        show = showAppPicker,
+        title = "选择要从「$devName」订阅的应用",
+        apps = if (nativeAllAppsEnabled) {
+            installedApps
+        } else {
+            installedApps.filter { it.packageName in nativePresetAppPackages }
+        },
+        initialSelected = selectedPackages,
+        onDismiss = { showAppPicker = false },
+        onConfirm = { picked ->
+            selectedPackages = picked.distinct()
+            showAppPicker = false
+        }
+    )
+
+    OverlayDialog(
+        show = showDeleteConfirm,
+        title = "确认移除订阅？",
+        summary = "将退订并从本地移除与「$devName」($devId) 的原生通知订阅关系",
+        onDismissRequest = { showDeleteConfirm = false }
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            TextButton(
+                text = "取消",
+                onClick = { showDeleteConfirm = false },
+                modifier = Modifier.weight(1f)
+            )
+            TextButton(
+                text = "确认移除",
+                onClick = {
+                    showDeleteConfirm = false
+                    if (devId != null) onRemove(devId)
+                },
+                colors = ButtonDefaults.textButtonColorsPrimary(),
+                modifier = Modifier.weight(1f)
+            )
         }
     }
 }

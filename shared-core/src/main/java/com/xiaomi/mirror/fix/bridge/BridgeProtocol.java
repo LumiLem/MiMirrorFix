@@ -39,6 +39,13 @@ public final class BridgeProtocol {
             "com.milink.service.mirrorservice"
     };
 
+    // notification 核心服务运行在 com.milink.crossdeviceservice 进程，SubResultsProvider 与之同进程
+    public static final String[] MILINK_NOTIF_AUTHORITIES = new String[]{
+            "com.xiaomi.dist.notification.SubResultsProvider",
+            "com.milink.data.SettingSearchProvider",
+            "com.milink.service.mirrorservice"
+    };
+
     public static final String[] VOICEASSIST_AUTHORITIES = new String[]{
             "com.xiaomi.SpeechProvider.search.VaSettingsSearchProvider",
             "com.miui.voiceassist.DeviceInfoProvider"

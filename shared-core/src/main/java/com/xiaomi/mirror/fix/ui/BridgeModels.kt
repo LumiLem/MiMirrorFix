@@ -569,3 +569,47 @@ object PresetAppCatalog {
         return JSONObject().put("branches", JSONArray().put(JSONArray().put(cond(field, op, value))))
     }
 }
+
+data class NativeNotifyDeviceInfo(
+    val deviceId: String,
+    val deviceName: String,
+    val deviceType: Int,
+    val deviceTypeName: String,
+    val isOnline: Boolean,
+    val subscribeStatus: Int = 0,
+    val source: String = ""
+)
+
+data class NativeSubscriptionEntry(
+    val deviceId: String,
+    val deviceName: String,
+    val deviceType: Int,
+    val deviceTypeName: String,
+    val deviceSwitch: Int = 1,
+    val apps: List<String> = emptyList()
+)
+
+data class NativeNotifyState(
+    val alive: Boolean = false,
+    val processName: String = "",
+    val isTablet: Boolean = false,
+    val connectionServiceEnabled: Boolean = false,
+    val privacyEnabled: Boolean = false,
+    val padReceiveRaw: Int = -1,
+    val padReceiveEnabled: Boolean = false,
+    val miPhoneSendEnabled: Boolean = false,
+    val nlsEnabled: Boolean = false,
+    val discoveredDevices: List<NativeNotifyDeviceInfo> = emptyList(),
+    val receiveSubscriptions: List<NativeSubscriptionEntry> = emptyList(),
+    val sendSubscriptions: List<NativeSubscriptionEntry> = emptyList(),
+    val error: String? = null
+)
+
+val nativePresetAppPackages: List<String> = listOf(
+    "com.android.mms",
+    "com.tencent.mm",
+    "com.tencent.mobileqq",
+    "com.ss.android.lark",
+    "com.alibaba.android.rimet",
+    "com.tencent.wework"
+)

@@ -1,0 +1,971 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.app.ActivityOptions;
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.content.ComponentName;
+import android.content.ContentResolver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
+import android.graphics.Canvas;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.Settings;
+import android.service.notification.StatusBarNotification;
+import android.text.TextUtils;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.lang.reflect.Constructor;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * 设备互联 (com.milink.service) 原生跨设备通知解锁与管理助手。
+ * 运行在 com.milink.service 各个进程内，由 Hook 点与 MilinkBridgeHandler 共用。
+ */
+public final class MilinkNotificationHelper {
+
+    public static final String KEY_PAD_RECEIVE_STATE =
+            "pref_key_connectivity_share_notification_pad_receive_state";
+    public static final String KEY_MI_PHONE_STATE =
+            "pref_key_connectivity_share_notification_mi_phone_state";
+    public static final String KEY_CONN_SERVICE_STATE =
+            "pref_key_connectivity_service_state";
+    public static final String KEY_INTERCONNECT_PRIVACY =
+            "settings_key_interconnection_privacy_state";
+
+    public static final String CLS_CONNECTIVITY_HELPER =
+            "com.miui.circulate.world.ui.connectivitysettings.ConnectivityHelper";
+    public static final String CLS_FEATURE_NOTIFICATION_ACTIVITY =
+            "com.miui.circulate.world.ui.connectivitysettings.Notification.FeatureNotificationActivity";
+    public static final String CLS_NOTIF_DEVICE_MANAGER_UI =
+            "com.miui.circulate.world.ui.connectivitysettings.Notification.s";
+    public static final String CLS_NOTIF_TRANS_SETTING =
+            "com.xiaomi.dist.notification.common.setting.NotificationTransSetting";
+    public static final String CLS_NOTIFICATION_HANDLER =
+            "com.xiaomi.dist.notification.listener.handle.NotificationHandler";
+    public static final String CLS_NOTIFICATION_PROCESSOR =
+            "com.xiaomi.dist.notification.trans.client.receive.NotificationProcessor";
+    public static final String CLS_NOTIFICATION_CONTROLLER =
+            "com.xiaomi.dist.notification.handler.NotificationController";
+    public static final String CLS_SUBSCRIBE_CONTROLLER =
+            "com.xiaomi.dist.notification.trans.client.sub.SubscribeController";
+    public static final String CLS_SUBSCRIBE_CALLBACK_1 =
+            "com.xiaomi.dist.notification.trans.client.sub.SubscribeController$1";
+    public static final String CLS_SUBSCRIBE_CALLBACK_2 =
+            "com.xiaomi.dist.notification.trans.client.sub.SubscribeController$2";
+    public static final String CLS_LYRA_DISCOVER =
+            "com.xiaomi.dist.notification.discover.LyraDiscover";
+    public static final String CLS_NEARBY_DEVICE_HELPER =
+            "com.xiaomi.dist.notification.common.utils.NearbyDeviceHelper";
+    public static final String CLS_NOTIF_TRANS_DEVICE_LISTENER =
+            "com.xiaomi.dist.notification.listener.trans.NotifTransDeviceListener";
+    public static final String CLS_TRANS_DEVICE_MANAGER =
+            "com.xiaomi.dist.notification.discover.NotificationTransDeviceManager";
+    public static final String CLS_SUBSCRIPTION_MANAGER =
+            "com.xiaomi.dist.notification.common.sub.SubscriptionManager";
+    public static final String CLS_NOTIFICATION_BUILDER =
+            "com.xiaomi.dist.notification.listener.handle.NotificationBuilder";
+    public static final String CLS_APP_NOTIFICATION_FILTER =
+            "com.xiaomi.dist.notification.listener.handle.AppNotificationFilter";
+    public static final String CLS_SUBSCRIPTION_APP_INFO =
+            "com.xiaomi.dist.notification.common.data.DeviceSubInfo$SubscriptionAppInfo";
+    public static final String CLS_DEVICE_SUB_INFO =
+            "com.xiaomi.dist.notification.common.data.DeviceSubInfo";
+    public static final String CLS_NOTIFI_DEVICE =
+            "com.xiaomi.dist.notification.discover.NotifiDevice";
+    public static final String CLS_I_SUBSCRIBE_RESULT =
+            "com.xiaomi.dist.notification.trans.client.sub.ISubscribeResult";
+    public static final String CLS_APP_PKG_ID =
+            "com.xiaomi.dist.notification.handler.utils.AppPkgId";
+
+    private static final String FEATURE_RECEIVE = "notification_receive_feature";
+    private static final String FEATURE_TRANS = "notification_trans_feature";
+
+    private MilinkNotificationHelper() {
+    }
+
+    public static boolean isPadBuild() {
+        try {
+            Class<?> buildCls = Class.forName("miui.os.Build");
+            Field f = buildCls.getField("IS_TABLET");
+            return f.getBoolean(null);
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> spCls = Class.forName("android.os.SystemProperties");
+            Method get = spCls.getMethod("get", String.class, String.class);
+            String chars = (String) get.invoke(null, "ro.build.characteristics", "");
+            return chars != null && chars.toLowerCase().contains("tablet");
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    /**
+     * 判断原生跨设备近场接收开关是否应当视为开启（NotificationTransSetting.isPadSwitchEnabled Hook）。
+     */
+    public static boolean isPadReceiveSwitchAllowed(Context context, boolean originalResult) {
+        if (originalResult) {
+            return true;
+        }
+        if (context == null) {
+            return false;
+        }
+        boolean unlockPad = FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
+        boolean bidirectional = FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false);
+        if (!unlockPad && !bidirectional) {
+            return false;
+        }
+        try {
+            ContentResolver cr = context.getContentResolver();
+            int raw = Settings.Secure.getInt(cr, KEY_PAD_RECEIVE_STATE, -1);
+            if (raw == 0) {
+                return false;
+            }
+            if (raw == 1) {
+                return true;
+            }
+            // 未写入过该键 (-1) 时：开启了平板解锁且互联服务已开启，默认放行接收
+            return Settings.Secure.getInt(cr, KEY_CONN_SERVICE_STATE, 0) == 1;
+        } catch (Throwable ignored) {
+            return unlockPad;
+        }
+    }
+
+    /**
+     * 对于非预置白名单应用通知，过滤掉纯粹无交互/无胶囊意义的后台常驻进度条，保留常规提醒与焦点通知。
+     */
+    public static boolean shouldSkipUnknownOngoing(Context context, ClassLoader cl, StatusBarNotification sbn) {
+        if (sbn == null || sbn.getNotification() == null) return false;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+            return false;
+        }
+        try {
+            String pkg = sbn.getPackageName();
+            if (isKnownAppPkg(context, cl, pkg)) {
+                return false;
+            }
+            Notification n = sbn.getNotification();
+            if (Notification.CATEGORY_TRANSPORT.equals(n.category)
+                    || Notification.CATEGORY_PROGRESS.equals(n.category)) {
+                return true;
+            }
+            if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
+                Bundle extras = n.extras;
+                boolean hasFocus = extras != null && !TextUtils.isEmpty(extras.getString("miui.focus.param"));
+                boolean hasVerify = extras != null && !TextUtils.isEmpty(extras.getString("verify_code"));
+                return !hasFocus && !hasVerify;
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static boolean isKnownAppPkg(Context context, ClassLoader cl, String pkg) {
+        if (context == null || cl == null || TextUtils.isEmpty(pkg)) return false;
+        try {
+            Class<?> appPkgCls = cl.loadClass(CLS_APP_PKG_ID);
+            Method fromPkg = appPkgCls.getMethod("fromPackageName", Context.class, String.class);
+            Object val = fromPkg.invoke(null, context, pkg);
+            return val != null && !"UNKNOWN".equals(val.toString());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 拦截 NotificationHandler.isDeviceSupported，在开启亮屏转发时保留设备开关与包名过滤校验，仅移除锁屏条件。
+     */
+    public static Boolean evaluateDeviceSupportedBypassLockScreen(Object handler, StatusBarNotification sbn, Object deviceSubInfo) {
+        if (sbn == null || deviceSubInfo == null) return null;
+        try {
+            Method getSwitch = deviceSubInfo.getClass().getMethod("getDeviceSwitch");
+            int deviceSwitch = ((Number) getSwitch.invoke(deviceSubInfo)).intValue();
+            if (deviceSwitch != 1) {
+                return false;
+            }
+            String pkg = sbn.getPackageName();
+            Method getApps = deviceSubInfo.getClass().getMethod("getSubscriptionAppInfoList");
+            Object listObj = getApps.invoke(deviceSubInfo);
+            if (!(listObj instanceof Collection)) {
+                return false;
+            }
+            boolean matched = false;
+            for (Object appInfo : (Collection<?>) listObj) {
+                if (appInfo == null) continue;
+                Method getAppPkg = appInfo.getClass().getMethod("getPackageName");
+                Object subscribedPkg = getAppPkg.invoke(appInfo);
+                if (TextUtils.equals(pkg, subscribedPkg != null ? subscribedPkg.toString() : null)) {
+                    matched = true;
+                    break;
+                }
+            }
+            return matched;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 释放 SubscribeController$1 / SubscribeController$2 云端接口失败的拦截，直接调用其 onSuccess 完成本地存储与回调。
+     */
+    public static boolean invokeCloudCallbackSuccessFallback(Object callbackObj) {
+        if (callbackObj == null) return false;
+        try {
+            Class<?> cls = callbackObj.getClass();
+            Class<?> respCls = cls.getClassLoader().loadClass(
+                    "com.xiaomi.dist.notification.common.cloud.data.ResponseBody");
+            Class<?> reqCls = cls.getClassLoader().loadClass(
+                    "com.xiaomi.dist.notification.common.cloud.data.RequestParams");
+            Method onSuccess = cls.getMethod("onSuccess", int.class, respCls, reqCls);
+            onSuccess.setAccessible(true);
+            onSuccess.invoke(callbackObj, 200, null, null);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 尝试按本机已安装应用加载真实的第三方应用图标，以替代未知应用的通用 interconnect 占位图标。
+     */
+    public static Bitmap resolveThirdPartyAppIconBitmap(Context context, String pkgName) {
+        if (context == null || TextUtils.isEmpty(pkgName)) return null;
+        try {
+            PackageManager pm = context.getPackageManager();
+            if (pm == null) return null;
+            Drawable d = pm.getApplicationIcon(pkgName);
+            if (d instanceof BitmapDrawable) {
+                Bitmap bmp = ((BitmapDrawable) d).getBitmap();
+                if (bmp != null && !bmp.isRecycled()) {
+                    return bmp;
+                }
+            }
+            int w = d.getIntrinsicWidth() > 0 ? d.getIntrinsicWidth() : 96;
+            int h = d.getIntrinsicHeight() > 0 ? d.getIntrinsicHeight() : 96;
+            Bitmap bitmap = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888);
+            Canvas canvas = new Canvas(bitmap);
+            d.setBounds(0, 0, canvas.getWidth(), canvas.getHeight());
+            d.draw(canvas);
+            return bitmap;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * 判断是否为大陆版构建且仅因平板型号被 ConnectivityHelper.z 隐藏了跨设备通知入口。
+     */
+    public static boolean shouldRevealSettingsOnTablet(boolean origHidden) {
+        if (!origHidden) return false;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+            return false;
+        }
+        return isPadBuild() && !isInternationalBuild();
+    }
+
+    private static boolean isInternationalBuild() {
+        try {
+            Class<?> buildCls = Class.forName("miui.os.Build");
+            Field f = buildCls.getField("IS_INTERNATIONAL_BUILD");
+            return f.getBoolean(null);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 为第三方应用补全 android.title / android.text，防止 NotificationBuilder.buildNotificationMessage 触发 NPE。
+     */
+    public static void ensureNotificationBuildExtrasSafe(Context context, StatusBarNotification sbn) {
+        if (sbn == null || sbn.getNotification() == null) return;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) return;
+        try {
+            Notification n = sbn.getNotification();
+            Bundle extras = n.extras;
+            if (extras == null) {
+                extras = new Bundle();
+                n.extras = extras;
+            }
+            if (extras.getCharSequence(Notification.EXTRA_TITLE) == null) {
+                String fallbackTitle = "";
+                if (context != null) {
+                    try {
+                        PackageManager pm = context.getPackageManager();
+                        fallbackTitle = pm.getApplicationLabel(
+                                pm.getApplicationInfo(sbn.getPackageName(), 0)).toString();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                extras.putCharSequence(Notification.EXTRA_TITLE, fallbackTitle);
+            }
+            if (extras.getCharSequence(Notification.EXTRA_TEXT) == null) {
+                CharSequence bigText = extras.getCharSequence(Notification.EXTRA_BIG_TEXT);
+                CharSequence fallback = bigText != null ? bigText : (n.tickerText != null ? n.tickerText : "");
+                extras.putCharSequence(Notification.EXTRA_TEXT, fallback);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 扩展 NotificationProcessor.getNotificationShowType 对非白名单包名的支持：若正在镜像则走小窗(2)，否则弹窗详情(1)。
+     */
+    public static int resolveExtendedShowTypeAfter(Object processor, Object notificationMessage, int origResult) {
+        if (origResult != -1 || processor == null || notificationMessage == null) {
+            return origResult;
+        }
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+            return origResult;
+        }
+        try {
+            String senderId = safeStr(notificationMessage.getClass().getMethod("getSenderDeviceId").invoke(notificationMessage));
+            if (senderId.isEmpty()) return 1;
+            Method getMirror = processor.getClass().getDeclaredMethod("getMirrorDeviceInfo", String.class);
+            getMirror.setAccessible(true);
+            Object remoteInfo = getMirror.invoke(processor, senderId);
+            return remoteInfo != null ? 2 : 1;
+        } catch (Throwable ignored) {
+            return 1;
+        }
+    }
+
+    /**
+     * 绕过 SubscribeController.querySubscribeInfo 自动退订非预置包名的清理步骤，直接查询远端订阅列表。
+     */
+    public static boolean performExtendedQuerySubscribeInfo(
+            Object subscribeController,
+            String deviceId,
+            Object callback
+    ) {
+        if (subscribeController == null || deviceId == null || callback == null) return false;
+        try {
+            Class<?> cls = subscribeController.getClass();
+            Method getLocal = cls.getDeclaredMethod("getDeviceSubApp", String.class);
+            getLocal.setAccessible(true);
+            Object localList = getLocal.invoke(subscribeController, deviceId);
+            Class<?> cbCls = cls.getClassLoader().loadClass(CLS_I_SUBSCRIBE_RESULT);
+            Method queryRemote = cls.getDeclaredMethod("queryRemoteSubscription", String.class, List.class, cbCls);
+            queryRemote.setAccessible(true);
+            queryRemote.invoke(subscribeController, deviceId, localList, callback);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 在 LyraDiscover.startDiscovery 启动后，若开启了双向支持，额外为 PAD (deviceType=2) 注册监听。
+     */
+    public static void addPadFilterOnStartDiscovery(Object lyraDiscover, ClassLoader cl) {
+        if (lyraDiscover == null || cl == null) return;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
+        try {
+            Class<?> cls = lyraDiscover.getClass();
+            Field hasDiscField = cls.getDeclaredField("mHasStarDiscovered");
+            hasDiscField.setAccessible(true);
+            Object hasDisc = hasDiscField.get(lyraDiscover);
+            if (hasDisc == null || !Boolean.TRUE.equals(hasDisc.getClass().getMethod("get").invoke(hasDisc))) {
+                return;
+            }
+            Class<?> snBuilderCls = cl.loadClass("com.xiaomi.continuity.ServiceName$Builder");
+            Object builder = snBuilderCls.getConstructor().newInstance();
+            snBuilderCls.getMethod("setName", String.class).invoke(builder, "NotificationTrans");
+            Object serviceName = snBuilderCls.getMethod("build").invoke(builder);
+
+            Class<?> snCls = cl.loadClass("com.xiaomi.continuity.ServiceName");
+            Method getFilter = cls.getDeclaredMethod("getServiceFilter", snCls, int.class);
+            getFilter.setAccessible(true);
+            Object padFilter = getFilter.invoke(lyraDiscover, serviceName, 2);
+
+            Field nmField = cls.getDeclaredField("mNetworkingManager");
+            nmField.setAccessible(true);
+            Object nm = nmField.get(lyraDiscover);
+
+            Field phoneListenerField = cls.getDeclaredField("mNotifiPhoneServiceListener");
+            phoneListenerField.setAccessible(true);
+            Object phoneListener = phoneListenerField.get(lyraDiscover);
+
+            if (nm != null && padFilter != null && phoneListener != null) {
+                Method addListener = nm.getClass().getMethod(
+                        "addServiceListener",
+                        cl.loadClass("com.xiaomi.continuity.networking.ServiceFilter"),
+                        cl.loadClass("com.xiaomi.continuity.networking.ServiceListener"));
+                addListener.invoke(nm, padFilter, phoneListener);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * 将 PHONE (1) 加入 NotifTransDeviceListener 的近场过滤，允许双向模式时平板直连手机推送。
+     */
+    public static void injectPhoneFilterToTransListener(Object serviceFilter) {
+        if (serviceFilter == null) return;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)) return;
+        try {
+            List<Integer> types = new ArrayList<>();
+            types.add(1);
+            types.add(2);
+            types.add(0x1000040);
+            serviceFilter.getClass().getMethod("setDeviceTypeFilter", List.class).invoke(serviceFilter, types);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    /**
+     * LyraDiscover.isLocalServiceDataSupport 在平板上兜底放行（只要本机 Continuity 就绪）。
+     */
+    public static boolean canFallbackLocalServiceSupport(Object lyraDiscover) {
+        if (lyraDiscover == null) return false;
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) return false;
+        try {
+            Field nmField = lyraDiscover.getClass().getDeclaredField("mNetworkingManager");
+            nmField.setAccessible(true);
+            Object nm = nmField.get(lyraDiscover);
+            return nm != null && nm.getClass().getMethod("getLocalDeviceInfo").invoke(nm) != null;
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    /**
+     * 确保平板端接收/发送基础组件已启用。
+     */
+    public static void ensureNotificationServicesEnabled(Context context, ClassLoader cl) {
+        if (context == null || cl == null) return;
+        try {
+            Class<?> settingCls = cl.loadClass(CLS_NOTIF_TRANS_SETTING);
+            invokeStatic(settingCls, "enableNotifTransService", new Class[]{Context.class}, context);
+            invokeStatic(settingCls, "enableNotifTransReceiver", new Class[]{Context.class}, context);
+            // 确保 NotificationTransService 的消息通道就绪
+            Class<?> loaderCls = cl.loadClass("com.xiaomi.dist.notification.trans.NotifTransLoader");
+            Object loader = loaderCls.getMethod("getInstance").invoke(null);
+            if (loader != null) {
+                loaderCls.getMethod("start", Context.class).invoke(loader, context);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static JSONObject handleGetState(Context context, ClassLoader cl) throws Exception {
+        ensureNotificationServicesEnabled(context, cl);
+
+        ContentResolver cr = context.getContentResolver();
+        int connService = Settings.Secure.getInt(cr, KEY_CONN_SERVICE_STATE, -1);
+        int privacy = Settings.Secure.getInt(cr, KEY_INTERCONNECT_PRIVACY, -1);
+        int padReceiveRaw = Settings.Secure.getInt(cr, KEY_PAD_RECEIVE_STATE, -1);
+        int miPhoneState = Settings.Secure.getInt(cr, KEY_MI_PHONE_STATE, -1);
+
+        boolean padReceiveEffective = padReceiveRaw == 1
+                || (padReceiveRaw == -1
+                && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                && connService == 1);
+
+        JSONObject root = new JSONObject();
+        root.put("isTablet", isPadBuild());
+        root.put("processName", getCurrentProcessName(context));
+        root.put("connectionServiceEnabled", connService == 1);
+        root.put("privacyEnabled", privacy == 1);
+        root.put("padReceiveRaw", padReceiveRaw);
+        root.put("padReceiveEnabled", padReceiveEffective);
+        root.put("miPhoneSendEnabled", miPhoneState == 1);
+        root.put("nlsEnabled", isNlsListenerEnabled(context));
+
+        // 触发一次后台 Lyra 发现（非阻塞）
+        triggerDiscoveryQuiet(context, cl);
+
+        // 读取发现设备（合并 NotificationTransDeviceManager 缓存 + LyraDiscover 当前列表）
+        Map<String, JSONObject> discoveredMap = collectDiscoveredDevices(context, cl);
+        JSONArray discoveredArr = new JSONArray();
+        for (JSONObject dev : discoveredMap.values()) {
+            discoveredArr.put(dev);
+        }
+        root.put("discoveredDevices", discoveredArr);
+
+        // 读取本机作为接收端已订阅的设备 (notification_receive_feature)
+        root.put("receiveSubscriptions", readSubscriptionsJson(context, cl, FEATURE_RECEIVE));
+        // 读取本机作为发送端被订阅的设备 (notification_trans_feature)
+        root.put("sendSubscriptions", readSubscriptionsJson(context, cl, FEATURE_TRANS));
+
+        return root;
+    }
+
+    public static JSONObject handleSetPadReceiveState(Context context, ClassLoader cl, JSONObject payload) throws Exception {
+        boolean enabled = payload.optBoolean("enabled", true);
+        boolean wrote = Settings.Secure.putInt(context.getContentResolver(), KEY_PAD_RECEIVE_STATE, enabled ? 1 : 0);
+        if (enabled) {
+            ensureNotificationServicesEnabled(context, cl);
+        }
+        JSONObject out = new JSONObject();
+        out.put("success", wrote);
+        out.put("enabled", enabled);
+        out.put("rawValue", enabled ? 1 : 0);
+        return out;
+    }
+
+    public static JSONObject handleStartDiscovery(Context context, ClassLoader cl) throws Exception {
+        ensureNotificationServicesEnabled(context, cl);
+        triggerDiscoveryQuiet(context, cl);
+        JSONObject out = new JSONObject();
+        out.put("started", true);
+        Map<String, JSONObject> map = collectDiscoveredDevices(context, cl);
+        JSONArray arr = new JSONArray();
+        for (JSONObject dev : map.values()) {
+            arr.put(dev);
+        }
+        out.put("discoveredDevices", arr);
+        return out;
+    }
+
+    public static JSONObject handleSubscribeApps(Context context, ClassLoader cl, JSONObject payload) throws Exception {
+        String deviceId = payload.getString("deviceId");
+        JSONArray pkgArray = payload.optJSONArray("packages");
+        List<String> desiredPackages = new ArrayList<>();
+        Set<String> desiredSet = new LinkedHashSet<>();
+        if (pkgArray != null) {
+            for (int i = 0; i < pkgArray.length(); i++) {
+                String pkg = pkgArray.optString(i, "").trim();
+                if (!pkg.isEmpty() && desiredSet.add(pkg)) {
+                    desiredPackages.add(pkg);
+                }
+            }
+        }
+        boolean syncReplace = payload.optBoolean("replace", true);
+
+        ensureNotificationServicesEnabled(context, cl);
+
+        // 读取当前已订阅的包名，计算增量订阅 / 退订
+        List<String> existingApps = readDeviceSubscribedApps(context, cl, FEATURE_RECEIVE, deviceId);
+        List<String> toUnsub = new ArrayList<>();
+        if (syncReplace) {
+            for (String oldPkg : existingApps) {
+                if (!desiredSet.contains(oldPkg)) {
+                    toUnsub.add(oldPkg);
+                }
+            }
+        }
+        List<String> toSub = new ArrayList<>();
+        Set<String> existingSet = new LinkedHashSet<>(existingApps);
+        for (String want : desiredPackages) {
+            if (!existingSet.contains(want)) {
+                toSub.add(want);
+            }
+        }
+
+        Class<?> ctrlCls = cl.loadClass(CLS_SUBSCRIBE_CONTROLLER);
+        Object controller = ctrlCls.getMethod("getInstance", Context.class).invoke(null, context);
+        if (controller == null) {
+            throw new IllegalStateException("SubscribeController unavailable");
+        }
+
+        int finalCode = 1;
+        String finalMsg = "ok";
+
+        if (!toUnsub.isEmpty()) {
+            SubscribeSyncResult unsubRes = callControllerMethod(
+                    cl, controller, "unSubscribe", deviceId, toUnsub);
+            if (unsubRes.code != 1) {
+                finalCode = unsubRes.code;
+                finalMsg = unsubRes.message;
+            }
+        }
+
+        // 若目标列表非空且有新增，或者需要刷新当前授权状态时发起 subscribe RPC
+        if (!desiredPackages.isEmpty() && (!toSub.isEmpty() || toUnsub.isEmpty())) {
+            List<String> sendList = toSub.isEmpty() ? desiredPackages : toSub;
+            SubscribeSyncResult subRes = callControllerMethod(
+                    cl, controller, "subscribe", deviceId, sendList);
+            finalCode = subRes.code;
+            finalMsg = subRes.message;
+        }
+
+        if (desiredPackages.isEmpty()) {
+            // 清空时顺带删除本地接收记录
+            removeLocalDeviceSub(context, cl, FEATURE_RECEIVE, deviceId);
+        }
+
+        JSONObject out = new JSONObject();
+        out.put("success", finalCode == 1);
+        out.put("code", finalCode);
+        out.put("message", finalMsg);
+        out.put("deviceId", deviceId);
+        out.put("subscribedApps", new JSONArray(readDeviceSubscribedApps(context, cl, FEATURE_RECEIVE, deviceId)));
+        return out;
+    }
+
+    public static JSONObject handleRemoveSubscription(Context context, ClassLoader cl, JSONObject payload) throws Exception {
+        String deviceId = payload.getString("deviceId");
+        String feature = payload.optString("feature", FEATURE_RECEIVE);
+
+        int code = 1;
+        String msg = "removed";
+        if (FEATURE_RECEIVE.equals(feature)) {
+            List<String> existingApps = readDeviceSubscribedApps(context, cl, FEATURE_RECEIVE, deviceId);
+            if (!existingApps.isEmpty()) {
+                Class<?> ctrlCls = cl.loadClass(CLS_SUBSCRIBE_CONTROLLER);
+                Object controller = ctrlCls.getMethod("getInstance", Context.class).invoke(null, context);
+                if (controller != null) {
+                    SubscribeSyncResult res = callControllerMethod(
+                            cl, controller, "unSubscribe", deviceId, existingApps);
+                    code = res.code;
+                    msg = res.message;
+                }
+            }
+        }
+        removeLocalDeviceSub(context, cl, feature, deviceId);
+
+        JSONObject out = new JSONObject();
+        out.put("success", true);
+        out.put("code", code);
+        out.put("message", msg);
+        return out;
+    }
+
+    @SuppressWarnings("deprecation")
+    public static Bundle handleGetFeatureNotificationPendingIntent(Context context) {
+        Intent launch = new Intent();
+        launch.setClassName(context.getPackageName(), CLS_FEATURE_NOTIFICATION_ACTIVITY);
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        PendingIntent pi;
+        if (Build.VERSION.SDK_INT >= 34) {
+            int mode = Build.VERSION.SDK_INT >= 36
+                    ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                    : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+            Bundle opts = ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(mode)
+                    .toBundle();
+            pi = PendingIntent.getActivity(
+                    context,
+                    1003,
+                    launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
+                    opts
+            );
+        } else {
+            pi = PendingIntent.getActivity(
+                    context,
+                    1003,
+                    launch,
+                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
+            );
+        }
+        Bundle b = BridgeProtocol.okBundle("{\"ready\":true}");
+        b.putParcelable("pendingIntent", pi);
+        return b;
+    }
+
+    private static final class SubscribeSyncResult {
+        int code = -1000;
+        String message = "timeout";
+    }
+
+    private static SubscribeSyncResult callControllerMethod(
+            ClassLoader cl,
+            Object controller,
+            String methodName,
+            String deviceId,
+            List<String> packages
+    ) throws Exception {
+        Class<?> cbIntf = cl.loadClass(CLS_I_SUBSCRIBE_RESULT);
+        final SubscribeSyncResult res = new SubscribeSyncResult();
+        final CountDownLatch latch = new CountDownLatch(1);
+        Object proxy = Proxy.newProxyInstance(
+                cl,
+                new Class<?>[]{cbIntf},
+                (p, m, args) -> {
+                    if ("subscribeResult".equals(m.getName()) && args != null && args.length >= 1) {
+                        res.code = args[0] instanceof Number ? ((Number) args[0]).intValue() : -1;
+                        res.message = args.length > 1 && args[1] != null ? String.valueOf(args[1]) : "";
+                        latch.countDown();
+                    }
+                    return null;
+                }
+        );
+        Method m = controller.getClass().getMethod(methodName, String.class, List.class, cbIntf);
+        m.invoke(controller, deviceId, new ArrayList<>(packages), proxy);
+        boolean completed = latch.await(8, TimeUnit.SECONDS);
+        if (!completed) {
+            res.code = -1001;
+            res.message = "连接超时，请确认对方设备已开启互联总开关且在局域网附近";
+        }
+        return res;
+    }
+
+    private static void triggerDiscoveryQuiet(Context context, ClassLoader cl) {
+        try {
+            Class<?> lyraCls = cl.loadClass(CLS_LYRA_DISCOVER);
+            Object lyra = lyraCls.getMethod("getInstance", Context.class).invoke(null, context);
+            if (lyra != null) {
+                Method init = lyraCls.getMethod("init",
+                        cl.loadClass("com.xiaomi.dist.notification.discover.LyraDiscover$LyraDeviceListener"),
+                        Handler.class);
+                // 只在未初始化 handler 时避免覆盖 UI 的 listener，直接保证 handler 并调用 startDiscovery
+                Field listenerField = lyraCls.getDeclaredField("mLyraDeviceListener");
+                listenerField.setAccessible(true);
+                Field handlerField = lyraCls.getDeclaredField("mHandler");
+                handlerField.setAccessible(true);
+                if (handlerField.get(lyra) == null) {
+                    handlerField.set(lyra, new Handler(Looper.getMainLooper()));
+                }
+                if (listenerField.get(lyra) == null) {
+                    Class<?> lCls = cl.loadClass("com.xiaomi.dist.notification.discover.LyraDiscover$LyraDeviceListener");
+                    Object noop = Proxy.newProxyInstance(cl, new Class<?>[]{lCls}, (p, m, a) -> null);
+                    init.invoke(lyra, noop, new Handler(Looper.getMainLooper()));
+                }
+                lyraCls.getMethod("startDiscovery").invoke(lyra);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static Map<String, JSONObject> collectDiscoveredDevices(Context context, ClassLoader cl) {
+        Map<String, JSONObject> map = new LinkedHashMap<>();
+        // 1. 先从 NotificationTransDeviceManager 获取缓存设备
+        try {
+            Class<?> mgrCls = cl.loadClass(CLS_TRANS_DEVICE_MANAGER);
+            Object mgr = mgrCls.getMethod("getInstance", Context.class).invoke(null, context);
+            if (mgr != null) {
+                Object clients = mgrCls.getMethod("getClientNotifiDevices").invoke(mgr);
+                appendNotifiDevicesToMap(map, clients, "cache_client");
+            }
+        } catch (Throwable ignored) {
+        }
+        // 2. 再合并 LyraDiscover 当前在线发现的设备
+        try {
+            Class<?> lyraCls = cl.loadClass(CLS_LYRA_DISCOVER);
+            Object lyra = lyraCls.getMethod("getInstance", Context.class).invoke(null, context);
+            if (lyra != null) {
+                Field f = lyraCls.getDeclaredField("mNotifiDevices");
+                f.setAccessible(true);
+                Object m = f.get(lyra);
+                if (m instanceof Map) {
+                    appendNotifiDevicesToMap(map, ((Map<?, ?>) m).values(), "lyra_live");
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        // 3. 兜底从 Continuity NetworkingManager 获取当前可信近场手机/平板
+        try {
+            Class<?> nmCls = cl.loadClass("com.xiaomi.continuity.networking.NetworkingManager");
+            Object nm = nmCls.getMethod("getInstance", Context.class).invoke(null, context);
+            Object localInfo = nm != null ? nmCls.getMethod("getLocalDeviceInfo").invoke(nm) : null;
+            String localId = localInfo != null
+                    ? String.valueOf(localInfo.getClass().getMethod("getDeviceId").invoke(localInfo))
+                    : "";
+            Object listObj = nm != null ? nmCls.getMethod("getTrustedDeviceList").invoke(nm) : null;
+            if (listObj instanceof Collection) {
+                for (Object td : (Collection<?>) listObj) {
+                    if (td == null) continue;
+                    String id = String.valueOf(td.getClass().getMethod("getDeviceId").invoke(td));
+                    if (id.isEmpty() || id.equals(localId)) continue;
+                    int type = ((Number) td.getClass().getMethod("getDeviceType").invoke(td)).intValue();
+                    if (type != 1 && type != 2) continue;
+                    String name = String.valueOf(td.getClass().getMethod("getDeviceName").invoke(td));
+                    boolean hasWlan = Boolean.TRUE.equals(td.getClass().getMethod("hasWlan").invoke(td));
+                    JSONObject existing = map.get(id);
+                    if (existing == null) {
+                        JSONObject item = new JSONObject();
+                        item.put("deviceId", id);
+                        item.put("deviceName", name.isEmpty() ? id : name);
+                        item.put("deviceType", type);
+                        item.put("deviceTypeName", MilinkBridgeHandler.resolveDeviceTypeName(type));
+                        item.put("isOnline", hasWlan);
+                        item.put("isLyra", true);
+                        item.put("source", "trusted_list");
+                        map.put(id, item);
+                    } else {
+                        existing.put("isOnline", existing.optBoolean("isOnline", false) || hasWlan);
+                        if (existing.optString("deviceName", "").isEmpty() && !name.isEmpty()) {
+                            existing.put("deviceName", name);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return map;
+    }
+
+    private static void appendNotifiDevicesToMap(
+            Map<String, JSONObject> map,
+            Object collectionObj,
+            String source
+    ) {
+        if (!(collectionObj instanceof Collection)) return;
+        for (Object dev : (Collection<?>) collectionObj) {
+            if (dev == null) continue;
+            try {
+                Class<?> c = dev.getClass();
+                String id = String.valueOf(c.getMethod("getDeviceId").invoke(dev));
+                if (id.isEmpty()) continue;
+                int type = ((Number) c.getMethod("getDeviceType").invoke(dev)).intValue();
+                if (type == 16777280) continue; // 跳过 Apple Watch，此处聚焦小米设备
+                String marketName = safeStr(c.getMethod("getMarketName").invoke(dev));
+                String devName = safeStr(c.getMethod("getDeviceName").invoke(dev));
+                String displayName = !marketName.isEmpty() ? marketName : (!devName.isEmpty() ? devName : id);
+                Object isLyraObj = c.getMethod("isLyra").invoke(dev);
+                boolean isLyra = Boolean.TRUE.equals(isLyraObj);
+                int subStatus = ((Number) c.getMethod("getSubscribeStatus").invoke(dev)).intValue();
+
+                JSONObject existing = map.get(id);
+                if (existing == null) {
+                    existing = new JSONObject();
+                    existing.put("deviceId", id);
+                    existing.put("deviceName", displayName);
+                    existing.put("deviceType", type);
+                    existing.put("deviceTypeName", MilinkBridgeHandler.resolveDeviceTypeName(type));
+                    existing.put("isOnline", "lyra_live".equals(source));
+                    existing.put("isLyra", isLyra);
+                    existing.put("subscribeStatus", subStatus);
+                    existing.put("source", source);
+                    map.put(id, existing);
+                } else {
+                    if ("lyra_live".equals(source)) {
+                        existing.put("isOnline", true);
+                    }
+                    if (!displayName.equals(id)) {
+                        existing.put("deviceName", displayName);
+                    }
+                    existing.put("subscribeStatus", subStatus);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static JSONArray readSubscriptionsJson(Context context, ClassLoader cl, String feature) {
+        JSONArray arr = new JSONArray();
+        try {
+            Class<?> smCls = cl.loadClass(CLS_SUBSCRIPTION_MANAGER);
+            Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
+            Object sm = ctor.newInstance(context, feature);
+            Object listObj = smCls.getMethod("getSubDeviceAppList").invoke(sm);
+            if (listObj instanceof Collection) {
+                for (Object info : (Collection<?>) listObj) {
+                    if (info == null) continue;
+                    Class<?> dc = info.getClass();
+                    String id = safeStr(dc.getMethod("getDeviceId").invoke(info));
+                    String name = safeStr(dc.getMethod("getDeviceName").invoke(info));
+                    int type = ((Number) dc.getMethod("getDeviceType").invoke(info)).intValue();
+                    int sw = ((Number) dc.getMethod("getDeviceSwitch").invoke(info)).intValue();
+                    JSONArray apps = new JSONArray();
+                    Object appListObj = dc.getMethod("getSubscriptionAppInfoList").invoke(info);
+                    if (appListObj instanceof Collection) {
+                        for (Object appInfo : (Collection<?>) appListObj) {
+                            if (appInfo == null) continue;
+                            String pkg = safeStr(appInfo.getClass().getMethod("getPackageName").invoke(appInfo));
+                            if (!pkg.isEmpty()) apps.put(pkg);
+                        }
+                    }
+                    JSONObject item = new JSONObject();
+                    item.put("deviceId", id);
+                    item.put("deviceName", name.isEmpty() ? id : name);
+                    item.put("deviceType", type);
+                    item.put("deviceTypeName", MilinkBridgeHandler.resolveDeviceTypeName(type));
+                    item.put("deviceSwitch", sw);
+                    item.put("apps", apps);
+                    arr.put(item);
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return arr;
+    }
+
+    private static List<String> readDeviceSubscribedApps(
+            Context context,
+            ClassLoader cl,
+            String feature,
+            String deviceId
+    ) {
+        List<String> result = new ArrayList<>();
+        try {
+            Class<?> smCls = cl.loadClass(CLS_SUBSCRIPTION_MANAGER);
+            Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
+            Object sm = ctor.newInstance(context, feature);
+            Object info = smCls.getMethod("getSubDeviceApp", String.class).invoke(sm, deviceId);
+            if (info != null) {
+                Object appListObj = info.getClass().getMethod("getSubscriptionAppInfoList").invoke(info);
+                if (appListObj instanceof Collection) {
+                    for (Object appInfo : (Collection<?>) appListObj) {
+                        if (appInfo == null) continue;
+                        String pkg = safeStr(appInfo.getClass().getMethod("getPackageName").invoke(appInfo));
+                        if (!pkg.isEmpty()) result.add(pkg);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return result;
+    }
+
+    private static void removeLocalDeviceSub(
+            Context context,
+            ClassLoader cl,
+            String feature,
+            String deviceId
+    ) {
+        try {
+            Class<?> smCls = cl.loadClass(CLS_SUBSCRIPTION_MANAGER);
+            Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
+            Object sm = ctor.newInstance(context, feature);
+            smCls.getMethod("removeSubDeviceApp", String.class).invoke(sm, deviceId);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static boolean isNlsListenerEnabled(Context context) {
+        try {
+            String enabled = Settings.Secure.getString(
+                    context.getContentResolver(), "enabled_notification_listeners");
+            if (enabled == null) return false;
+            return enabled.contains("com.milink.service/com.xiaomi.dist.notification.listener.NotifTransListenerService")
+                    || enabled.contains("com.xiaomi.dist.notification.listener.NotifTransListenerService");
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static String getCurrentProcessName(Context context) {
+        try {
+            if (Build.VERSION.SDK_INT >= 28) {
+                return android.app.Application.getProcessName();
+            }
+        } catch (Throwable ignored) {
+        }
+        return context != null ? context.getPackageName() : "";
+    }
+
+    private static String safeStr(Object obj) {
+        return obj == null ? "" : String.valueOf(obj);
+    }
+
+    private static void invokeStatic(Class<?> cls, String name, Class<?>[] paramTypes, Object... args) {
+        try {
+            Method m = cls.getMethod(name, paramTypes);
+            m.setAccessible(true);
+            m.invoke(null, args);
+        } catch (Throwable ignored) {
+        }
+    }
+}

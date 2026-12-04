@@ -44,6 +44,93 @@ class BridgeClient(private val context: Context) {
     suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
         callProviderList(BridgeProtocol.MILINK_AUTHORITIES, action, payload)
 
+    suspend fun callMilinkNotif(action: String, payload: JSONObject = JSONObject()): BridgeResult =
+        callProviderList(BridgeProtocol.MILINK_NOTIF_AUTHORITIES, action, payload)
+
+    suspend fun fetchNativeNotifyState(): NativeNotifyState = withContext(Dispatchers.IO) {
+        val res = callMilinkNotif("get_native_notify_state")
+        if (!res.ok) {
+            return@withContext NativeNotifyState(alive = false, error = res.error)
+        }
+        val d = res.data
+        NativeNotifyState(
+            alive = true,
+            processName = d.optString("processName", ""),
+            isTablet = d.optBoolean("isTablet", false),
+            connectionServiceEnabled = d.optBoolean("connectionServiceEnabled", false),
+            privacyEnabled = d.optBoolean("privacyEnabled", false),
+            padReceiveRaw = d.optInt("padReceiveRaw", -1),
+            padReceiveEnabled = d.optBoolean("padReceiveEnabled", false),
+            miPhoneSendEnabled = d.optBoolean("miPhoneSendEnabled", false),
+            nlsEnabled = d.optBoolean("nlsEnabled", false),
+            discoveredDevices = parseNativeDevices(d.optJSONArray("discoveredDevices")),
+            receiveSubscriptions = parseNativeSubscriptions(d.optJSONArray("receiveSubscriptions")),
+            sendSubscriptions = parseNativeSubscriptions(d.optJSONArray("sendSubscriptions"))
+        )
+    }
+
+    private fun parseNativeDevices(arr: JSONArray?): List<NativeNotifyDeviceInfo> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = mutableListOf<NativeNotifyDeviceInfo>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("deviceId", "")
+            if (id.isEmpty()) continue
+            list.add(
+                NativeNotifyDeviceInfo(
+                    deviceId = id,
+                    deviceName = obj.optString("deviceName", id),
+                    deviceType = obj.optInt("deviceType", 0),
+                    deviceTypeName = obj.optString("deviceTypeName", "设备"),
+                    isOnline = obj.optBoolean("isOnline", false),
+                    subscribeStatus = obj.optInt("subscribeStatus", 0),
+                    source = obj.optString("source", "")
+                )
+            )
+        }
+        return list.sortedWith(
+            compareByDescending<NativeNotifyDeviceInfo> { it.isOnline }
+                .thenBy { it.deviceName.lowercase() }
+        )
+    }
+
+    private fun parseNativeSubscriptions(arr: JSONArray?): List<NativeSubscriptionEntry> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = mutableListOf<NativeSubscriptionEntry>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val id = obj.optString("deviceId", "")
+            if (id.isEmpty()) continue
+            val appsArr = obj.optJSONArray("apps")
+            val apps = mutableListOf<String>()
+            if (appsArr != null) {
+                for (j in 0 until appsArr.length()) {
+                    val pkg = appsArr.optString(j, "")
+                    if (pkg.isNotEmpty()) apps.add(pkg)
+                }
+            }
+            list.add(
+                NativeSubscriptionEntry(
+                    deviceId = id,
+                    deviceName = obj.optString("deviceName", id),
+                    deviceType = obj.optInt("deviceType", 0),
+                    deviceTypeName = obj.optString("deviceTypeName", "设备"),
+                    deviceSwitch = obj.optInt("deviceSwitch", 1),
+                    apps = apps
+                )
+            )
+        }
+        return list
+    }
+
+    suspend fun openFeatureNotificationPage(activity: Activity? = null): String? = withContext(Dispatchers.IO) {
+        val pi = fetchMilinkPendingIntent("get_feature_notify_pending_intent")
+        if (pi != null && launchPendingIntent(pi, activity)) {
+            return@withContext null
+        }
+        "打开系统原生跨设备通知设置页失败，请确认设备互联 Bridge 已挂载并在本页开启「解锁平板原生跨设备通知」。"
+    }
+
     suspend fun callVoiceAssist(action: String, payload: JSONObject = JSONObject()): BridgeResult =
         callProviderList(BridgeProtocol.VOICEASSIST_AUTHORITIES, action, payload)
 
@@ -389,51 +476,8 @@ class BridgeClient(private val context: Context) {
     suspend fun openMilinkSettingsPage(activity: Activity? = null): String? = withContext(Dispatchers.IO) {
         // 1. 通过已挂载的 com.milink.service 签发 PendingIntent，合法绕过 miui.permission.USE_INTERNAL_GENERAL_API 限制直达 ConnectivityActivity
         val pi = fetchMilinkPendingIntent("get_settings_pending_intent")
-        if (pi != null) {
-            val optionsBundle = if (Build.VERSION.SDK_INT >= 34) {
-                val mode = if (Build.VERSION.SDK_INT >= 36) {
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
-                } else {
-                    @Suppress("DEPRECATION")
-                    ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
-                }
-                ActivityOptions.makeBasic()
-                    .setPendingIntentBackgroundActivityStartMode(mode)
-                    .toBundle()
-            } else {
-                null
-            }
-            val launched = withContext(Dispatchers.Main) {
-                try {
-                    if (activity != null && !activity.isFinishing) {
-                        activity.startIntentSender(
-                            pi.intentSender,
-                            null,
-                            0,
-                            0,
-                            0,
-                            optionsBundle
-                        )
-                    } else if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
-                        pi.send(optionsBundle)
-                    } else {
-                        pi.send()
-                    }
-                    true
-                } catch (_: Throwable) {
-                    try {
-                        if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
-                            pi.send(optionsBundle)
-                        } else {
-                            pi.send()
-                        }
-                        true
-                    } catch (_: Throwable) {
-                        false
-                    }
-                }
-            }
-            if (launched) return@withContext null
+        if (pi != null && launchPendingIntent(pi, activity)) {
+            return@withContext null
         }
 
         // 2. Bridge 未挂载时的降级方案：打开无权限限制的设备互联主页 (CirculateWorldActivity)
@@ -466,6 +510,52 @@ class BridgeClient(private val context: Context) {
             }
         }
         "未检测到设备互联页面，已打开系统设置，请手动进入「更多连接 / 设备互联」"
+    }
+
+    private suspend fun launchPendingIntent(pi: PendingIntent, activity: Activity?): Boolean {
+        val optionsBundle = if (Build.VERSION.SDK_INT >= 34) {
+            val mode = if (Build.VERSION.SDK_INT >= 36) {
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+            } else {
+                @Suppress("DEPRECATION")
+                ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED
+            }
+            ActivityOptions.makeBasic()
+                .setPendingIntentBackgroundActivityStartMode(mode)
+                .toBundle()
+        } else {
+            null
+        }
+        return withContext(Dispatchers.Main) {
+            try {
+                if (activity != null && !activity.isFinishing) {
+                    activity.startIntentSender(
+                        pi.intentSender,
+                        null,
+                        0,
+                        0,
+                        0,
+                        optionsBundle
+                    )
+                } else if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
+                    pi.send(optionsBundle)
+                } else {
+                    pi.send()
+                }
+                true
+            } catch (_: Throwable) {
+                try {
+                    if (Build.VERSION.SDK_INT >= 34 && optionsBundle != null) {
+                        pi.send(optionsBundle)
+                    } else {
+                        pi.send()
+                    }
+                    true
+                } catch (_: Throwable) {
+                    false
+                }
+            }
+        }
     }
 
     private fun fetchMilinkPendingIntent(action: String): PendingIntent? {
