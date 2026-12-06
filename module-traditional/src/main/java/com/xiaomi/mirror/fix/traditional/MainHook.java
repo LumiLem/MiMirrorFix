@@ -56,6 +56,9 @@ public class MainHook implements IXposedHookLoadPackage {
         } else if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
             VoiceAssistHook.hook(lpparam.classLoader);
+        } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(lpparam.packageName)) {
+            XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
+            SystemUIHook.hook(lpparam.classLoader);
         }
     }
 }

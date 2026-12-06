@@ -59,6 +59,9 @@ public class MainModule extends XposedModule {
         } else if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
             VoiceAssistHooker.hook(this, classLoader);
+        } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(packageName)) {
+            log("Target loaded: " + packageName);
+            SystemUIHooker.hook(this, classLoader);
         }
     }
 }

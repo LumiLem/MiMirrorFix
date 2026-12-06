@@ -33,6 +33,7 @@ public final class BridgeProtocol {
     public static final String MILINK_PACKAGE = "com.milink.service";
     public static final String SUB_RESULTS_AUTHORITY = "com.xiaomi.dist.notification.SubResultsProvider";
     public static final String VOICEASSIST_PACKAGE = "com.miui.voiceassist";
+    public static final String SYSTEMUI_PACKAGE = "com.android.systemui";
     public static final String MIRROR_PACKAGE = "com.xiaomi.mirror";
 
     public static final String[] MILINK_AUTHORITIES = new String[]{

@@ -36,6 +36,8 @@ public final class FocusIslandSyncHelper {
     private static final String EXTRA_FOCUS_CUSTOM = "miui.focus.param.custom";
     private static final String KEY_RPC_FOCUS = "mmfFocus";
     private static final String KEY_FALLBACK_PIC = "miui.focus.pic_app_ic";
+    private static final String KEY_JSON_AUTO_PROFILE = "mmfAutoProfile";
+    private static final String KEY_EXTRA_FWD_FOCUS = "mmf.fwdFocus";
 
     private static final int MAX_CACHE_ENTRIES = 64;
     private static final long CACHE_TTL_MS = 120_000L;
@@ -242,6 +244,7 @@ public final class FocusIslandSyncHelper {
 
             if (!payload.fallbackIsland && payload.paramJson != null && !payload.paramJson.isEmpty()) {
                 extras.putString(EXTRA_FOCUS_PARAM, payload.paramJson);
+                extras.putBoolean(KEY_EXTRA_FWD_FOCUS, true);
                 Bundle picsBundle = decodePicsBundle(payload.picsBase64);
                 if (resolvedAppIcon != null) {
                     populateFallbackPicKeys(payload.paramJson, resolvedAppIcon, picsBundle);
@@ -261,6 +264,7 @@ public final class FocusIslandSyncHelper {
 
             String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText);
             extras.putString(EXTRA_FOCUS_PARAM, fallbackParam);
+            extras.putBoolean(KEY_EXTRA_FWD_FOCUS, true);
             if (resolvedAppIcon != null) {
                 Bundle picsBundle = new Bundle();
                 picsBundle.putParcelable(KEY_FALLBACK_PIC, resolvedAppIcon);
@@ -343,6 +347,7 @@ public final class FocusIslandSyncHelper {
                         && root.optString("profilePicture", "").isEmpty()) {
                     root.put("profilePicture", KEY_FALLBACK_PIC);
                     root.put("showSmallIcon", false);
+                    root.put(KEY_JSON_AUTO_PROFILE, true);
                 }
             }
             return root.toString();
@@ -572,6 +577,36 @@ public final class FocusIslandSyncHelper {
             }
             idx = end;
         }
+    }
+
+    public static boolean isForwardedFocusSbn(StatusBarNotification sbn) {
+        if (sbn == null || !BridgeProtocol.VOICEASSIST_PACKAGE.equals(sbn.getPackageName())) {
+            return false;
+        }
+        Notification n = sbn.getNotification();
+        if (n == null || n.extras == null) return false;
+        String tag = sbn.getTag();
+        return (tag != null && tag.startsWith("nf:")) || n.extras.getBoolean(KEY_EXTRA_FWD_FOCUS, false);
+    }
+
+    public static Icon resolveForwardedAppIcon(Context context, StatusBarNotification sbn) {
+        if (sbn == null) return null;
+        Notification n = sbn.getNotification();
+        if (n == null || n.extras == null) return null;
+        Bundle extras = n.extras;
+        Bundle picsBundle = extras.getBundle(EXTRA_FOCUS_PICS);
+        if (picsBundle != null) {
+            @SuppressWarnings("deprecation")
+            Object fallbackPic = picsBundle.get(KEY_FALLBACK_PIC);
+            if (fallbackPic instanceof Icon && !isVoiceAssistResourceIcon((Icon) fallbackPic)) {
+                return (Icon) fallbackPic;
+            }
+            if (fallbackPic instanceof Bitmap && !((Bitmap) fallbackPic).isRecycled()) {
+                return Icon.createWithBitmap((Bitmap) fallbackPic);
+            }
+        }
+        String pkg = safeStr(extras.getString("hyperOs.packageName", ""));
+        return extractAppIconFromNotification(context, pkg, extras, n);
     }
 
     private static Icon extractAppIconFromNotification(

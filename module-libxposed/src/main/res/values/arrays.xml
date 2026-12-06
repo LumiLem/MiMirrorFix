@@ -5,5 +5,6 @@
         <item>com.xiaomi.mirror</item>
         <item>com.milink.service</item>
         <item>com.miui.voiceassist</item>
+        <item>com.android.systemui</item>
     </string-array>
 </resources>
