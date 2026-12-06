@@ -40,7 +40,6 @@ public final class FocusIslandSyncHelper {
     private static final int MAX_CACHE_ENTRIES = 64;
     private static final long CACHE_TTL_MS = 120_000L;
     private static final int MAX_ICON_PX = 72;
-    private static final int WEBP_ENCODE_QUALITY = 72;
     private static final int MAX_TOTAL_PICS_B64_CHARS = 14_000;
     private static final int MAX_MMF_FOCUS_JSON_CHARS = 24_000;
 
@@ -70,7 +69,14 @@ public final class FocusIslandSyncHelper {
         }
 
         String pkg = safeStr(sbn.getPackageName());
+        if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(pkg)) {
+            return;
+        }
         String notifKey = safeStr(sbn.getKey());
+        String sbnTag = sbn.getTag();
+        if (sbnTag != null && sbnTag.startsWith("nf:")) {
+            return;
+        }
         String title = charSeqToString(extras.getCharSequence("android.title"));
         String content = charSeqToString(extras.getCharSequence("android.text"));
 
@@ -229,19 +235,21 @@ public final class FocusIslandSyncHelper {
         if (payload == null) return;
 
         try {
+            Icon resolvedAppIcon = extractAppIconFromNotification(context, pkg, extras, notification);
+            if (resolvedAppIcon != null) {
+                fixVoiceAssistAppIconExtra(extras, resolvedAppIcon);
+            }
+
             if (!payload.fallbackIsland && payload.paramJson != null && !payload.paramJson.isEmpty()) {
                 extras.putString(EXTRA_FOCUS_PARAM, payload.paramJson);
                 Bundle picsBundle = decodePicsBundle(payload.picsBase64);
-                if (picsBundle.isEmpty()) {
-                    Icon fallbackIcon = extractAppIconFromNotification(extras, notification);
-                    if (fallbackIcon != null) {
-                        populateFallbackPicKeys(payload.paramJson, fallbackIcon, picsBundle);
-                    }
+                if (resolvedAppIcon != null) {
+                    populateFallbackPicKeys(payload.paramJson, resolvedAppIcon, picsBundle);
                 }
                 if (!picsBundle.isEmpty()) {
                     extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
                 }
-                Log.i(TAG, "Applied synced focus param_v2 to forwarded notification pkg=" + pkg
+                Log.i(TAG, "Applied synced focus param to forwarded notification pkg=" + pkg
                         + " pics=" + picsBundle.size());
                 return;
             }
@@ -251,12 +259,11 @@ public final class FocusIslandSyncHelper {
             String effectiveText = !text.isEmpty() ? text : payload.content;
             if (effectiveTitle.isEmpty() && effectiveText.isEmpty()) return;
 
-            Icon appIcon = extractAppIconFromNotification(extras, notification);
             String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText);
             extras.putString(EXTRA_FOCUS_PARAM, fallbackParam);
-            if (appIcon != null) {
+            if (resolvedAppIcon != null) {
                 Bundle picsBundle = new Bundle();
-                picsBundle.putParcelable(KEY_FALLBACK_PIC, appIcon);
+                picsBundle.putParcelable(KEY_FALLBACK_PIC, resolvedAppIcon);
                 extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
             }
             Log.i(TAG, "Applied generic fallback super island pkg=" + pkg);
@@ -306,21 +313,87 @@ public final class FocusIslandSyncHelper {
         try {
             JSONObject root = new JSONObject(rawParam);
             JSONObject paramV2 = root.optJSONObject("param_v2");
-            if (paramV2 == null) {
+            JSONObject paramVoipV2 = root.optJSONObject("param_voip_v2");
+            boolean isProtocolV2 = (paramV2 != null || paramVoipV2 != null);
+            String scene = root.optString("scene", "");
+            boolean isProtocolV1 = !isProtocolV2 && !scene.isEmpty();
+            if (!isProtocolV2 && !isProtocolV1) {
                 return null;
             }
+
             stripLocalActionsRecursively(root);
-            if (root.has("enableFloat")) {
+            if (root.has("enableFloat") || isProtocolV1) {
                 root.put("enableFloat", true);
             }
-            if (root.has("filterWhenNoPermission")) {
+            if (root.has("filterWhenNoPermission") || isProtocolV1) {
                 root.put("filterWhenNoPermission", false);
             }
-            paramV2.put("filterWhenNoPermission", false);
-            paramV2.put("enableFloat", true);
+            if (paramV2 != null) {
+                paramV2.put("filterWhenNoPermission", false);
+                paramV2.put("enableFloat", true);
+                fillMissingIslandPicRefs(paramV2.optJSONObject("param_island"));
+            }
+            if (isProtocolV1) {
+                JSONObject paramIsland = root.optJSONObject("param_island");
+                fillMissingIslandPicRefs(paramIsland);
+                if (paramIsland == null && root.optString("tickerPic", "").isEmpty()) {
+                    root.put("tickerPic", KEY_FALLBACK_PIC);
+                }
+                if (("foodDelivery".equals(scene) || "templateRevertProgressScene".equals(scene))
+                        && root.optString("profilePicture", "").isEmpty()) {
+                    root.put("profilePicture", KEY_FALLBACK_PIC);
+                    root.put("showSmallIcon", false);
+                }
+            }
             return root.toString();
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private static void fillMissingIslandPicRefs(JSONObject paramIsland) throws Exception {
+        if (paramIsland == null) return;
+        if (paramIsland.has("dismissIsland")) {
+            paramIsland.put("dismissIsland", false);
+        }
+        fillPicInfoObject(paramIsland);
+        if (!paramIsland.has("smallIslandArea")) {
+            JSONObject smallPic = new JSONObject()
+                    .put("type", 1)
+                    .put("pic", KEY_FALLBACK_PIC);
+            paramIsland.put("smallIslandArea", new JSONObject().put("picInfo", smallPic));
+        }
+    }
+
+    private static void fillPicInfoObject(Object node) throws Exception {
+        if (node instanceof JSONObject) {
+            JSONObject obj = (JSONObject) node;
+            if (obj.has("picInfo")) {
+                JSONObject picInfo = obj.optJSONObject("picInfo");
+                if (picInfo != null
+                        && picInfo.optInt("type", 1) == 1
+                        && picInfo.optString("pic", "").isEmpty()) {
+                    picInfo.put("pic", KEY_FALLBACK_PIC);
+                }
+            }
+            if (obj.has("animIconInfo")) {
+                JSONObject anim = obj.optJSONObject("animIconInfo");
+                if (anim != null
+                        && anim.optInt("type", 1) == 1
+                        && anim.optString("src", "").isEmpty()) {
+                    anim.put("src", KEY_FALLBACK_PIC);
+                }
+            }
+            Iterator<String> keys = obj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                fillPicInfoObject(obj.opt(k));
+            }
+        } else if (node instanceof JSONArray) {
+            JSONArray arr = (JSONArray) node;
+            for (int i = 0; i < arr.length(); i++) {
+                fillPicInfoObject(arr.opt(i));
+            }
         }
     }
 
@@ -421,6 +494,11 @@ public final class FocusIslandSyncHelper {
                 }
             }
             if (raw == null || raw.isRecycled()) return null;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && raw.getConfig() == Bitmap.Config.HARDWARE) {
+                raw = raw.copy(Bitmap.Config.ARGB_8888, false);
+                if (raw == null) return null;
+            }
             int w = raw.getWidth();
             int h = raw.getHeight();
             if (w <= 0 || h <= 0) return null;
@@ -439,7 +517,14 @@ public final class FocusIslandSyncHelper {
     private static Bitmap drawableToBitmap(Drawable d) {
         if (d instanceof BitmapDrawable) {
             Bitmap b = ((BitmapDrawable) d).getBitmap();
-            if (b != null) return b;
+            if (b != null) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                        && b.getConfig() == Bitmap.Config.HARDWARE) {
+                    Bitmap copy = b.copy(Bitmap.Config.ARGB_8888, false);
+                    if (copy != null) return copy;
+                }
+                return b;
+            }
         }
         int w = d.getIntrinsicWidth() > 0 ? Math.min(d.getIntrinsicWidth(), MAX_ICON_PX) : MAX_ICON_PX;
         int h = d.getIntrinsicHeight() > 0 ? Math.min(d.getIntrinsicHeight(), MAX_ICON_PX) : MAX_ICON_PX;
@@ -452,11 +537,13 @@ public final class FocusIslandSyncHelper {
 
     private static String encodeBitmapBase64(Bitmap bmp) {
         try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                    && bmp.getConfig() == Bitmap.Config.HARDWARE) {
+                bmp = bmp.copy(Bitmap.Config.ARGB_8888, false);
+                if (bmp == null) return null;
+            }
             ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            Bitmap.CompressFormat fmt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
-                    ? Bitmap.CompressFormat.WEBP_LOSSY
-                    : Bitmap.CompressFormat.PNG;
-            bmp.compress(fmt, WEBP_ENCODE_QUALITY, baos);
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
             return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
         } catch (Throwable ignored) {
             return null;
@@ -487,16 +574,66 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static Icon extractAppIconFromNotification(Bundle extras, Notification notification) {
+    private static Icon extractAppIconFromNotification(
+            Context context,
+            String pkg,
+            Bundle extras,
+            Notification notification
+    ) {
+        // 1. 超级小爱转发子节点会在 hyperOs.msgProfile 与 largeIcon 填入源应用彩色图标，
+        // 而 miui.appIcon 被设为超级小爱的单色 ic_notif_phone_badge 矢量资源，必须优先避开它
+        @SuppressWarnings("deprecation")
+        Object msgProfile = extras.get("hyperOs.msgProfile");
+        if (msgProfile instanceof Bitmap && !((Bitmap) msgProfile).isRecycled()) {
+            return Icon.createWithBitmap((Bitmap) msgProfile);
+        }
+        if (msgProfile instanceof Icon && !isVoiceAssistResourceIcon((Icon) msgProfile)) {
+            return (Icon) msgProfile;
+        }
+
+        Icon largeIcon = notification.getLargeIcon();
+        if (largeIcon != null && !isVoiceAssistResourceIcon(largeIcon)) {
+            return largeIcon;
+        }
+
         @SuppressWarnings("deprecation")
         Object miuiIcon = extras.get("miui.appIcon");
-        if (miuiIcon instanceof Icon) {
-            return (Icon) miuiIcon;
-        }
-        if (miuiIcon instanceof Bitmap) {
+        if (miuiIcon instanceof Bitmap && !((Bitmap) miuiIcon).isRecycled()) {
             return Icon.createWithBitmap((Bitmap) miuiIcon);
         }
-        return notification.getLargeIcon();
+        if (miuiIcon instanceof Icon && !isVoiceAssistResourceIcon((Icon) miuiIcon)) {
+            return (Icon) miuiIcon;
+        }
+
+        if (context != null && pkg != null && !pkg.isEmpty()) {
+            try {
+                Drawable d = context.getPackageManager().getApplicationIcon(pkg);
+                Bitmap bmp = drawableToBitmap(d);
+                if (bmp != null) {
+                    return Icon.createWithBitmap(bmp);
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static boolean isVoiceAssistResourceIcon(Icon icon) {
+        if (icon == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            return icon.getType() == Icon.TYPE_RESOURCE
+                    && BridgeProtocol.VOICEASSIST_PACKAGE.equals(icon.getResPackage());
+        }
+        return false;
+    }
+
+    private static void fixVoiceAssistAppIconExtra(Bundle extras, Icon resolvedAppIcon) {
+        if (extras == null || resolvedAppIcon == null) return;
+        @SuppressWarnings("deprecation")
+        Object current = extras.get("miui.appIcon");
+        if (current == null || (current instanceof Icon && isVoiceAssistResourceIcon((Icon) current))) {
+            extras.putParcelable("miui.appIcon", resolvedAppIcon);
+        }
     }
 
     private static String buildGenericIslandParamJson(String title, String content) throws Exception {
