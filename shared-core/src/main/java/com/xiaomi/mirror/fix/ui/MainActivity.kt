@@ -323,14 +323,11 @@ private fun ControlCenterApp(
         listOf(
             NavigationItem("跨设备通知", AppSymbols.Notifications),
             NavigationItem("设备互联", AppSymbols.Interconnect),
-            NavigationItem("模块", AppSymbols.ModuleSettings)
+            NavigationItem("设置", AppSymbols.ModuleSettings)
         )
     }
     val glassNavItems = remember(navItems) {
         navItems.map { GlassNavigationItem(icon = it.icon, label = it.label) }
-    }
-    val railSecondaryItems = remember {
-        listOf(GlassNavigationItem(icon = AppSymbols.Refresh, label = "刷新状态"))
     }
 
     val useGlassRail = metrics.isWideScreen && appearance.barStyle != NavigationBarStyle.CLASSIC
@@ -413,7 +410,6 @@ private fun ControlCenterApp(
             when (page) {
                 0 -> NotificationsTab(
                     outerPadding = contentOuterPadding,
-                    isRefreshing = isRefreshing,
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
                     nativeNotifyState = nativeNotifyState,
@@ -647,7 +643,6 @@ private fun ControlCenterApp(
 
                 1 -> InterconnectTab(
                     outerPadding = contentOuterPadding,
-                    isRefreshing = isRefreshing,
                     milinkStatus = milinkStatus,
                     milinkDeleteEnabled = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE),
@@ -776,7 +771,6 @@ private fun ControlCenterApp(
 
                 else -> ModuleTab(
                     outerPadding = contentOuterPadding,
-                    isRefreshing = isRefreshing,
                     modulePackageName = modulePackageName,
                     moduleVersionLabel = moduleVersionLabel,
                     vaStatus = vaStatus,
@@ -878,14 +872,11 @@ private fun ControlCenterApp(
                                     onSelect = { idx ->
                                         if (idx < glassNavItems.size) {
                                             selectTab(idx)
-                                        } else {
-                                            refreshAll()
                                         }
                                     },
                                     backdrop = railOrBottomBackdrop,
                                     modifier = Modifier.windowInsetsPadding(pageInsets.windowInsets),
                                     state = glassRailState,
-                                    secondaryItems = railSecondaryItems,
                                     defaultWindowInsetsPadding = false
                                 )
                             }

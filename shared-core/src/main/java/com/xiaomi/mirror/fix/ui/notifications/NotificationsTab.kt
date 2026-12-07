@@ -39,7 +39,6 @@ import top.yukonga.miuix.kmp.basic.SmallTitle
 @Composable
 fun NotificationsTab(
     outerPadding: PaddingValues,
-    isRefreshing: Boolean,
     vaStatus: VoiceAssistStatus,
     milinkStatus: MilinkStatusSnapshot,
     nativeNotifyState: NativeNotifyState,
@@ -273,10 +272,7 @@ fun NotificationsTab(
 
     AdaptiveTabScaffold(
         title = "跨设备通知",
-        subtitle = if (isTablet) "平板通知收发与焦点样式" else "通知流转与焦点样式",
         outerPadding = outerPadding,
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
         singleColumnContent = {
             renderSolutionCard()
             if (isTablet) {

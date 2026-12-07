@@ -7,10 +7,9 @@ import top.yukonga.miuix.kmp.icon.symbol.AppSettings
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Info
-import top.yukonga.miuix.kmp.icon.symbol.Notifications
+import top.yukonga.miuix.kmp.icon.symbol.NotificationReminders
 import top.yukonga.miuix.kmp.icon.symbol.PadDevice
 import top.yukonga.miuix.kmp.icon.symbol.Phone
-import top.yukonga.miuix.kmp.icon.symbol.Refresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.XiaomiOneFingerLink
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -28,10 +27,9 @@ object AppSymbols {
     fun vectorOf(symbol: VariableSymbol): ImageVector =
         vectorCache.computeIfAbsent(symbol) { it.toImageVector(weight = SymbolWeights.Regular) }
 
-    val Notifications: ImageVector get() = vectorOf(MiuixIcons.Symbol.Notifications)
+    val Notifications: ImageVector get() = vectorOf(MiuixIcons.Symbol.NotificationReminders)
     val Interconnect: ImageVector get() = vectorOf(MiuixIcons.Symbol.XiaomiOneFingerLink)
     val ModuleSettings: ImageVector get() = vectorOf(MiuixIcons.Symbol.AppSettings)
-    val Refresh: ImageVector get() = vectorOf(MiuixIcons.Symbol.Refresh)
     val ChevronForward: ImageVector get() = vectorOf(MiuixIcons.Symbol.ChevronForward)
     val Info: ImageVector get() = vectorOf(MiuixIcons.Symbol.Info)
     val Delete: ImageVector get() = vectorOf(MiuixIcons.Symbol.Delete)

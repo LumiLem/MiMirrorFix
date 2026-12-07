@@ -110,7 +110,6 @@ private val ScaleDigitsOnlyTransformation = InputTransformation {
 @Composable
 fun ModuleTab(
     outerPadding: PaddingValues,
-    isRefreshing: Boolean,
     modulePackageName: String,
     moduleVersionLabel: String,
     vaStatus: VoiceAssistStatus,
@@ -646,11 +645,8 @@ fun ModuleTab(
     }
 
     AdaptiveTabScaffold(
-        title = "模块设置",
-        subtitle = archLabel,
+        title = "设置",
         outerPadding = outerPadding,
-        isRefreshing = isRefreshing,
-        onRefresh = onRefreshAll,
         singleColumnContent = {
             renderOverviewFixesAndScopes()
             renderAppearanceEntryAndAbout()

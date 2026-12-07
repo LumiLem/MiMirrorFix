@@ -49,7 +49,6 @@ import java.util.Locale
 @Composable
 fun InterconnectTab(
     outerPadding: PaddingValues,
-    isRefreshing: Boolean,
     milinkStatus: MilinkStatusSnapshot,
     milinkDeleteEnabled: Boolean,
     onToggleMilinkDelete: (Boolean) -> Unit,
@@ -90,7 +89,8 @@ fun InterconnectTab(
                         "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
                     } else {
                         milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 后重启该应用"
-                    }
+                    },
+                    onClick = onRefresh
                 )
                 SwitchPreference(
                     title = "受限开关强制生效",
@@ -175,7 +175,7 @@ fun InterconnectTab(
             MilinkDeviceSectionCard(
                 feature = "share_launcher",
                 devices = milinkStatus.desktopDevices,
-                emptyText = "暂无设备记录（连接平板或电脑后可下拉刷新）",
+                emptyText = "暂无设备记录（连接平板或电脑后点击状态卡片可刷新）",
                 onSelectDevice = { dev -> inspectingDevice = "share_launcher" to dev }
             )
         }
@@ -228,10 +228,7 @@ fun InterconnectTab(
 
     AdaptiveTabScaffold(
         title = "设备互联",
-        subtitle = if (milinkStatus.alive) "设备互联运行中" else "等待连接",
         outerPadding = outerPadding,
-        isRefreshing = isRefreshing,
-        onRefresh = onRefresh,
         singleColumnContent = {
             renderLeftCore()
             renderRightCastAndDevices()
