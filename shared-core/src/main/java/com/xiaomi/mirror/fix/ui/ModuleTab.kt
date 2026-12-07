@@ -631,7 +631,7 @@ fun ModuleTab(
                     .padding(horizontal = 12.dp)
             ) {
                 BasicComponent(
-                    title = "修复小米跨设备通知 (MiMirrorFix)",
+                    title = "小米跨设备通知增强 (MiMirrorFix)",
                     summary = buildString {
                         append("版本 $moduleVersionLabel · 作者: 柠小芒\n")
                         if (frameworkSummary.isNotBlank()) {

@@ -136,7 +136,7 @@ jobs:
           prerelease: true
           make_latest: false
           body: |
-            ### 修复小米跨设备通知 (MiMirrorFix) 测试版 `${{ steps.meta.outputs.label }}`
+            ### 小米跨设备通知增强 (MiMirrorFix) 测试版 `${{ steps.meta.outputs.label }}`
 
             - **提交**: `${{ github.sha }}`
             - **签名**: 与正式版一致的 Release 签名（可直接覆盖测试），可在下方或 Actions Artifacts 中下载。
@@ -148,16 +148,16 @@ jobs:
         if: steps.meta.outputs.channel == 'release'
         uses: softprops/action-gh-release@v2
         with:
-          name: "修复小米跨设备通知 ${{ steps.meta.outputs.label }}"
+          name: "小米跨设备通知增强 ${{ steps.meta.outputs.label }}"
           draft: false
           prerelease: ${{ steps.meta.outputs.is_prerelease }}
           make_latest: ${{ steps.meta.outputs.is_prerelease == 'false' }}
           generate_release_notes: true
           body: |
-            ### 修复小米跨设备通知 (MiMirrorFix) ${{ steps.meta.outputs.label }}
+            ### 小米跨设备通知增强 (MiMirrorFix) ${{ steps.meta.outputs.label }}
 
             > **作者**：柠小芒  
-            > **描述**：超级小爱跨设备通知转发与设备互联 AppFunctions Miuix 可视化控制台；修复低版本 HyperOS/MIUI 跨屏协同小窗镜像连接及锁屏密码误报，支持设备互联长按删除设备。
+            > **描述**：强化小米手机与平板的跨设备通知体验，支持超级小爱全应用转发与超级岛样式同步、系统原生多应用通知互通及设备互联开关管理（系统框架与跨屏协同按需勾选）。
 
             #### 包含产物说明：
             - **MiMirrorFix-${{ steps.meta.outputs.label }}-libxposed.apk**：基于现代化 LibXposed API 102 架构（推荐）

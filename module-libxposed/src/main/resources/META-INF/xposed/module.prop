@@ -1,7 +1,7 @@
-name=修复小米跨设备通知
+name=小米跨设备通知增强
 version=2.0
 versionCode=6
-description=提供超级小爱跨设备通知转发与设备互联 AppFunctions Miuix 可视化控制台；修复低版本 HyperOS/MIUI 跨屏协同小窗镜像连接及锁屏密码误报，支持设备互联页面长按删除设备
+description=强化小米手机与平板的跨设备通知体验，支持超级小爱全应用转发与超级岛样式同步、系统原生多应用通知互通及设备互联开关管理（系统框架与跨屏协同按需勾选）
 author=柠小芒
 minApiVersion=102
 targetApiVersion=102
