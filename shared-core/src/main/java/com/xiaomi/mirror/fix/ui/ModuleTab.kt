@@ -116,6 +116,8 @@ fun ModuleTab(
     vaStatus: VoiceAssistStatus,
     milinkStatus: MilinkStatusSnapshot,
     mirrorStatus: MirrorStatus,
+    nativeNotifyState: NativeNotifyState,
+    solutionMode: NotificationSolutionMode,
     remoteDevices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     vaInstalled: Boolean,
@@ -181,6 +183,10 @@ fun ModuleTab(
     val enabledConnectivityCount = remember(milinkStatus) {
         milinkStatus.connectivity.count { it.checked }
     }
+    val nativeReceiveCount = remember(nativeNotifyState) {
+        nativeNotifyState.receiveSubscriptions.count { it.apps.isNotEmpty() }
+    }
+    val nativeSendCount = nativeNotifyState.sendSubscriptions.size
 
     val renderOverviewFixesAndScopes: LazyListScope.() -> Unit = {
         item(key = "module_bento") {
@@ -190,7 +196,10 @@ fun ModuleTab(
                     isDark = isDark,
                     mountedCount = mountedCount,
                     versionLabel = "$moduleVersionLabel · $archLabel",
+                    solutionMode = solutionMode,
                     activeRuleCount = rules.size,
+                    nativeReceiveCount = nativeReceiveCount,
+                    nativeSendCount = nativeSendCount,
                     enabledSwitchCount = enabledConnectivityCount,
                     remoteDeviceCount = remoteDevices.count { !it.isCurrentDevice },
                     onRefresh = onRefreshAll,
@@ -200,7 +209,7 @@ fun ModuleTab(
             }
         }
 
-        if (!isActivated || (vaStatus.alive && !vaStatus.nlsGranted)) {
+        if (!isActivated || (solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted)) {
             item(key = "module_alert") {
                 val alertTitle = if (!isActivated) {
                     "暂未检测到应用连接"
@@ -844,7 +853,10 @@ private fun ModuleStatusBentoGrid(
     isDark: Boolean,
     mountedCount: Int,
     versionLabel: String,
+    solutionMode: NotificationSolutionMode,
     activeRuleCount: Int,
+    nativeReceiveCount: Int,
+    nativeSendCount: Int,
     enabledSwitchCount: Int,
     remoteDeviceCount: Int,
     onRefresh: () -> Unit,
@@ -940,14 +952,22 @@ private fun ModuleStatusBentoGrid(
                         .padding(14.dp),
                     verticalArrangement = Arrangement.Center
                 ) {
+                    val (notifyCardTitle, notifyCardValue) = when (solutionMode) {
+                        NotificationSolutionMode.NATIVE_ONLY ->
+                            "原生跨设备通知" to "$nativeReceiveCount 收 · $nativeSendCount 发"
+                        NotificationSolutionMode.VOICEASSIST_ONLY ->
+                            "小爱通知转发" to "$activeRuleCount 规则 · $remoteDeviceCount 设备"
+                        NotificationSolutionMode.BOTH_ALL ->
+                            "跨设备通知 (双方案)" to "$activeRuleCount 小爱 · ${nativeReceiveCount + nativeSendCount} 原生"
+                    }
                     Text(
-                        text = "小爱转发规则",
+                        text = notifyCardTitle,
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
                     Text(
-                        text = "$activeRuleCount 条 · $remoteDeviceCount 台设备",
-                        fontSize = 20.sp,
+                        text = notifyCardValue,
+                        fontSize = 19.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(top = 2.dp)

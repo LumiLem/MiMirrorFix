@@ -782,6 +782,8 @@ private fun ControlCenterApp(
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
                     mirrorStatus = mirrorStatus,
+                    nativeNotifyState = nativeNotifyState,
+                    solutionMode = solutionMode,
                     remoteDevices = remoteDevices,
                     rules = forwardRules,
                     vaInstalled = vaInstalled,
