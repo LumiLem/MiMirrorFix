@@ -8,12 +8,23 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
@@ -21,29 +32,58 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.res.vectorResource
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
-import com.xiaomi.mirror.fix.shared.R
+import com.xiaomi.mirror.fix.ui.components.AppSymbols
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveBottomNavigation
+import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
+import com.xiaomi.mirror.fix.ui.layout.LocalIsDualPane
+import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
+import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
+import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
+import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
+import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
+import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
+import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
+import com.xiaomi.mirror.fix.ui.theme.MiMirrorFixTheme
+import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
+import com.xiaomi.mirror.fix.ui.theme.PaletteStyleOption
+import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
+import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
+import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
-import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
-import top.yukonga.miuix.kmp.basic.NavigationBar
-import top.yukonga.miuix.kmp.basic.NavigationBarItem
+import top.yukonga.miuix.kmp.basic.NavigationItem
+import top.yukonga.miuix.kmp.basic.NavigationRail
+import top.yukonga.miuix.kmp.basic.NavigationRailItem
+import top.yukonga.miuix.kmp.basic.NavigationRailValue
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
-import top.yukonga.miuix.kmp.basic.TopAppBar
+import top.yukonga.miuix.kmp.basic.rememberNavigationRailState
+import top.yukonga.miuix.kmp.blur.layerBackdrop
+import top.yukonga.miuix.kmp.glass.GlassNavigationItem
+import top.yukonga.miuix.kmp.glass.GlassNavigationRail
+import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
+import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
-import top.yukonga.miuix.kmp.theme.ThemeController
+import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
+import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
+import top.yukonga.miuix.kmp.utils.pagerGestureOverride
+import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 class MainActivity : ComponentActivity() {
 
@@ -73,6 +113,14 @@ class MainActivity : ComponentActivity() {
         val initialMode = runCatching {
             ColorSchemeMode.valueOf(savedModeName ?: ColorSchemeMode.System.name)
         }.getOrDefault(ColorSchemeMode.System)
+        val initialAppearance = UiAppearanceConfig(
+            colorSchemeMode = initialMode,
+            paletteStyle = PaletteStyleOption.fromKey(prefs.getString("theme_palette_style", null)),
+            useSpec2025 = prefs.getBoolean("theme_spec_2025", true),
+            glassEffectsEnabled = prefs.getBoolean("ui_glass_enabled", true),
+            barStyle = NavigationBarStyle.fromKey(prefs.getString("ui_bar_style", null)),
+            squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true)
+        )
         val isPadDevice = MilinkNotificationHelper.isPadBuild()
         val initialSolutionMode = NotificationSolutionMode.fromKey(
             prefs.getString("notification_solution_mode", null),
@@ -80,36 +128,36 @@ class MainActivity : ComponentActivity() {
         )
 
         setContent {
-            var colorSchemeMode by remember { mutableStateOf(initialMode) }
+            var appearance by remember { mutableStateOf(initialAppearance) }
             var solutionMode by remember { mutableStateOf(initialSolutionMode) }
-            val systemInDark = isSystemInDarkTheme()
-            val useDarkSystemBars = when (colorSchemeMode) {
-                ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> false
-                ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> true
-                else -> systemInDark
-            }
-            SideEffect {
-                val barStyle = if (useDarkSystemBars) {
-                    SystemBarStyle.dark(AndroidColor.TRANSPARENT)
-                } else {
-                    SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
-                }
-                enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
-            }
-            val themeController = remember(colorSchemeMode) {
-                ThemeController(colorSchemeMode = colorSchemeMode)
-            }
 
-            MiuixTheme(controller = themeController) {
+            MiMirrorFixTheme(appearance = appearance) {
+                val useDarkSystemBars = isInDarkTheme()
+                SideEffect {
+                    val barStyle = if (useDarkSystemBars) {
+                        SystemBarStyle.dark(AndroidColor.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(AndroidColor.TRANSPARENT, AndroidColor.TRANSPARENT)
+                    }
+                    enableEdgeToEdge(statusBarStyle = barStyle, navigationBarStyle = barStyle)
+                }
+
                 ControlCenterApp(
                     client = client,
                     modulePackageName = packageName,
                     initialTab = initialTab.coerceIn(0, 2),
                     resumeTick = resumeTick,
-                    colorSchemeMode = colorSchemeMode,
-                    onChangeColorSchemeMode = { mode ->
-                        colorSchemeMode = mode
-                        prefs.edit().putString("color_scheme_mode", mode.name).apply()
+                    appearance = appearance,
+                    onUpdateAppearance = { updated ->
+                        appearance = updated
+                        prefs.edit()
+                            .putString("color_scheme_mode", updated.colorSchemeMode.name)
+                            .putString("theme_palette_style", updated.paletteStyle.key)
+                            .putBoolean("theme_spec_2025", updated.useSpec2025)
+                            .putBoolean("ui_glass_enabled", updated.glassEffectsEnabled)
+                            .putString("ui_bar_style", updated.barStyle.key)
+                            .putBoolean("ui_squircle_enabled", updated.squircleEnabled)
+                            .apply()
                     },
                     solutionMode = solutionMode,
                     onChangeSolutionMode = { mode ->
@@ -128,8 +176,8 @@ private fun ControlCenterApp(
     modulePackageName: String,
     initialTab: Int,
     resumeTick: Int,
-    colorSchemeMode: ColorSchemeMode,
-    onChangeColorSchemeMode: (ColorSchemeMode) -> Unit,
+    appearance: UiAppearanceConfig,
+    onUpdateAppearance: (UiAppearanceConfig) -> Unit,
     solutionMode: NotificationSolutionMode,
     onChangeSolutionMode: (NotificationSolutionMode) -> Unit
 ) {
@@ -137,8 +185,8 @@ private fun ControlCenterApp(
     val localContext = LocalContext.current
     val appContext = localContext.applicationContext
     val activity = localContext as? Activity
-    val scrollBehavior = MiuixScrollBehavior()
     val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
+    val metrics = rememberWindowMetrics()
 
     var isRefreshing by remember { mutableStateOf(false) }
     var milinkStatus by remember { mutableStateOf(MilinkStatusSnapshot()) }
@@ -224,60 +272,99 @@ private fun ControlCenterApp(
         }
     }
 
-    val pageTitle = when (pagerState.currentPage) {
-        0 -> "跨设备通知"
-        1 -> "设备互联"
-        else -> "模块设置"
+    val backState = rememberNavigationEventState(NavigationEventInfo.None)
+    NavigationBackHandler(
+        state = backState,
+        isBackEnabled = pagerState.currentPage != 0,
+        onBackCompleted = {
+            scope.launch { pagerState.springAnimateToPage(0) }
+        }
+    )
+
+    val navItems = remember {
+        listOf(
+            NavigationItem("跨设备通知", AppSymbols.Notifications),
+            NavigationItem("设备互联", AppSymbols.Interconnect),
+            NavigationItem("模块", AppSymbols.ModuleSettings)
+        )
+    }
+    val glassNavItems = remember(navItems) {
+        navItems.map { GlassNavigationItem(icon = it.icon, label = it.label) }
+    }
+    val railSecondaryItems = remember {
+        listOf(GlassNavigationItem(icon = AppSymbols.Refresh, label = "刷新桥接"))
     }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = pageTitle,
-                scrollBehavior = scrollBehavior,
-                actions = {
-                    IconButton(onClick = { refreshAll() }) {
-                        Icon(
-                            imageVector = ImageVector.vectorResource(id = R.drawable.ic_refresh),
-                            contentDescription = "刷新",
-                            tint = MiuixTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            )
-        },
-        bottomBar = {
-            NavigationBar(modifier = Modifier.fillMaxWidth()) {
-                NavigationBarItem(
-                    selected = pagerState.currentPage == 0,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(0) } },
-                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_notify),
-                    label = "跨设备通知"
-                )
-                NavigationBarItem(
-                    selected = pagerState.currentPage == 1,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(1) } },
-                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_devices),
-                    label = "设备互联"
-                )
-                NavigationBarItem(
-                    selected = pagerState.currentPage == 2,
-                    onClick = { scope.launch { pagerState.animateScrollToPage(2) } },
-                    icon = ImageVector.vectorResource(id = R.drawable.ic_nav_module),
-                    label = "模块"
-                )
+    val useGlassRail = metrics.isWideScreen && appearance.barStyle != NavigationBarStyle.CLASSIC
+    val glassRailState = rememberGlassNavigationRailState(initialExpanded = metrics.expandRail)
+    LaunchedEffect(metrics.expandRail) {
+        glassRailState.expanded = metrics.expandRail
+    }
+    val classicRailState = rememberNavigationRailState(
+        initialValue = if (metrics.expandRail) NavigationRailValue.Expanded else NavigationRailValue.Collapsed
+    )
+    LaunchedEffect(metrics.expandRail) {
+        if (metrics.expandRail) classicRailState.expand() else classicRailState.collapse()
+    }
+
+    val pageInsets = rememberAppPageInsets(
+        startAlreadyReserved = metrics.isWideScreen && !useGlassRail,
+        overlayStart = {
+            if (useGlassRail) {
+                (GlassNavigationRailDefaults.Margin + GlassNavigationRailDefaults.ExpandedWidth) * glassRailState.progress
+            } else {
+                0.dp
             }
-        },
-        snackbarHost = { SnackbarHost(state = snackbarHostState) }
-    ) { innerPadding ->
+        }
+    )
+    val centerObstructionStart: () -> Dp = remember(useGlassRail, glassRailState) {
+        if (useGlassRail) {
+            {
+                if (!glassRailState.expanded && glassRailState.collapsedWidth > 0.dp) {
+                    glassRailState.collapsedStart
+                } else {
+                    Dp.Unspecified
+                }
+            }
+        } else {
+            { Dp.Unspecified }
+        }
+    }
+
+    val overlayBackdrop = rememberBlurBackdrop(appearance.glassEffectsEnabled)
+    val railOrBottomBackdrop = rememberBlurBackdrop(appearance.glassEffectsEnabled)
+
+    val selectTab: (Int) -> Unit = { idx ->
+        if (idx in 0..2 && idx != pagerState.currentPage) {
+            scope.launch {
+                if (useGlassRail && glassRailState.expanded) {
+                    pagerState.scrollToPage(idx)
+                } else {
+                    pagerState.springAnimateToPage(idx)
+                }
+            }
+        }
+    }
+
+    val renderPager: @Composable (PaddingValues) -> Unit = { contentOuterPadding ->
+        val flingBehavior = PagerDefaults.flingBehavior(
+            state = pagerState,
+            snapAnimationSpec = PagerNavigationSpringSpec
+        )
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .pagerGestureOverride(pagerState = pagerState, flingBehavior = flingBehavior),
+            userScrollEnabled = false,
+            pageNestedScrollConnection = PagerGestureNestedScrollConnection,
+            flingBehavior = flingBehavior,
+            verticalAlignment = Alignment.Top,
+            beyondViewportPageCount = 1
         ) { page ->
             when (page) {
                 0 -> NotificationsTab(
-                    innerPadding = innerPadding,
-                    scrollBehavior = scrollBehavior,
+                    outerPadding = contentOuterPadding,
                     isRefreshing = isRefreshing,
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
@@ -364,6 +451,26 @@ private fun ControlCenterApp(
                             if (msg != null) showStatus(msg, longDuration = true)
                         }
                     },
+                    onFetchRemoteApps = { deviceId, forceRefresh ->
+                        scope.launch {
+                            val existing = remoteAppCatalogs[deviceId]
+                            remoteAppCatalogs = remoteAppCatalogs + (
+                                deviceId to (existing?.copy(loading = true, error = null)
+                                    ?: RemoteAppCatalogSnapshot(loading = true))
+                            )
+                            val fetched = client.fetchRemoteApps(deviceId, forceRefresh)
+                            val finalSnap = if (fetched.apps.isEmpty() && existing != null && existing.apps.isNotEmpty()) {
+                                existing.copy(
+                                    loading = false,
+                                    stale = true,
+                                    error = fetched.error
+                                )
+                            } else {
+                                fetched
+                            }
+                            remoteAppCatalogs = remoteAppCatalogs + (deviceId to finalSnap)
+                        }
+                    },
                     onSaveNativeSubscription = { deviceId, packages ->
                         scope.launch {
                             val payload = JSONObject()
@@ -411,26 +518,6 @@ private fun ControlCenterApp(
                                 longDuration = !res.ok
                             )
                             nativeNotifyState = client.fetchNativeNotifyState()
-                        }
-                    },
-                    onFetchRemoteApps = { deviceId, forceRefresh ->
-                        scope.launch {
-                            val existing = remoteAppCatalogs[deviceId]
-                            remoteAppCatalogs = remoteAppCatalogs + (
-                                deviceId to (existing?.copy(loading = true, error = null)
-                                    ?: RemoteAppCatalogSnapshot(loading = true))
-                            )
-                            val fetched = client.fetchRemoteApps(deviceId, forceRefresh)
-                            val finalSnap = if (fetched.apps.isEmpty() && existing != null && existing.apps.isNotEmpty()) {
-                                existing.copy(
-                                    loading = false,
-                                    stale = true,
-                                    error = fetched.error
-                                )
-                            } else {
-                                fetched
-                            }
-                            remoteAppCatalogs = remoteAppCatalogs + (deviceId to finalSnap)
                         }
                     },
                     onRefresh = { refreshAll() },
@@ -511,8 +598,7 @@ private fun ControlCenterApp(
                 )
 
                 1 -> InterconnectTab(
-                    innerPadding = innerPadding,
-                    scrollBehavior = scrollBehavior,
+                    outerPadding = contentOuterPadding,
                     isRefreshing = isRefreshing,
                     milinkStatus = milinkStatus,
                     milinkDeleteEnabled = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE]
@@ -640,8 +726,7 @@ private fun ControlCenterApp(
                 )
 
                 else -> ModuleTab(
-                    innerPadding = innerPadding,
-                    scrollBehavior = scrollBehavior,
+                    outerPadding = contentOuterPadding,
                     isRefreshing = isRefreshing,
                     modulePackageName = modulePackageName,
                     moduleVersionLabel = moduleVersionLabel,
@@ -656,8 +741,8 @@ private fun ControlCenterApp(
                     launcherVisible = launcherVisible,
                     featureStates = featureStates,
                     frameworkSummary = frameworkSummary,
-                    colorSchemeMode = colorSchemeMode,
-                    onChangeColorSchemeMode = onChangeColorSchemeMode,
+                    appearance = appearance,
+                    onUpdateAppearance = onUpdateAppearance,
                     onToggleFeature = { key, enabled -> toggleFeature(key, enabled) },
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
@@ -667,10 +752,125 @@ private fun ControlCenterApp(
                             else "已隐藏桌面图标（可从 LSPosed 或系统设备互联进入）"
                         )
                     },
-                    onSwitchTab = { tab -> scope.launch { pagerState.animateScrollToPage(tab) } },
+                    onSwitchTab = { tab -> selectTab(tab) },
                     onRefreshAll = { refreshAll() },
                     onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
+            }
+        }
+    }
+
+    CompositionLocalProvider(
+        LocalIsWideScreen provides metrics.isWideScreen,
+        LocalIsDualPane provides metrics.isDualPane,
+        LocalAppPageInsets provides pageInsets,
+        LocalTopAppBarTitleAlpha provides { 1f },
+        LocalTopAppBarCenterObstructionStart provides centerObstructionStart,
+        LocalOverlayBackdrop provides overlayBackdrop
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            containerColor = MiuixTheme.colorScheme.surface,
+            contentWindowInsets = WindowInsets(0)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (overlayBackdrop != null) Modifier.layerBackdrop(overlayBackdrop) else Modifier)
+            ) {
+                if (metrics.isWideScreen) {
+                    Row(modifier = Modifier.fillMaxSize()) {
+                        if (!useGlassRail) {
+                            NavigationRail(
+                                modifier = Modifier
+                                    .background(MiuixTheme.colorScheme.surface)
+                                    .windowInsetsPadding(pageInsets.windowInsets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
+                                defaultWindowInsetsPadding = false,
+                                state = classicRailState
+                            ) {
+                                navItems.forEachIndexed { index, item ->
+                                    NavigationRailItem(
+                                        selected = pagerState.currentPage == index,
+                                        onClick = { selectTab(index) },
+                                        icon = item.icon,
+                                        label = item.label
+                                    )
+                                }
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .then(
+                                    if (!useGlassRail) {
+                                        Modifier.consumeWindowInsets(
+                                            pageInsets.windowInsets.only(WindowInsetsSides.Start)
+                                        )
+                                    } else {
+                                        Modifier.background(MiuixTheme.colorScheme.surface)
+                                    }
+                                )
+                                .clipToBounds()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
+                            ) {
+                                renderPager(pageInsets.safeInsets.asPaddingValues())
+                            }
+                            if (useGlassRail) {
+                                GlassNavigationRail(
+                                    items = glassNavItems,
+                                    selectedIndex = pagerState.currentPage,
+                                    onSelect = { idx ->
+                                        if (idx < glassNavItems.size) {
+                                            selectTab(idx)
+                                        } else {
+                                            refreshAll()
+                                        }
+                                    },
+                                    backdrop = railOrBottomBackdrop,
+                                    modifier = Modifier.windowInsetsPadding(pageInsets.windowInsets),
+                                    state = glassRailState,
+                                    secondaryItems = railSecondaryItems,
+                                    defaultWindowInsetsPadding = false
+                                )
+                            }
+                            SnackbarHost(
+                                state = snackbarHostState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .windowInsetsPadding(pageInsets.contentInsets)
+                            )
+                        }
+                    }
+                } else {
+                    Scaffold(
+                        modifier = Modifier.fillMaxSize(),
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = pageInsets.safeInsets,
+                        popupHost = {},
+                        snackbarHost = { SnackbarHost(state = snackbarHostState) },
+                        bottomBar = {
+                            AdaptiveBottomNavigation(
+                                items = navItems,
+                                selectedIndex = pagerState.currentPage,
+                                onSelect = selectTab,
+                                backdrop = railOrBottomBackdrop
+                            )
+                        }
+                    ) { innerPadding ->
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
+                        ) {
+                            renderPager(innerPadding)
+                        }
+                    }
+                }
             }
         }
     }

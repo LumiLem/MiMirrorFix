@@ -1,0 +1,397 @@
+package com.xiaomi.mirror.fix.ui.notifications
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
+import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
+import com.xiaomi.mirror.fix.ui.InstalledAppInfo
+import com.xiaomi.mirror.fix.ui.MilinkStatusSnapshot
+import com.xiaomi.mirror.fix.ui.NativeNotifyDeviceInfo
+import com.xiaomi.mirror.fix.ui.NativeNotifyState
+import com.xiaomi.mirror.fix.ui.NativeSubscriptionEntry
+import com.xiaomi.mirror.fix.ui.NotificationSolutionMode
+import com.xiaomi.mirror.fix.ui.PresetAppCatalog
+import com.xiaomi.mirror.fix.ui.RemoteAppCatalogSnapshot
+import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
+import com.xiaomi.mirror.fix.ui.VoiceAssistStatus
+import com.xiaomi.mirror.fix.ui.components.BadgeTone
+import com.xiaomi.mirror.fix.ui.components.StatusBadge
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
+import top.yukonga.miuix.kmp.basic.Card
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.SmallTitle
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun NotificationsTab(
+    outerPadding: PaddingValues,
+    isRefreshing: Boolean,
+    vaStatus: VoiceAssistStatus,
+    milinkStatus: MilinkStatusSnapshot,
+    nativeNotifyState: NativeNotifyState,
+    remoteAppCatalogs: Map<String, RemoteAppCatalogSnapshot>,
+    devices: List<RemoteDeviceInfo>,
+    rules: List<ForwardRuleInfo>,
+    installedApps: List<InstalledAppInfo>,
+    solutionMode: NotificationSolutionMode,
+    onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
+    bypassLockScreen: Boolean,
+    onToggleBypassLockScreen: (Boolean) -> Unit,
+    syncFocusIsland: Boolean,
+    onToggleSyncFocusIsland: (Boolean) -> Unit,
+    focusSystemUiEnhanced: Boolean,
+    onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
+    unlockPadNativeNotify: Boolean,
+    onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
+    nativeBypassLockScreen: Boolean,
+    onToggleNativeBypassLockScreen: (Boolean) -> Unit,
+    nativeAllApps: Boolean,
+    onToggleNativeAllApps: (Boolean) -> Unit,
+    nativeBidirectional: Boolean,
+    onToggleNativeBidirectional: (Boolean) -> Unit,
+    onTogglePadReceiveState: (Boolean) -> Unit,
+    onStartNativeDiscovery: () -> Unit,
+    onOpenNativeNotificationSettings: () -> Unit,
+    onSaveNativeSubscription: (deviceId: String, packages: List<String>) -> Unit,
+    onSetNativeDeviceSwitch: (feature: String, deviceId: String, enabled: Boolean) -> Unit,
+    onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit,
+    onFetchRemoteApps: (deviceId: String, forceRefresh: Boolean) -> Unit,
+    onRefresh: () -> Unit,
+    onGrantNls: () -> Unit,
+    onOpenNlsSettings: () -> Unit,
+    onToggleLegacyShareNotification: (Boolean) -> Unit,
+    onUpsertRule: (
+        target: RemoteDeviceInfo,
+        draft: PresetAppCatalog.RuleDraft
+    ) -> Unit,
+    onDeleteRule: (ForwardRuleInfo) -> Unit
+) {
+    var editingDevice by remember { mutableStateOf<RemoteDeviceInfo?>(null) }
+    var showManualTargetDialog by remember { mutableStateOf(false) }
+    var editingNativeTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var showManualNativeDialog by remember { mutableStateOf(false) }
+    var editingSendTarget by remember { mutableStateOf<NativeSubscriptionEntry?>(null) }
+    var showTabletVaRulesExpanded by remember { mutableStateOf(false) }
+
+    val isTablet = remember(nativeNotifyState.isTablet) {
+        MilinkNotificationHelper.isPadBuild() || nativeNotifyState.isTablet
+    }
+
+    val legacyNotifySwitch = milinkStatus.connectivity.find { it.key == "share_notification" }
+    val mergedRemoteLabels = remember(nativeNotifyState.remoteAppLabels, remoteAppCatalogs) {
+        buildMap {
+            putAll(nativeNotifyState.remoteAppLabels)
+            remoteAppCatalogs.values.forEach { snap ->
+                snap.apps.forEach { put(it.packageName, it.label) }
+            }
+        }
+    }
+    val appLabelMap = remember(installedApps, mergedRemoteLabels) {
+        PresetAppCatalog.buildAppLabelMap(installedApps, mergedRemoteLabels)
+    }
+    LaunchedEffect(editingNativeTarget?.first) {
+        val devId = editingNativeTarget?.first
+        if (devId != null) {
+            onFetchRemoteApps(devId, true)
+        }
+    }
+    val mergedNativeDevices = remember(nativeNotifyState) {
+        val map = linkedMapOf<String, NativeNotifyDeviceInfo>()
+        nativeNotifyState.discoveredDevices.forEach { map[it.deviceId] = it }
+        nativeNotifyState.receiveSubscriptions.forEach { sub ->
+            if (!map.containsKey(sub.deviceId)) {
+                map[sub.deviceId] = NativeNotifyDeviceInfo(
+                    deviceId = sub.deviceId,
+                    deviceName = sub.deviceName,
+                    deviceType = sub.deviceType,
+                    deviceTypeName = sub.deviceTypeName,
+                    isOnline = false,
+                    subscribeStatus = 1,
+                    source = "subscribed"
+                )
+            }
+        }
+        map.values.sortedWith(
+            compareByDescending<NativeNotifyDeviceInfo> { dev ->
+                nativeNotifyState.receiveSubscriptions.any { it.deviceId == dev.deviceId && it.apps.isNotEmpty() }
+            }.thenByDescending { it.isOnline }.thenBy { it.deviceName.lowercase() }
+        )
+    }
+    val nativeReceiveSubMap = remember(nativeNotifyState.receiveSubscriptions) {
+        nativeNotifyState.receiveSubscriptions.associateBy { it.deviceId }
+    }
+    val remoteDevices = remember(devices, rules) {
+        val activeTargets = rules.asSequence().filter { it.status == "active" }.map { it.targetId }.toSet()
+        devices.filter { !it.isCurrentDevice }
+            .sortedWith(
+                compareByDescending<RemoteDeviceInfo> { it.continuityReachable }
+                    .thenByDescending { it.isOnline }
+                    .thenByDescending { it.deviceId in activeTargets }
+                    .thenBy { it.name.lowercase() }
+            )
+    }
+    val deviceMap = remember(devices) { devices.associateBy { it.deviceId } }
+
+    val showNativeSection = solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY
+    val showVoiceAssistSection = solutionMode != NotificationSolutionMode.NATIVE_ONLY
+    val nativeActiveCount = nativeNotifyState.receiveSubscriptions.count { it.apps.isNotEmpty() }
+
+    val renderSolutionCard: LazyListScope.() -> Unit = {
+        item(key = "solution_title") { SmallTitle(text = "方案选择") }
+        item(key = "solution_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                val solutionItems = NotificationSolutionMode.entries.map { it.label }
+                val solutionIndex = NotificationSolutionMode.entries.indexOf(solutionMode).coerceAtLeast(0)
+                AdaptiveDropdownPreference(
+                    title = "通知方案",
+                    summary = solutionMode.description,
+                    items = solutionItems,
+                    selectedIndex = solutionIndex,
+                    onSelectedIndexChange = { idx ->
+                        NotificationSolutionMode.entries.getOrNull(idx)?.let(onChangeSolutionMode)
+                    }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                FlowRow(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StatusBadge(
+                        text = if (isTablet) "形态:平板" else "形态:手机",
+                        tone = BadgeTone.PRIMARY
+                    )
+                    if (solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY) {
+                        StatusBadge(
+                            text = "接收订阅:$nativeActiveCount",
+                            tone = if (nativeActiveCount > 0) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
+                        )
+                        StatusBadge(
+                            text = "向外发送:${nativeNotifyState.sendSubscriptions.size}",
+                            tone = if (nativeNotifyState.sendSubscriptions.isNotEmpty()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
+                        )
+                    }
+                    if (solutionMode != NotificationSolutionMode.NATIVE_ONLY) {
+                        StatusBadge(
+                            text = "小爱规则:${rules.size}",
+                            tone = if (rules.isNotEmpty()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    val renderNativeCore: LazyListScope.() -> Unit = {
+        nativeNotifyCoreItems(
+            isTablet = isTablet,
+            nativeNotifyState = nativeNotifyState,
+            legacyNotifySwitch = legacyNotifySwitch,
+            unlockPadNativeNotify = unlockPadNativeNotify,
+            nativeBypassLockScreen = nativeBypassLockScreen,
+            nativeAllApps = nativeAllApps,
+            nativeBidirectional = nativeBidirectional,
+            onToggleUnlockPadNativeNotify = onToggleUnlockPadNativeNotify,
+            onToggleNativeBypassLockScreen = onToggleNativeBypassLockScreen,
+            onToggleNativeAllApps = onToggleNativeAllApps,
+            onToggleNativeBidirectional = onToggleNativeBidirectional,
+            onToggleLegacyShareNotification = onToggleLegacyShareNotification,
+            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
+        )
+    }
+
+    val renderNativeDevices: LazyListScope.() -> Unit = {
+        nativeNotifyDeviceItems(
+            isTablet = isTablet,
+            nativeNotifyState = nativeNotifyState,
+            mergedNativeDevices = mergedNativeDevices,
+            nativeReceiveSubMap = nativeReceiveSubMap,
+            appLabelMap = appLabelMap,
+            nativeBidirectional = nativeBidirectional,
+            onTogglePadReceiveState = onTogglePadReceiveState,
+            onStartNativeDiscovery = onStartNativeDiscovery,
+            onShowManualNativeDialog = { showManualNativeDialog = true },
+            onEditNativeTarget = { editingNativeTarget = it },
+            onEditSendTarget = { editingSendTarget = it }
+        )
+    }
+
+    val renderVoiceAssistCore: LazyListScope.() -> Unit = {
+        voiceAssistCoreItems(
+            isTabletView = isTablet,
+            solutionMode = solutionMode,
+            vaStatus = vaStatus,
+            rules = rules,
+            bypassLockScreen = bypassLockScreen,
+            syncFocusIsland = syncFocusIsland,
+            focusSystemUiEnhanced = focusSystemUiEnhanced,
+            showTabletVaRulesExpanded = showTabletVaRulesExpanded,
+            onToggleTabletVaRulesExpanded = { showTabletVaRulesExpanded = it },
+            onToggleBypassLockScreen = onToggleBypassLockScreen,
+            onToggleSyncFocusIsland = onToggleSyncFocusIsland,
+            onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
+            onGrantNls = onGrantNls,
+            onOpenNlsSettings = onOpenNlsSettings
+        )
+    }
+
+    val renderVoiceAssistDevices: LazyListScope.() -> Unit = {
+        voiceAssistDeviceItems(
+            isTabletView = isTablet,
+            solutionMode = solutionMode,
+            vaStatus = vaStatus,
+            remoteDevices = remoteDevices,
+            rules = rules,
+            appLabelMap = appLabelMap,
+            deviceMap = deviceMap,
+            showTabletVaRulesExpanded = showTabletVaRulesExpanded,
+            onRefresh = onRefresh,
+            onShowManualTargetDialog = { showManualTargetDialog = true },
+            onEditDevice = { editingDevice = it }
+        )
+    }
+
+    AdaptiveTabScaffold(
+        title = "跨设备通知",
+        subtitle = if (isTablet) "平板端双流转控制" else "手机端跨端通知与焦点样式",
+        outerPadding = outerPadding,
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        singleColumnContent = {
+            renderSolutionCard()
+            if (isTablet) {
+                if (showNativeSection) {
+                    renderNativeCore()
+                    renderNativeDevices()
+                }
+                if (showVoiceAssistSection) {
+                    renderVoiceAssistCore()
+                    renderVoiceAssistDevices()
+                }
+            } else {
+                if (showVoiceAssistSection) {
+                    renderVoiceAssistCore()
+                    renderVoiceAssistDevices()
+                }
+                if (showNativeSection) {
+                    renderNativeCore()
+                    renderNativeDevices()
+                }
+            }
+        },
+        dualLeftContent = {
+            renderSolutionCard()
+            if (showNativeSection) renderNativeCore()
+            if (showVoiceAssistSection) renderVoiceAssistCore()
+        },
+        dualRightContent = {
+            if (showNativeSection) renderNativeDevices()
+            if (showVoiceAssistSection) renderVoiceAssistDevices()
+        },
+        dialogs = {
+            val activeRule = editingDevice?.let { dev ->
+                rules.find { it.targetId == dev.deviceId && it.status == "active" }
+                    ?: rules.find { it.targetId == dev.deviceId }
+            }
+            RuleEditorDialog(
+                device = editingDevice,
+                existingRule = activeRule,
+                installedApps = installedApps,
+                onDismiss = { editingDevice = null },
+                onDelete = { rule ->
+                    onDeleteRule(rule)
+                    editingDevice = null
+                },
+                onSave = { dev, draft ->
+                    onUpsertRule(dev, draft)
+                    editingDevice = null
+                }
+            )
+
+            ManualDeviceDialog(
+                show = showManualTargetDialog,
+                onDismiss = { showManualTargetDialog = false },
+                onConfirm = { devId, devName ->
+                    showManualTargetDialog = false
+                    editingDevice = RemoteDeviceInfo(
+                        deviceId = devId,
+                        name = devName.ifBlank { devId },
+                        source = "manual",
+                        continuityId = "",
+                        isCurrentDevice = false,
+                        isOnline = true,
+                        mitalkOnline = false,
+                        continuityReachable = false,
+                        permissionGranted = false
+                    )
+                }
+            )
+
+            NativeSubscriptionEditorDialog(
+                target = editingNativeTarget,
+                existingSub = editingNativeTarget?.first?.let { nativeReceiveSubMap[it] },
+                installedApps = installedApps,
+                remoteCatalog = editingNativeTarget?.first?.let { remoteAppCatalogs[it] },
+                remoteLabels = mergedRemoteLabels,
+                nativeAllAppsEnabled = nativeAllApps,
+                onDismiss = { editingNativeTarget = null },
+                onRefreshRemoteApps = { deviceId -> onFetchRemoteApps(deviceId, true) },
+                onToggleReceiveSwitch = { deviceId, enabled ->
+                    onSetNativeDeviceSwitch("notification_receive_feature", deviceId, enabled)
+                },
+                onSave = { deviceId, packages ->
+                    onSaveNativeSubscription(deviceId, packages)
+                    editingNativeTarget = null
+                },
+                onRemove = { deviceId ->
+                    onRemoveNativeSubscription("notification_receive_feature", deviceId)
+                    editingNativeTarget = null
+                }
+            )
+
+            NativeSendTargetDialog(
+                entry = editingSendTarget?.let { cur ->
+                    nativeNotifyState.sendSubscriptions.find { it.deviceId == cur.deviceId } ?: cur
+                },
+                appLabelMap = appLabelMap,
+                onDismiss = { editingSendTarget = null },
+                onToggleSwitch = { deviceId, enabled ->
+                    onSetNativeDeviceSwitch("notification_trans_feature", deviceId, enabled)
+                },
+                onRemove = { deviceId ->
+                    onRemoveNativeSubscription("notification_trans_feature", deviceId)
+                    editingSendTarget = null
+                }
+            )
+
+            ManualDeviceDialog(
+                show = showManualNativeDialog,
+                onDismiss = { showManualNativeDialog = false },
+                onConfirm = { devId, devName ->
+                    showManualNativeDialog = false
+                    editingNativeTarget = devId to devName.ifBlank { devId }
+                }
+            )
+        }
+    )
+}
