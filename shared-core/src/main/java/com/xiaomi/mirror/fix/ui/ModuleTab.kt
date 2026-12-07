@@ -254,7 +254,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（可选 · 仅低版本系统装新版互联时使用）") }
+        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（默认关闭 · 仅低版本系统装新版互联时按需开启）") }
 
         item(key = "core_fixes_card") {
             Card(
@@ -265,31 +265,36 @@ fun ModuleTab(
                 SwitchPreference(
                     title = "屏蔽「请先设置锁屏密码」误报",
                     summary = "关闭误判的锁屏密码提醒弹窗，兼容新版与旧版跨屏协同",
-                    checked = featureStates[FeatureConfig.KEY_FIX_LOCK_PASSWORD] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_FIX_LOCK_PASSWORD]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_LOCK_PASSWORD, it) }
                 )
                 SwitchPreference(
                     title = "修复旧版系统连接一直转圈",
                     summary = "解决旧版系统开启跨屏协同后卡在准备状态无法连接的问题",
-                    checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_TRANSITION_READY),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_TRANSITION_READY, it) }
                 )
                 SwitchPreference(
                     title = "解除小窗镜像应用限制",
                     summary = "允许所有应用从小窗直接投屏到电脑或平板继续使用",
-                    checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
                 )
                 SwitchPreference(
                     title = "Android 13 前台窗口兼容",
                     summary = "兼容旧系统切换跨屏窗口时的字段缺失（Android 14+ 自动跳过）",
-                    checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, it) }
                 )
                 SwitchPreference(
                     title = "系统跨屏窗口迁移与权限解锁",
                     summary = "允许应用窗口无缝迁移至跨屏虚拟屏，修改后即时或重启生效",
-                    checked = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, it) }
                 )
             }
@@ -600,7 +605,8 @@ fun ModuleTab(
                 SwitchPreference(
                     title = "在「设置 > 设备互联」显示入口",
                     summary = "在系统设备互联及跨设备通知页显示本控制台快捷入口，重进设置页生效",
-                    checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS] ?: true,
+                    checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_INJECT_MILINK_SETTINGS),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, it) }
                 )
                 SwitchPreference(

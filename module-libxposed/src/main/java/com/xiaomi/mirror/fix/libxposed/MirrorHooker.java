@@ -90,10 +90,10 @@ public class MirrorHooker {
                 methodN.setAccessible(true);
                 module.hook(methodS)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
                 module.hook(methodN)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
                 hookedTrust = true;
                 MainModule.log("Hooked com.xiaomi.mirror.trust.U0 S() & N() -> false");
             }
@@ -110,10 +110,10 @@ public class MirrorHooker {
                     methodK.setAccessible(true);
                     module.hook(methodP)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
                     module.hook(methodK)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? false : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
                     MainModule.log("Hooked com.xiaomi.mirror.trust.y P() & K() -> false");
                 }
             } catch (Throwable t) {
@@ -136,14 +136,14 @@ public class MirrorHooker {
             showMethod.setAccessible(true);
             module.hook(showMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? null : chain.proceed());
+                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? null : chain.proceed());
 
             for (Method m : dialogClass.getDeclaredMethods()) {
                 if ("d".equals(m.getName()) && m.getReturnType() == void.class) {
                     m.setAccessible(true);
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true) ? null : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? null : chain.proceed());
                 }
             }
             MainModule.log("Disabled ToSetPasswordDialog (" + className + ".h/d)");
@@ -179,7 +179,7 @@ public class MirrorHooker {
                 method.setAccessible(true);
                 module.hook(method)
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true) ? true : chain.proceed());
+                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY) ? true : chain.proceed());
                 MainModule.log("Hooked " + clsName + "." + readyMethod + "() -> true");
                 return true;
             }
@@ -223,7 +223,7 @@ public class MirrorHooker {
                     flagMethod.setAccessible(true);
                     module.hook(flagMethod)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT) ? true : chain.proceed());
                     MainModule.log("Hooked " + flagClsName + "." + flagMethodName + "() -> true (enable all apps subscreen)");
                 }
             } catch (Throwable ignored) {}
@@ -236,7 +236,7 @@ public class MirrorHooker {
                     m.setAccessible(true);
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true) ? true : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT) ? true : chain.proceed());
                     MainModule.log("Hooked " + listClsName + "." + m.getName() + "(String) -> true");
                 }
             }
@@ -270,7 +270,7 @@ public class MirrorHooker {
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
-                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
                                 return chain.proceed();
                             }
                             handleSafeForegroundInfoChangedNew(cl);
@@ -291,7 +291,7 @@ public class MirrorHooker {
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
-                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
                                 return chain.proceed();
                             }
                             handleSafeForegroundInfoChangedOld(cl);

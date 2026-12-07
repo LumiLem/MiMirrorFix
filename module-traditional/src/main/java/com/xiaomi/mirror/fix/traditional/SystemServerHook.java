@@ -34,7 +34,7 @@ public class SystemServerHook {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)) {
                             return;
                         }
                         int taskId = (Integer) param.args[0];
@@ -81,7 +81,7 @@ public class SystemServerHook {
                 new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) throws Throwable {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)) {
                             // 阻止抛出 SecurityException，直接放行
                             param.setResult(null);
                         }
@@ -107,7 +107,7 @@ public class SystemServerHook {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)) {
                                 param.setResult(true);
                             }
                         }

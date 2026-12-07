@@ -68,7 +68,7 @@ public final class MirrorBridgeHandler {
             return null;
         }
         if (!MilinkNotificationHelper.isPadBuild()
-                || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+                || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             return null;
         }
         String deviceId = extras.getString("deviceId");

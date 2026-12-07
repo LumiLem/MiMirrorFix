@@ -7,7 +7,7 @@ import android.content.SharedPreferences;
  * 跨进程统一特性开关配置表：
  * - 宿主进程侧通过 {@link Reader} 读取（LibXposed 使用 RemotePreferences，传统 Xposed 使用 XSharedPreferences）；
  * - UI 进程侧通过 {@link UiStore} 读写并自动触发跨进程同步。
- * 所有已有修复项默认均为开启，保持与 v1.x 行为完全兼容，同时支持在 Miuix 控制台内独立启停。
+ * 默认仅开启通用便捷增强与推荐的超级小爱焦点样式同步；低版本跨屏修复、平板原生通知解锁与增强/亮屏等按需项默认关闭。
  */
 public final class FeatureConfig {
 
@@ -53,10 +53,10 @@ public final class FeatureConfig {
     };
 
     public static boolean getDefaultValue(String key) {
-        return !KEY_BYPASS_VA_LOCKSCREEN.equals(key)
-                && !KEY_NATIVE_NOTIFY_BIDIRECTIONAL.equals(key)
-                && !KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN.equals(key)
-                && !KEY_FOCUS_SYSTEMUI_ENHANCED.equals(key);
+        return KEY_FIX_MILINK_DELETE_DEVICE.equals(key)
+                || KEY_INJECT_MILINK_SETTINGS.equals(key)
+                || KEY_NATIVE_NOTIFY_ALL_APPS.equals(key)
+                || KEY_FORWARD_FOCUS_ISLAND.equals(key);
     }
 
     public interface Reader {
@@ -81,6 +81,10 @@ public final class FeatureConfig {
 
     public static void setReader(Reader reader) {
         sReader = reader;
+    }
+
+    public static boolean isEnabled(String key) {
+        return isEnabled(key, getDefaultValue(key));
     }
 
     public static boolean isEnabled(String key, boolean defaultValue) {

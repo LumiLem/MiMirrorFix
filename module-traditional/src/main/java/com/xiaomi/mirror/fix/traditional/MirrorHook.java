@@ -111,7 +111,7 @@ public class MirrorHook {
                 XC_MethodHook returnFalseIfEnabled = new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
                             param.setResult(false);
                         }
                     }
@@ -135,7 +135,7 @@ public class MirrorHook {
                     XC_MethodHook returnFalseIfEnabled = new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
                                 param.setResult(false);
                             }
                         }
@@ -164,7 +164,7 @@ public class MirrorHook {
             XC_MethodHook doNothingIfEnabled = new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD, true)) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
                         param.setResult(null);
                     }
                 }
@@ -210,7 +210,7 @@ public class MirrorHook {
                 XposedBridge.hookMethod(method, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY, true)) {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY)) {
                             param.setResult(true);
                         }
                     }
@@ -253,7 +253,7 @@ public class MirrorHook {
             XC_MethodHook subScreenTrueHook = new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
-                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, true)) {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT)) {
                         param.setResult(true);
                     }
                 }
@@ -306,7 +306,7 @@ public class MirrorHook {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
                                 handleSafeForegroundInfoChangedNew(cl);
                                 param.setResult(null);
                             }
@@ -327,7 +327,7 @@ public class MirrorHook {
                     XposedBridge.hookMethod(m, new XC_MethodHook() {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
-                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, true)) {
+                            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
                                 handleSafeForegroundInfoChangedOld(cl);
                                 param.setResult(null);
                             }

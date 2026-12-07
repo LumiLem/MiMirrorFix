@@ -643,15 +643,15 @@ enum class NotificationSolutionMode(
     val label: String,
     val description: String
 ) {
+    VOICEASSIST_ONLY(
+        key = "voiceassist",
+        label = "超级小爱转发 (推荐)",
+        description = "支持按应用、关键词过滤，并同步超级岛样式"
+    ),
     NATIVE_ONLY(
         key = "native",
         label = "小米原生通知",
         description = "通过设备互联直连推送，按本机接收端 / 发送端管理"
-    ),
-    VOICEASSIST_ONLY(
-        key = "voiceassist",
-        label = "超级小爱转发",
-        description = "支持按应用、关键词过滤，并同步超级岛样式"
     ),
     BOTH_ALL(
         key = "both",
@@ -660,8 +660,8 @@ enum class NotificationSolutionMode(
     );
 
     companion object {
-        fun defaultForDevice(isTablet: Boolean): NotificationSolutionMode =
-            if (isTablet) NATIVE_ONLY else VOICEASSIST_ONLY
+        fun defaultForDevice(@Suppress("UNUSED_PARAMETER") isTablet: Boolean): NotificationSolutionMode =
+            VOICEASSIST_ONLY
 
         fun fromKey(key: String?, isTablet: Boolean): NotificationSolutionMode =
             entries.find { it.key == key } ?: defaultForDevice(isTablet)

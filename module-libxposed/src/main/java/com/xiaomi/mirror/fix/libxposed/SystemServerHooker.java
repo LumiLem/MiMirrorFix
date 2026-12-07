@@ -37,7 +37,7 @@ public class SystemServerHooker {
             module.hook(moveMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                 .intercept(chain -> {
-                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true)) {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)) {
                         return chain.proceed();
                     }
                     List<Object> args = chain.getArgs();
@@ -84,7 +84,7 @@ public class SystemServerHooker {
 
             module.hook(enforceMethod)
                 .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true) ? null : chain.proceed());
+                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK) ? null : chain.proceed());
 
             MainModule.log("Hooked ActivityTaskManagerService.enforceTaskPermission successfully.");
         } catch (Throwable t) {
@@ -104,7 +104,7 @@ public class SystemServerHooker {
                     m.setAccessible(true);
                     module.hook(m)
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, true) ? true : chain.proceed());
+                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK) ? true : chain.proceed());
                     MainModule.log("Hooked ActivityTaskSupervisor." + m.getName() + " -> true");
                 }
             }

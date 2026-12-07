@@ -200,7 +200,7 @@ public final class MilinkNotificationHelper {
      * 手机端原生自带；平板端需开启平板解锁开关。
      */
     public static boolean isNativeNotifyUnlockedForCurrentDevice() {
-        return !isPadBuild() || FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
+        return !isPadBuild() || FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY);
     }
 
     /**
@@ -233,7 +233,7 @@ public final class MilinkNotificationHelper {
                 return false;
             }
         }
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             return false;
         }
         try {
@@ -260,7 +260,7 @@ public final class MilinkNotificationHelper {
      */
     public static boolean shouldFallbackSubscribeCloudFailure() {
         if (isPadBuild()) {
-            return FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true);
+            return FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY);
         }
         return FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false)
                 || FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true);
@@ -786,7 +786,7 @@ public final class MilinkNotificationHelper {
      */
     public static boolean shouldRevealSettingsOnTablet(boolean origHidden) {
         if (!origHidden) return false;
-        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             return false;
         }
         return isPadBuild() && !isInternationalBuild();
@@ -994,7 +994,7 @@ public final class MilinkNotificationHelper {
      */
     public static boolean canFallbackLocalServiceSupport(Object lyraDiscover) {
         if (lyraDiscover == null) return false;
-        if (!isPadBuild() || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (!isPadBuild() || !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             return false;
         }
         try {
@@ -1033,7 +1033,7 @@ public final class MilinkNotificationHelper {
 
     public static JSONObject handleGetState(Context context, ClassLoader cl) throws Exception {
         boolean isTablet = isPadBuild();
-        if (isTablet && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (isTablet && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             ensureNotificationServicesEnabled(context, cl);
         }
 
@@ -1046,7 +1046,7 @@ public final class MilinkNotificationHelper {
         boolean padReceiveEffective = isTablet
                 ? (padReceiveRaw == 1
                 || (padReceiveRaw == -1
-                && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)
                 && connService == 1))
                 : (padReceiveRaw == 1);
 
@@ -1083,7 +1083,7 @@ public final class MilinkNotificationHelper {
     public static JSONObject handleFetchRemoteApps(Context context, ClassLoader cl, JSONObject payload) throws Exception {
         String deviceId = payload.getString("deviceId");
         boolean forceRefresh = payload.optBoolean("forceRefresh", true);
-        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             ensureNotificationServicesEnabled(context, cl);
         }
 
@@ -1164,7 +1164,7 @@ public final class MilinkNotificationHelper {
         }
         boolean enabled = payload.optBoolean("enabled", true);
         boolean wrote = Settings.Secure.putInt(context.getContentResolver(), KEY_PAD_RECEIVE_STATE, enabled ? 1 : 0);
-        if (enabled && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (enabled && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             ensureNotificationServicesEnabled(context, cl);
         }
         JSONObject out = new JSONObject();
@@ -1175,7 +1175,7 @@ public final class MilinkNotificationHelper {
     }
 
     public static JSONObject handleStartDiscovery(Context context, ClassLoader cl) throws Exception {
-        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             ensureNotificationServicesEnabled(context, cl);
         }
         triggerDiscoveryQuiet(context, cl);
@@ -1205,7 +1205,7 @@ public final class MilinkNotificationHelper {
         }
         boolean syncReplace = payload.optBoolean("replace", true);
 
-        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)) {
+        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
             ensureNotificationServicesEnabled(context, cl);
         }
 
