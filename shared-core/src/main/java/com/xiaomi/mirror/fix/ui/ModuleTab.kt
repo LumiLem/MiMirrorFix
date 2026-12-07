@@ -311,9 +311,9 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "${BridgeProtocol.MILINK_PACKAGE} (设备互联)",
                     summary = when {
-                        !milinkInstalled -> "未安装 · 负责原生跨设备通知与设备互联管理"
-                        milinkStatus.alive -> "已连接 (PID ${milinkStatus.pid}) · 负责原生通知互通与设备互联管理 · 点击重启"
-                        else -> "未连接 · 负责原生跨设备通知、平板通知解锁与设备互联管理，请在 LSPosed 勾选后重启"
+                        !milinkInstalled -> "未安装\n负责原生跨设备通知与设备互联管理"
+                        milinkStatus.alive -> "已连接 (PID ${milinkStatus.pid}) · 点击重启\n负责原生跨设备通知与设备互联管理"
+                        else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责原生跨设备通知与设备互联管理"
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE) }
                 )
@@ -321,9 +321,9 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "${BridgeProtocol.VOICEASSIST_PACKAGE} (超级小爱)",
                     summary = when {
-                        !vaInstalled -> "未安装 · 不影响原生通知与设备互联管理"
-                        vaStatus.alive -> "已连接 (PID ${vaStatus.pid}) · 负责超级小爱转发规则管理与焦点样式同步 · 点击重启"
-                        else -> "未连接 · 负责超级小爱转发规则管理与超级岛样式同步，请在 LSPosed 勾选后重启"
+                        !vaInstalled -> "未安装\n不影响原生通知与设备互联管理"
+                        vaStatus.alive -> "已连接 (PID ${vaStatus.pid}) · 点击重启\n负责超级小爱转发规则管理与焦点样式同步"
+                        else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责超级小爱转发规则管理与超级岛样式同步"
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
                 )
@@ -331,16 +331,16 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
                     summary = when {
-                        !mirrorInstalled -> "未安装 · 非必选"
-                        mirrorStatus.alive -> "已连接 (PID ${mirrorStatus.pid}) · 低版本跨屏修复补全，及平板原生通知点击调起镜像 · 点击重启"
-                        else -> "非必选 · 仅低版本系统装新版互联的修复补全，或平板解锁原生跨设备通知后需点击通知调起镜像时勾选"
+                        !mirrorInstalled -> "未安装（非必选）\n仅低版本跨屏修复或平板通知调起镜像时使用"
+                        mirrorStatus.alive -> "已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
+                        else -> "非必选 · 按需在 LSPosed 勾选后重启\n用于低版本跨屏修复，或平板原生通知调起镜像"
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 BasicComponent(
                     title = "android (系统框架 · 按需勾选)",
-                    summary = "非必选 · 仅低版本 HyperOS 安装新版互联后，用于补全跨屏窗口迁移与权限放行（改动后需重启手机）"
+                    summary = "非必选（仅低版本兼容用）\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
@@ -348,9 +348,9 @@ fun ModuleTab(
                 BasicComponent(
                     title = "${BridgeProtocol.SYSTEMUI_PACKAGE} (系统界面 · 可选增强)",
                     summary = if (systemUiEnhanced) {
-                        "已开启增强模式 · 请在 LSPosed 勾选后重启系统界面，以还原焦点通知右侧原生图标排版"
+                        "已开启增强模式\n请在 LSPosed 勾选并重启系统界面，以还原焦点右侧图标"
                     } else {
-                        "默认无需勾选 · 仅在开启「跨设备通知 > 焦点通知增强模式」时需要勾选并重启系统界面"
+                        "默认无需勾选（可选增强）\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
                     }
                 )
             }

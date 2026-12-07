@@ -520,11 +520,11 @@ internal fun AppMultiPickerDialog(
     val summaryText = when {
         !isRemoteMode -> "已选择 ${currentSelected.size} 个应用"
         remoteCatalog?.loading == true && !hasRemoteApps ->
-            "已选择 ${currentSelected.size} 个 · 正在获取「${remoteDeviceName ?: "对方设备"}」的应用列表..."
+            "已选择 ${currentSelected.size} 个应用\n正在获取「${remoteDeviceName ?: "对方设备"}」的应用列表..."
         hasRemoteApps ->
-            "已选择 ${currentSelected.size} 个 · 来自「${remoteDeviceName ?: "对方设备"}」(${remoteApps!!.size} 个应用)"
+            "已选择 ${currentSelected.size} 个应用\n来源: 「${remoteDeviceName ?: "对方设备"}」(${remoteApps!!.size} 个)"
         else ->
-            "已选择 ${currentSelected.size} 个 · 暂未获取到对方应用列表，提供常用预设供选"
+            "已选择 ${currentSelected.size} 个应用\n暂未获取到对方应用列表，提供常用预设供选"
     }
 
     AdaptiveSheetOrDialog(
@@ -778,9 +778,9 @@ internal fun NativeSubscriptionEditorDialog(
                         remoteCatalog?.loading == true && !hasRemoteApps ->
                             "正在获取「$devName」的应用列表..."
                         hasRemoteApps && !remoteCatalog!!.stale ->
-                            "已同步「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
+                            "已同步「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) "\n正在刷新..." else ""}"
                         hasRemoteApps && remoteCatalog!!.stale ->
-                            "使用缓存的「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
+                            "使用缓存的「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) "\n正在刷新..." else ""}"
                         else ->
                             "未连上「$devName」应用目录，暂显示常用预设"
                     }

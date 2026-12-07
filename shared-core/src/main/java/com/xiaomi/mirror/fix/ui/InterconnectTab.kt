@@ -87,7 +87,7 @@ fun InterconnectTab(
                 BasicComponent(
                     title = if (milinkStatus.alive) "设备互联已连接" else "设备互联未连接",
                     summary = if (milinkStatus.alive) {
-                        "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
+                        "运行正常 (PID ${milinkStatus.pid})\nAndroid API ${milinkStatus.sdkInt}"
                     } else {
                         milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 后重启该应用"
                     }
@@ -148,7 +148,7 @@ fun InterconnectTab(
                 milinkStatus.castSettings.forEach { cast ->
                     SwitchPreference(
                         title = cast.title,
-                        summary = "${if (cast.active) "已开启" else "已关闭"} · ${cast.summary}",
+                        summary = "${if (cast.active) "当前: 已开启" else "当前: 已关闭"}\n${cast.summary}",
                         checked = cast.active,
                         onCheckedChange = { newVal -> onToggleCast(cast.key, newVal) }
                     )
@@ -317,9 +317,9 @@ private fun MilinkDeviceSectionCard(
                 val timeDesc = formatDeviceLastUsed(dev.lastUsedTime)
                 val subtitle = buildString {
                     append("ID: ${dev.deviceId}")
-                    if (timeDesc.isNotEmpty()) append(" · 最近使用: $timeDesc")
+                    if (timeDesc.isNotEmpty()) append("\n最近使用: $timeDesc")
                     if (feature == "share_unlock" && dev.extra.isNotBlank()) {
-                        append(" · ${dev.extra}")
+                        append("\n${dev.extra}")
                     }
                 }
                 DeviceListItemRow(

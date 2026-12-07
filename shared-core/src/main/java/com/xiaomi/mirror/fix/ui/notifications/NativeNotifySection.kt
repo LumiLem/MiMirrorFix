@@ -53,9 +53,9 @@ internal fun LazyListScope.nativeNotifyCoreItems(
         ) {
             val nativeBridgeSummary = if (nativeNotifyState.alive) {
                 buildString {
-                    append("${if (isTablet) "平板端" else "手机端"} · ")
-                    append("互联总开关${if (nativeNotifyState.connectionServiceEnabled) "已开启" else "已关闭"} · ")
-                    append("隐私授权${if (nativeNotifyState.privacyEnabled) "已通过" else "未开启"}")
+                    append("当前形态: ${if (isTablet) "平板端" else "手机端"}\n")
+                    append("互联开关: ${if (nativeNotifyState.connectionServiceEnabled) "已开启" else "已关闭"} · ")
+                    append("隐私授权: ${if (nativeNotifyState.privacyEnabled) "已通过" else "未开启"}")
                 }
             } else {
                 nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 并重启"
@@ -227,9 +227,9 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                         ?.joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
                         .orEmpty()
                     val subtitle = if (subCount > 0) {
-                        "已订阅: $previewApps${if (subCount > 4) " 等${subCount}个" else ""} · 点击管理"
+                        "已订阅: $previewApps${if (subCount > 4) " 等${subCount}个" else ""}\n点击管理订阅应用"
                     } else {
-                        "ID: ${dev.deviceId} · 点击选择要接收的应用"
+                        "ID: ${dev.deviceId}\n点击选择要接收的应用"
                     }
                     DeviceListItemRow(
                         title = dev.deviceName.ifBlank { dev.deviceId },
@@ -291,7 +291,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                                 (if (entry.deviceSwitch == 1) BadgeTone.SUCCESS else BadgeTone.NEUTRAL),
                             "${entry.apps.size} 个应用" to BadgeTone.PRIMARY
                         ),
-                        subtitle = "已订阅: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""} · 点击管理",
+                        subtitle = "已订阅: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""}\n点击管理或暂停发送",
                         onClick = { onEditSendTarget(entry) }
                     )
                     if (idx < nativeNotifyState.sendSubscriptions.lastIndex) {

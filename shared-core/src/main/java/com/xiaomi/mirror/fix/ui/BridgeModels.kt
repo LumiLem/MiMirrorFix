@@ -435,7 +435,7 @@ object PresetAppCatalog {
         if (filtersCount > 0) {
             parts.add("${filtersCount}项关键词/发送人过滤")
         }
-        return parts.joinToString(" · ")
+        return parts.joinToString("\n")
     }
 
     private fun parsePackageArray(raw: String, out: MutableSet<String>) {
