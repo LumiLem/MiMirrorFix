@@ -73,6 +73,8 @@ fun NotificationsTab(
     onToggleBypassLockScreen: (Boolean) -> Unit,
     syncFocusIsland: Boolean,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
+    focusSystemUiEnhanced: Boolean,
+    onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     unlockPadNativeNotify: Boolean,
     onToggleUnlockPadNativeNotify: (Boolean) -> Unit,
     nativeBypassLockScreen: Boolean,
@@ -244,10 +246,12 @@ fun NotificationsTab(
                     deviceMap = deviceMap,
                     bypassLockScreen = bypassLockScreen,
                     syncFocusIsland = syncFocusIsland,
+                    focusSystemUiEnhanced = focusSystemUiEnhanced,
                     showTabletVaRulesExpanded = showTabletVaRulesExpanded,
                     onToggleTabletVaRulesExpanded = { showTabletVaRulesExpanded = it },
                     onToggleBypassLockScreen = onToggleBypassLockScreen,
                     onToggleSyncFocusIsland = onToggleSyncFocusIsland,
+                    onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                     onGrantNls = onGrantNls,
                     onOpenNlsSettings = onOpenNlsSettings,
                     onRefresh = onRefresh,
@@ -648,6 +652,44 @@ private fun LazyListScope.nativeNotifySection(
     }
 }
 
+@Composable
+private fun FocusIslandPreferences(
+    syncFocusIsland: Boolean,
+    onToggleSyncFocusIsland: (Boolean) -> Unit,
+    focusSystemUiEnhanced: Boolean,
+    onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
+    disabledSummary: String
+) {
+    SwitchPreference(
+        title = "同步超级岛 / 焦点样式",
+        summary = when {
+            !syncFocusIsland -> disabledSummary
+            focusSystemUiEnhanced -> "已开启：双端同步焦点样式与图标（当前使用系统界面增强排版）"
+            else -> "已开启：标准模式同步焦点参数与源应用图标（图标位于左侧头像位，下方可开启增强模式）"
+        },
+        checked = syncFocusIsland,
+        onCheckedChange = onToggleSyncFocusIsland
+    )
+    SwitchPreference(
+        title = "焦点通知增强模式 (Hook 系统界面)",
+        summary = when {
+            focusSystemUiEnhanced && syncFocusIsland ->
+                "已开启（增强模式）：Hook 接收端系统界面超级岛插件，在原生右侧小图标槽位直接绘制源应用彩色图标，使卡片排版与手机端完全一致。需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启系统界面；关闭后立即回退标准模式。"
+            focusSystemUiEnhanced ->
+                "已开启但暂未生效：需同时开启上方「同步超级岛 / 焦点样式」，并在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」后重启系统界面。"
+            else ->
+                "默认不开启（标准兜底模式）：无需勾选系统界面作用域，零侵入 SystemUI 进程，由超级小爱在卡片左侧头像位展示源应用彩色图标。\n开启后将在接收端 Hook 系统界面插件，将图标还原至与手机端一致的右侧原生图标位，并兼容无头像槽位模板（需在接收端 LSPosed 勾选 com.android.systemui 并重启系统界面）。"
+        },
+        checked = focusSystemUiEnhanced,
+        onCheckedChange = { enabled ->
+            if (enabled && !syncFocusIsland) {
+                onToggleSyncFocusIsland(true)
+            }
+            onToggleFocusSystemUiEnhanced(enabled)
+        }
+    )
+}
+
 private fun LazyListScope.voiceAssistSection(
     isTabletView: Boolean,
     solutionMode: NotificationSolutionMode,
@@ -658,10 +700,12 @@ private fun LazyListScope.voiceAssistSection(
     deviceMap: Map<String, RemoteDeviceInfo>,
     bypassLockScreen: Boolean,
     syncFocusIsland: Boolean,
+    focusSystemUiEnhanced: Boolean,
     showTabletVaRulesExpanded: Boolean,
     onToggleTabletVaRulesExpanded: (Boolean) -> Unit,
     onToggleBypassLockScreen: (Boolean) -> Unit,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
+    onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
     onRefresh: () -> Unit,
@@ -685,15 +729,12 @@ private fun LazyListScope.voiceAssistSection(
                     title = if (vaStatus.alive) "超级小爱 Bridge 已挂载" else "超级小爱 Bridge 未连接",
                     summary = "规则通常在手机端配置；平板保持挂载即可同步超级岛样式"
                 )
-                SwitchPreference(
-                    title = "同步超级岛 / 焦点样式",
-                    summary = if (syncFocusIsland) {
-                        "已开启：收到焦点通知时在平板同步还原样式"
-                    } else {
-                        "已关闭：按常规通知显示"
-                    },
-                    checked = syncFocusIsland,
-                    onCheckedChange = onToggleSyncFocusIsland
+                FocusIslandPreferences(
+                    syncFocusIsland = syncFocusIsland,
+                    onToggleSyncFocusIsland = onToggleSyncFocusIsland,
+                    focusSystemUiEnhanced = focusSystemUiEnhanced,
+                    onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
+                    disabledSummary = "已关闭：按常规通知显示"
                 )
                 ArrowPreference(
                     title = "展开平板端转发规则",
@@ -760,15 +801,12 @@ private fun LazyListScope.voiceAssistSection(
                 checked = bypassLockScreen,
                 onCheckedChange = onToggleBypassLockScreen
             )
-            SwitchPreference(
-                title = "同步超级岛 / 焦点样式",
-                summary = if (syncFocusIsland) {
-                    "已开启：双端装模块时同步焦点样式"
-                } else {
-                    "已关闭：仅短信验证码同步焦点样式"
-                },
-                checked = syncFocusIsland,
-                onCheckedChange = onToggleSyncFocusIsland
+            FocusIslandPreferences(
+                syncFocusIsland = syncFocusIsland,
+                onToggleSyncFocusIsland = onToggleSyncFocusIsland,
+                focusSystemUiEnhanced = focusSystemUiEnhanced,
+                onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
+                disabledSummary = "已关闭：仅短信验证码同步焦点样式"
             )
 
             if (isTabletView && solutionMode != NotificationSolutionMode.BOTH_ALL && rules.isEmpty()) {

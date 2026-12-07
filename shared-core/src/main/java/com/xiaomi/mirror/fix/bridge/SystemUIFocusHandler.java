@@ -47,6 +47,14 @@ public final class SystemUIFocusHandler {
     private SystemUIFocusHandler() {
     }
 
+    public static boolean isEnhancedModeEnabled() {
+        return FocusIslandSyncHelper.isEnabled()
+                && FeatureConfig.isEnabled(
+                        FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED,
+                        FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
+                );
+    }
+
     public static boolean canLoadPluginClasses(ClassLoader cl) {
         if (cl == null) return false;
         try {
@@ -118,7 +126,7 @@ public final class SystemUIFocusHandler {
     }
 
     public static void handleAfterParseFocusParam(Object sbnObj, Object jsonResult) {
-        if (!FocusIslandSyncHelper.isEnabled()) return;
+        if (!isEnhancedModeEnabled()) return;
         if (!(sbnObj instanceof StatusBarNotification) || !(jsonResult instanceof JSONObject)) {
             return;
         }
@@ -139,7 +147,7 @@ public final class SystemUIFocusHandler {
     }
 
     public static boolean handleBeforeShowAppIcon(Object ctxObj, Object imageViewObj, Object sbnObj) {
-        if (!FocusIslandSyncHelper.isEnabled()) return false;
+        if (!isEnhancedModeEnabled()) return false;
         if (!(imageViewObj instanceof ImageView) || !(sbnObj instanceof StatusBarNotification)) {
             return false;
         }

@@ -30,9 +30,10 @@ public final class FeatureConfig {
     public static final String KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN = "native_notify_bypass_lockscreen";
     public static final String KEY_NATIVE_NOTIFY_ALL_APPS = "native_notify_all_apps";
 
-    // 超级小爱 (com.miui.voiceassist)
+    // 超级小爱 & 系统界面焦点增强 (com.miui.voiceassist / com.android.systemui)
     public static final String KEY_BYPASS_VA_LOCKSCREEN = "bypass_va_lockscreen_restriction";
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
+    public static final String KEY_FOCUS_SYSTEMUI_ENHANCED = "focus_systemui_enhanced";
 
     public static final String[] ALL_KEYS = new String[]{
             KEY_FIX_LOCK_PASSWORD,
@@ -47,13 +48,15 @@ public final class FeatureConfig {
             KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN,
             KEY_NATIVE_NOTIFY_ALL_APPS,
             KEY_BYPASS_VA_LOCKSCREEN,
-            KEY_FORWARD_FOCUS_ISLAND
+            KEY_FORWARD_FOCUS_ISLAND,
+            KEY_FOCUS_SYSTEMUI_ENHANCED
     };
 
     public static boolean getDefaultValue(String key) {
         return !KEY_BYPASS_VA_LOCKSCREEN.equals(key)
                 && !KEY_NATIVE_NOTIFY_BIDIRECTIONAL.equals(key)
-                && !KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN.equals(key);
+                && !KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN.equals(key)
+                && !KEY_FOCUS_SYSTEMUI_ENHANCED.equals(key);
     }
 
     public interface Reader {

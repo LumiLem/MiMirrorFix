@@ -298,6 +298,11 @@ private fun ControlCenterApp(
                     onToggleSyncFocusIsland = { enabled ->
                         toggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, enabled)
                     },
+                    focusSystemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED),
+                    onToggleFocusSystemUiEnhanced = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED, enabled)
+                    },
                     unlockPadNativeNotify = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY),
                     onToggleUnlockPadNativeNotify = { enabled ->

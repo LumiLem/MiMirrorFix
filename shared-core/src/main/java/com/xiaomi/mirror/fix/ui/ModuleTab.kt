@@ -245,6 +245,17 @@ fun ModuleTab(
                         },
                         onClick = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
                     )
+                    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
+                    BasicComponent(
+                        title = "${BridgeProtocol.SYSTEMUI_PACKAGE} (系统界面 · 可选增强)",
+                        summary = if (systemUiEnhanced) {
+                            "增强模式已开启 · 请在 LSPosed 勾选本作用域并重启系统界面（或重启设备），以还原跨端焦点通知右侧原生图标排版"
+                        } else {
+                            "默认无需勾选 · 仅在开启「跨设备通知 > 焦点通知增强模式」时需要勾选并重启系统界面"
+                        }
+                    )
                 }
             }
 
