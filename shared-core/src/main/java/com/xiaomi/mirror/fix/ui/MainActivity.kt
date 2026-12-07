@@ -394,9 +394,7 @@ private fun ControlCenterApp(
             state = pagerState,
             snapAnimationSpec = PagerNavigationSpringSpec
         )
-        val nativeConnection = remember(pagerState) {
-            PagerDefaults.pageNestedScrollConnection(pagerState, Orientation.Horizontal)
-        }
+        val nativeConnection = PagerDefaults.pageNestedScrollConnection(pagerState, Orientation.Horizontal)
         val isCrossAxisGesture = appearance.pagerInterceptionMode == PagerInterceptionMode.CrossAxis
         HorizontalPager(
             state = pagerState,
