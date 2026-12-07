@@ -203,12 +203,12 @@ fun ModuleTab(
         if (!isActivated || (vaStatus.alive && !vaStatus.nlsGranted)) {
             item(key = "module_alert") {
                 val alertTitle = if (!isActivated) {
-                    "未检测到宿主生效"
+                    "暂未检测到应用连接"
                 } else {
                     "超级小爱通知权限未开启"
                 }
                 val alertBody = if (!isActivated) {
-                    "请在 LSPosed 勾选下方作用域，再点击对应应用进入详情「强行停止」重启。"
+                    "请在 LSPosed 按需勾选下方对应作用域，并点击应用详情「强行停止」重启使其生效。"
                 } else {
                     "开启超级小爱的通知使用权后，才能实时转发通知。点击前往「跨设备通知」授权。"
                 }
@@ -245,7 +245,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复") }
+        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（可选 · 仅低版本系统装新版互联时使用）") }
 
         item(key = "core_fixes_card") {
             Card(
@@ -286,7 +286,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "scopes_title") { SmallTitle(text = "推荐作用域（点击可打开应用详情）") }
+        item(key = "scopes_title") { SmallTitle(text = "作用域说明与状态（按需勾选，点击应用可前往重启）") }
 
         item(key = "scopes_card") {
             Card(
@@ -294,27 +294,12 @@ fun ModuleTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                BasicComponent(
-                    title = "android (系统框架)",
-                    summary = "必选 · 负责跨屏窗口迁移与权限解锁（首次勾选或更新后需重启手机）"
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
-                ArrowPreference(
-                    title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同)",
-                    summary = when {
-                        !mirrorInstalled -> "未安装跨屏协同"
-                        mirrorStatus.alive -> "已连接 (PID ${mirrorStatus.pid}) · 点击打开详情重启"
-                        else -> "未连接 · 请在 LSPosed 勾选后强行停止重启"
-                    },
-                    onClick = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
-                )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "${BridgeProtocol.MILINK_PACKAGE} (设备互联)",
                     summary = when {
-                        !milinkInstalled -> "未安装"
-                        milinkStatus.alive -> "已连接 (PID ${milinkStatus.pid}) · 点击打开详情重启"
-                        else -> "未连接 · 请在 LSPosed 勾选后强行停止重启"
+                        !milinkInstalled -> "未安装 · 负责原生跨设备通知与设备互联管理"
+                        milinkStatus.alive -> "已连接 (PID ${milinkStatus.pid}) · 负责原生通知互通与设备互联管理 · 点击重启"
+                        else -> "未连接 · 负责原生跨设备通知、平板通知解锁与设备互联管理，请在 LSPosed 勾选后重启"
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE) }
                 )
@@ -322,11 +307,26 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "${BridgeProtocol.VOICEASSIST_PACKAGE} (超级小爱)",
                     summary = when {
-                        !vaInstalled -> "未安装超级小爱"
-                        vaStatus.alive -> "已连接 (PID ${vaStatus.pid}) · 点击打开详情重启"
-                        else -> "未连接 · 请在 LSPosed 勾选后强行停止重启"
+                        !vaInstalled -> "未安装 · 不影响原生通知与设备互联管理"
+                        vaStatus.alive -> "已连接 (PID ${vaStatus.pid}) · 负责超级小爱转发规则管理与焦点样式同步 · 点击重启"
+                        else -> "未连接 · 负责超级小爱转发规则管理与超级岛样式同步，请在 LSPosed 勾选后重启"
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
+                    summary = when {
+                        !mirrorInstalled -> "未安装 · 非必选"
+                        mirrorStatus.alive -> "已连接 (PID ${mirrorStatus.pid}) · 低版本跨屏修复补全，及平板原生通知点击调起镜像 · 点击重启"
+                        else -> "非必选 · 仅低版本系统装新版互联的修复补全，或平板解锁原生跨设备通知后需点击通知调起镜像时勾选"
+                    },
+                    onClick = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                BasicComponent(
+                    title = "android (系统框架 · 按需勾选)",
+                    summary = "非必选 · 仅低版本 HyperOS 安装新版互联后，用于补全跨屏窗口迁移与权限放行（改动后需重启手机）"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
@@ -334,9 +334,9 @@ fun ModuleTab(
                 BasicComponent(
                     title = "${BridgeProtocol.SYSTEMUI_PACKAGE} (系统界面 · 可选增强)",
                     summary = if (systemUiEnhanced) {
-                        "已开启增强模式 · 请在 LSPosed 勾选后重启系统界面，以还原焦点通知右侧图标排版"
+                        "已开启增强模式 · 请在 LSPosed 勾选后重启系统界面，以还原焦点通知右侧原生图标排版"
                     } else {
-                        "默认无需勾选 · 仅在开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                        "默认无需勾选 · 仅在开启「跨设备通知 > 焦点通知增强模式」时需要勾选并重启系统界面"
                     }
                 )
             }
@@ -904,7 +904,7 @@ private fun ModuleStatusBentoGrid(
                             color = titleColor
                         )
                         Text(
-                            text = "已连接 $mountedCount / 3 个应用",
+                            text = if (isActivated) "已有 $mountedCount 项服务在线" else "暂未检测到服务",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             color = if (isActivated) titleColor.copy(alpha = 0.8f) else accentColor

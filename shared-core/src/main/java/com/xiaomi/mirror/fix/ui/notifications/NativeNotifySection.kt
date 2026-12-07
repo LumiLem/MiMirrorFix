@@ -70,7 +70,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                 SwitchPreference(
                     title = "解锁平板原生跨设备通知",
                     summary = if (unlockPadNativeNotify) {
-                        "已解锁平板设置入口、设备搜索与通知订阅"
+                        "已解锁平板设置入口、设备搜索与订阅；点击通知调起手机镜像还需在 LSPosed 勾选「跨屏协同」"
                     } else {
                         "已关闭，保持系统默认限制（平板原生通知停用）"
                     },
