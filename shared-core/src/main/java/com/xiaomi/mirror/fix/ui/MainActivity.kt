@@ -9,6 +9,7 @@ import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -55,12 +56,17 @@ import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
 import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
+import com.xiaomi.mirror.fix.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
+import com.xiaomi.mirror.fix.ui.theme.DEFAULT_DENSITY_SCALE
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.MiMirrorFixTheme
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
 import com.xiaomi.mirror.fix.ui.theme.PaletteStyleOption
+import com.xiaomi.mirror.fix.ui.theme.ThemeAccentPreset
+import com.xiaomi.mirror.fix.ui.theme.ThemeBaseMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
 import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
+import com.xiaomi.mirror.fix.ui.theme.normalizeDensityScale
 import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
 import kotlinx.coroutines.launch
 import org.json.JSONObject
@@ -81,6 +87,7 @@ import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
+import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PagerNavigationSpringSpec
 import top.yukonga.miuix.kmp.utils.pagerGestureOverride
 import top.yukonga.miuix.kmp.utils.springAnimateToPage
@@ -109,17 +116,45 @@ class MainActivity : ComponentActivity() {
         val initialTab = intent?.getIntExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, 0) ?: 0
         val client = BridgeClient(applicationContext)
         val prefs = getSharedPreferences("mimirror_ui_prefs", Context.MODE_PRIVATE)
-        val savedModeName = prefs.getString("color_scheme_mode", ColorSchemeMode.System.name)
-        val initialMode = runCatching {
-            ColorSchemeMode.valueOf(savedModeName ?: ColorSchemeMode.System.name)
-        }.getOrDefault(ColorSchemeMode.System)
+        val legacyModeName = prefs.getString("color_scheme_mode", null)
+        val legacyMode = legacyModeName?.let { runCatching { ColorSchemeMode.valueOf(it) }.getOrNull() }
+        val initialBaseMode = if (prefs.contains("theme_base_mode")) {
+            ThemeBaseMode.fromKey(prefs.getString("theme_base_mode", null))
+        } else {
+            when (legacyMode) {
+                ColorSchemeMode.Light, ColorSchemeMode.MonetLight -> ThemeBaseMode.LIGHT
+                ColorSchemeMode.Dark, ColorSchemeMode.MonetDark -> ThemeBaseMode.DARK
+                else -> ThemeBaseMode.SYSTEM
+            }
+        }
+        val initialMonetEnabled = if (prefs.contains("theme_monet_enabled")) {
+            prefs.getBoolean("theme_monet_enabled", true)
+        } else {
+            when (legacyMode) {
+                ColorSchemeMode.Light, ColorSchemeMode.Dark -> false
+                ColorSchemeMode.System -> false
+                else -> true
+            }
+        }
+        val initialGestureMode = runCatching {
+            PagerInterceptionMode.valueOf(
+                prefs.getString("ui_pager_gesture_mode", PagerInterceptionMode.CrossAxis.name)
+                    ?: PagerInterceptionMode.CrossAxis.name
+            )
+        }.getOrDefault(PagerInterceptionMode.CrossAxis)
         val initialAppearance = UiAppearanceConfig(
-            colorSchemeMode = initialMode,
+            baseMode = initialBaseMode,
+            monetEnabled = initialMonetEnabled,
+            accentPreset = ThemeAccentPreset.fromKey(prefs.getString("theme_accent_preset", null)),
+            customSeedArgb = prefs.getLong("theme_custom_seed_argb", DEFAULT_CUSTOM_SEED_ARGB),
             paletteStyle = PaletteStyleOption.fromKey(prefs.getString("theme_palette_style", null)),
             useSpec2025 = prefs.getBoolean("theme_spec_2025", true),
+            pureBlack = prefs.getBoolean("theme_pure_black", false),
             glassEffectsEnabled = prefs.getBoolean("ui_glass_enabled", true),
             barStyle = NavigationBarStyle.fromKey(prefs.getString("ui_bar_style", null)),
-            squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true)
+            squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true),
+            pagerInterceptionMode = initialGestureMode,
+            densityScale = normalizeDensityScale(prefs.getFloat("ui_density_scale", DEFAULT_DENSITY_SCALE))
         )
         val isPadDevice = MilinkNotificationHelper.isPadBuild()
         val initialSolutionMode = NotificationSolutionMode.fromKey(
@@ -149,14 +184,22 @@ class MainActivity : ComponentActivity() {
                     resumeTick = resumeTick,
                     appearance = appearance,
                     onUpdateAppearance = { updated ->
-                        appearance = updated
+                        val normalized = updated.copy(densityScale = normalizeDensityScale(updated.densityScale))
+                        appearance = normalized
                         prefs.edit()
-                            .putString("color_scheme_mode", updated.colorSchemeMode.name)
-                            .putString("theme_palette_style", updated.paletteStyle.key)
-                            .putBoolean("theme_spec_2025", updated.useSpec2025)
-                            .putBoolean("ui_glass_enabled", updated.glassEffectsEnabled)
-                            .putString("ui_bar_style", updated.barStyle.key)
-                            .putBoolean("ui_squircle_enabled", updated.squircleEnabled)
+                            .putString("theme_base_mode", normalized.baseMode.key)
+                            .putBoolean("theme_monet_enabled", normalized.monetEnabled)
+                            .putString("theme_accent_preset", normalized.accentPreset.key)
+                            .putLong("theme_custom_seed_argb", normalized.customSeedArgb)
+                            .putString("color_scheme_mode", normalized.colorSchemeMode.name)
+                            .putString("theme_palette_style", normalized.paletteStyle.key)
+                            .putBoolean("theme_spec_2025", normalized.useSpec2025)
+                            .putBoolean("theme_pure_black", normalized.pureBlack)
+                            .putBoolean("ui_glass_enabled", normalized.glassEffectsEnabled)
+                            .putString("ui_bar_style", normalized.barStyle.key)
+                            .putBoolean("ui_squircle_enabled", normalized.squircleEnabled)
+                            .putString("ui_pager_gesture_mode", normalized.pagerInterceptionMode.name)
+                            .putFloat("ui_density_scale", normalized.densityScale)
                             .apply()
                     },
                     solutionMode = solutionMode,
@@ -351,13 +394,25 @@ private fun ControlCenterApp(
             state = pagerState,
             snapAnimationSpec = PagerNavigationSpringSpec
         )
+        val nativeConnection = remember(pagerState) {
+            PagerDefaults.pageNestedScrollConnection(pagerState, Orientation.Horizontal)
+        }
+        val isCrossAxisGesture = appearance.pagerInterceptionMode == PagerInterceptionMode.CrossAxis
         HorizontalPager(
             state = pagerState,
             modifier = Modifier
                 .fillMaxSize()
-                .pagerGestureOverride(pagerState = pagerState, flingBehavior = flingBehavior),
-            userScrollEnabled = false,
-            pageNestedScrollConnection = PagerGestureNestedScrollConnection,
+                .pagerGestureOverride(
+                    pagerState = pagerState,
+                    flingBehavior = flingBehavior,
+                    mode = appearance.pagerInterceptionMode
+                ),
+            userScrollEnabled = !isCrossAxisGesture,
+            pageNestedScrollConnection = if (isCrossAxisGesture) {
+                PagerGestureNestedScrollConnection
+            } else {
+                nativeConnection
+            },
             flingBehavior = flingBehavior,
             verticalAlignment = Alignment.Top,
             beyondViewportPageCount = 1

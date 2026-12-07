@@ -1,11 +1,18 @@
 package com.xiaomi.mirror.fix.ui
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,36 +21,91 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
+import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
+import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
+import com.xiaomi.mirror.fix.ui.theme.MAX_DENSITY_SCALE
+import com.xiaomi.mirror.fix.ui.theme.MIN_DENSITY_SCALE
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
 import com.xiaomi.mirror.fix.ui.theme.PaletteStyleOption
+import com.xiaomi.mirror.fix.ui.theme.ThemeAccentPreset
+import com.xiaomi.mirror.fix.ui.theme.ThemeBaseMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
+import com.xiaomi.mirror.fix.ui.theme.normalizeDensityScale
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.ColorPalette
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.Slider
+import top.yukonga.miuix.kmp.basic.SliderDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
+import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
-import top.yukonga.miuix.kmp.theme.ColorSchemeMode
+import top.yukonga.miuix.kmp.squircle.squircleBorder
+import top.yukonga.miuix.kmp.squircle.squircleClip
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import top.yukonga.miuix.kmp.utils.PagerInterceptionMode
 import top.yukonga.miuix.kmp.utils.PressFeedbackType
+import kotlin.math.roundToInt
+
+private val DensityScaleKeyPoints = listOf(80f, 90f, 100f, 110f)
+private val ThemeIllustrationGradientColors = listOf(Color(0xFF406EFF), Color(0xFF55B9FA))
+private val ThemeIllustrationRowTops = floatArrayOf(148f, 356f)
+private val ThemeIllustrationLineOffsets = floatArrayOf(52f, 100f)
+private val ThemeIllustrationLineWidths = floatArrayOf(460f, 312f)
+
+private val ScaleDigitsOnlyTransformation = InputTransformation {
+    val chars = asCharSequence()
+    if (chars.length > 3 || !chars.all { it.isDigit() }) {
+        revertAllChanges()
+    }
+}
 
 @Composable
 fun ModuleTab(
@@ -70,27 +132,44 @@ fun ModuleTab(
     onRefreshAll: () -> Unit,
     onOpenAppDetails: (String) -> Unit
 ) {
-    val themeModes = remember {
-        listOf(
-            ColorSchemeMode.System to "跟随系统 (默认)",
-            ColorSchemeMode.MonetSystem to "壁纸动态取色 (跟随系统)",
-            ColorSchemeMode.MonetLight to "壁纸动态取色 (浅色)",
-            ColorSchemeMode.MonetDark to "壁纸动态取色 (深色)",
-            ColorSchemeMode.Light to "始终浅色",
-            ColorSchemeMode.Dark to "始终深色"
-        )
-    }
-    val selectedThemeIdx = themeModes.indexOfFirst { it.first == appearance.colorSchemeMode }.coerceAtLeast(0)
-    val isMonetActive = appearance.colorSchemeMode in setOf(
-        ColorSchemeMode.MonetSystem,
-        ColorSchemeMode.MonetLight,
-        ColorSchemeMode.MonetDark
-    )
+    val isDark = LocalAppDarkMode.current
+    val isWideScreen = LocalIsWideScreen.current
+    val shaderSupported = isRuntimeShaderSupported()
+
+    val accentItems = remember { ThemeAccentPreset.entries.map { it.label } }
+    val selectedAccentIdx = ThemeAccentPreset.entries.indexOf(appearance.accentPreset).coerceAtLeast(0)
     val paletteItems = remember { PaletteStyleOption.entries.map { it.label } }
     val selectedPaletteIdx = PaletteStyleOption.entries.indexOf(appearance.paletteStyle).coerceAtLeast(0)
     val barStyleItems = remember { NavigationBarStyle.entries.map { it.label } }
     val selectedBarStyleIdx = NavigationBarStyle.entries.indexOf(appearance.barStyle).coerceAtLeast(0)
-    val shaderSupported = isRuntimeShaderSupported()
+    val gestureModeOptions = remember {
+        listOf(
+            PagerInterceptionMode.CrossAxis to "智能跨轴接管 (推荐)",
+            PagerInterceptionMode.Native to "系统原生滑动优先级"
+        )
+    }
+    val gestureItems = remember { gestureModeOptions.map { it.second } }
+    val selectedGestureIdx = gestureModeOptions.indexOfFirst { it.first == appearance.pagerInterceptionMode }.coerceAtLeast(0)
+
+    var showCustomColorDialog by remember { mutableStateOf(false) }
+    var draftCustomColor by remember { mutableStateOf(Color(appearance.customSeedArgb.toInt())) }
+    var showDensityScaleDialog by remember { mutableStateOf(false) }
+    var densityScaleDraft by remember { mutableFloatStateOf((appearance.densityScale * 100f).roundToInt().toFloat()) }
+    val densityScaleTextState = rememberTextFieldState()
+
+    LaunchedEffect(appearance.densityScale) {
+        densityScaleDraft = (appearance.densityScale * 100f).roundToInt().toFloat()
+    }
+
+    fun updateDensityScale(percent: Float) {
+        val nextPercent = percent.roundToInt().coerceIn(
+            (MIN_DENSITY_SCALE * 100f).roundToInt(),
+            (MAX_DENSITY_SCALE * 100f).roundToInt()
+        )
+        val nextScale = normalizeDensityScale(nextPercent / 100f)
+        densityScaleDraft = nextScale * 100f
+        onUpdateAppearance(appearance.copy(densityScale = nextScale))
+    }
 
     val mountedCount = listOf(mirrorStatus.alive, milinkStatus.alive, vaStatus.alive).count { it }
     val archLabel = if (modulePackageName == BridgeProtocol.PKG_LIBXPOSED) {
@@ -103,11 +182,12 @@ fun ModuleTab(
         milinkStatus.connectivity.count { it.checked }
     }
 
-    val renderOverviewAndCoreFixes: LazyListScope.() -> Unit = {
+    val renderOverviewFixesAndScopes: LazyListScope.() -> Unit = {
         item(key = "module_bento") {
             Box(modifier = Modifier.padding(horizontal = 12.dp)) {
                 ModuleStatusBentoGrid(
                     isActivated = isActivated,
+                    isDark = isDark,
                     mountedCount = mountedCount,
                     versionLabel = "$moduleVersionLabel · $archLabel",
                     activeRuleCount = rules.size,
@@ -205,9 +285,7 @@ fun ModuleTab(
                 )
             }
         }
-    }
 
-    val renderScopesAppearanceAndAbout: LazyListScope.() -> Unit = {
         item(key = "scopes_title") { SmallTitle(text = "静态作用域与强行停止重启（点击可跳转应用详情）") }
 
         item(key = "scopes_card") {
@@ -263,43 +341,153 @@ fun ModuleTab(
                 )
             }
         }
+    }
 
-        item(key = "appearance_title") { SmallTitle(text = "外观、HyperOS 4 动效与入口设置") }
+    val renderAppearanceEntryAndAbout: LazyListScope.() -> Unit = {
+        item(key = "theme_preview_title") { SmallTitle(text = "主题色彩模式") }
 
-        item(key = "appearance_card") {
+        item(key = "theme_preview_row") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .selectableGroup(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ThemeModePreview(
+                    title = "浅色模式",
+                    dark = false,
+                    wide = isWideScreen,
+                    isSelected = !isDark,
+                    onClick = { onUpdateAppearance(appearance.copy(baseMode = ThemeBaseMode.LIGHT)) },
+                    modifier = Modifier.weight(1f)
+                )
+                ThemeModePreview(
+                    title = "深色模式",
+                    dark = true,
+                    wide = isWideScreen,
+                    isSelected = isDark,
+                    onClick = { onUpdateAppearance(appearance.copy(baseMode = ThemeBaseMode.DARK)) },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+
+        item(key = "theme_mode_card") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                AdaptiveDropdownPreference(
-                    title = "主题配色模式",
-                    summary = themeModes[selectedThemeIdx].second,
-                    items = themeModes.map { it.second },
-                    selectedIndex = selectedThemeIdx,
-                    onSelectedIndexChange = { idx ->
-                        onUpdateAppearance(appearance.copy(colorSchemeMode = themeModes[idx].first))
+                SwitchPreference(
+                    title = "跟随系统深浅色",
+                    summary = if (appearance.baseMode == ThemeBaseMode.SYSTEM) {
+                        "已开启：自动随系统日夜切换"
+                    } else {
+                        "已固定为${appearance.baseMode.label}"
+                    },
+                    checked = appearance.baseMode == ThemeBaseMode.SYSTEM,
+                    onCheckedChange = { followSystem ->
+                        val nextBase = when {
+                            followSystem -> ThemeBaseMode.SYSTEM
+                            isDark -> ThemeBaseMode.DARK
+                            else -> ThemeBaseMode.LIGHT
+                        }
+                        onUpdateAppearance(appearance.copy(baseMode = nextBase))
                     }
                 )
-                if (isMonetActive) {
-                    AdaptiveDropdownPreference(
-                        title = "Monet 动态调色板风格",
-                        summary = appearance.paletteStyle.label,
-                        items = paletteItems,
-                        selectedIndex = selectedPaletteIdx,
-                        onSelectedIndexChange = { idx ->
-                            PaletteStyleOption.entries.getOrNull(idx)?.let { opt ->
-                                onUpdateAppearance(appearance.copy(paletteStyle = opt))
+                SwitchPreference(
+                    title = "Monet 动态取色",
+                    summary = if (appearance.monetEnabled) {
+                        "已开启：从系统壁纸或强调色动态生成整套 Miuix 色彩"
+                    } else {
+                        "已关闭：使用 Miuix 官方经典高对比配色"
+                    },
+                    checked = appearance.monetEnabled,
+                    onCheckedChange = { onUpdateAppearance(appearance.copy(monetEnabled = it)) }
+                )
+                AnimatedVisibility(
+                    visible = appearance.monetEnabled,
+                    enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+                ) {
+                    Column {
+                        AdaptiveDropdownPreference(
+                            title = "主题强调色 (Seed Color)",
+                            summary = if (appearance.accentPreset == ThemeAccentPreset.CUSTOM) {
+                                "自定义色值: #${(appearance.customSeedArgb and 0xFFFFFFL).toString(16).uppercase().padStart(6, '0')}"
+                            } else {
+                                appearance.accentPreset.label
+                            },
+                            items = accentItems,
+                            selectedIndex = selectedAccentIdx,
+                            onSelectedIndexChange = { idx ->
+                                val preset = ThemeAccentPreset.entries.getOrNull(idx) ?: return@AdaptiveDropdownPreference
+                                onUpdateAppearance(appearance.copy(accentPreset = preset))
+                                if (preset == ThemeAccentPreset.CUSTOM) {
+                                    draftCustomColor = Color(appearance.customSeedArgb.toInt())
+                                    showCustomColorDialog = true
+                                }
                             }
+                        )
+                        if (appearance.accentPreset == ThemeAccentPreset.CUSTOM) {
+                            ArrowPreference(
+                                title = "打开专业调色板",
+                                summary = "从 Miuix HSB 全色谱面板自由调整自定义强调色",
+                                onClick = {
+                                    draftCustomColor = Color(appearance.customSeedArgb.toInt())
+                                    showCustomColorDialog = true
+                                }
+                            )
                         }
-                    )
-                    SwitchPreference(
-                        title = "启用 Spec2025 动态色彩规范",
-                        summary = if (appearance.useSpec2025) "已开启：更柔和自然的现代对比度映射" else "已关闭：使用经典 Spec2021 色彩映射",
-                        checked = appearance.useSpec2025,
-                        onCheckedChange = { onUpdateAppearance(appearance.copy(useSpec2025 = it)) }
-                    )
+                        AdaptiveDropdownPreference(
+                            title = "调色板风格 (Palette Style)",
+                            summary = appearance.paletteStyle.label,
+                            items = paletteItems,
+                            selectedIndex = selectedPaletteIdx,
+                            onSelectedIndexChange = { idx ->
+                                PaletteStyleOption.entries.getOrNull(idx)?.let { opt ->
+                                    onUpdateAppearance(appearance.copy(paletteStyle = opt))
+                                }
+                            }
+                        )
+                        val isCmf = appearance.paletteStyle == PaletteStyleOption.CMF
+                        val specSupported = appearance.paletteStyle.supportsSpec2025
+                        SwitchPreference(
+                            title = "启用 Spec2025 动态色彩规范",
+                            summary = when {
+                                isCmf -> "当前 CMF 风格已自动启用 Spec2026 色彩规范"
+                                !specSupported -> "${appearance.paletteStyle.name} 风格自动使用 Spec2021 规范"
+                                appearance.useSpec2025 -> "已开启：2025 现代对比度与色域曲线映射"
+                                else -> "已关闭：使用经典 Spec2021 色彩映射"
+                            },
+                            checked = appearance.useSpec2025 && specSupported,
+                            enabled = specSupported,
+                            onCheckedChange = { onUpdateAppearance(appearance.copy(useSpec2025 = it)) }
+                        )
+                    }
                 }
+                SwitchPreference(
+                    title = "AMOLED 纯黑深色背景",
+                    summary = if (appearance.pureBlack) {
+                        "已开启：深色模式下采用 #000000 纯黑基底，保留卡片层次"
+                    } else {
+                        "已关闭：使用 HyperOS 标准深灰基底"
+                    },
+                    checked = appearance.pureBlack,
+                    onCheckedChange = { onUpdateAppearance(appearance.copy(pureBlack = it)) }
+                )
+            }
+        }
+
+        item(key = "interface_interaction_title") { SmallTitle(text = "HyperOS 4 材质、缩放与交互") }
+
+        item(key = "interface_interaction_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
                 AdaptiveDropdownPreference(
                     title = "导航栏与顶栏风格",
                     summary = appearance.barStyle.desc,
@@ -318,20 +506,88 @@ fun ModuleTab(
                         appearance.glassEffectsEnabled -> "已开启：Glass 顶栏渐进模糊、悬浮玻璃底栏/侧栏及玻璃浮层生效"
                         else -> "已关闭：全部表面使用纯净高对比度不透明填色"
                     },
-                    checked = appearance.glassEffectsEnabled,
+                    checked = appearance.glassEffectsEnabled && shaderSupported,
+                    enabled = shaderSupported,
                     onCheckedChange = { onUpdateAppearance(appearance.copy(glassEffectsEnabled = it)) }
                 )
                 SwitchPreference(
                     title = "平滑连续曲率圆角 (Squircle)",
-                    summary = if (appearance.squircleEnabled) {
-                        "已开启：与 HyperOS 一致的平滑曲率过渡（Android 13+ Shader 加速）"
+                    summary = if (appearance.squircleEnabled && shaderSupported) {
+                        "已开启：与 HyperOS 一致的平滑曲率过渡（RuntimeShader 加速）"
+                    } else if (!shaderSupported) {
+                        "当前系统版本低于 Android 13，自动使用标准几何圆角"
                     } else {
                         "已关闭：使用标准几何圆角 (RoundedCornerShape)"
                     },
-                    checked = appearance.squircleEnabled,
+                    checked = appearance.squircleEnabled && shaderSupported,
+                    enabled = shaderSupported,
                     onCheckedChange = { onUpdateAppearance(appearance.copy(squircleEnabled = it)) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "全局界面缩放",
+                    summary = "适配小米平板大屏/自由窗或调整信息密度（点击输入精确百分比）",
+                    endActions = {
+                        Text(
+                            text = "${densityScaleDraft.roundToInt()}%",
+                            fontSize = MiuixTheme.textStyles.body2.fontSize,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantActions
+                        )
+                    },
+                    bottomAction = {
+                        Slider(
+                            value = densityScaleDraft.coerceIn(
+                                MIN_DENSITY_SCALE * 100f,
+                                MAX_DENSITY_SCALE * 100f
+                            ),
+                            onValueChange = { densityScaleDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            valueRange = (MIN_DENSITY_SCALE * 100f)..(MAX_DENSITY_SCALE * 100f),
+                            onValueChangeFinished = { updateDensityScale(densityScaleDraft) },
+                            showKeyPoints = true,
+                            keyPoints = DensityScaleKeyPoints,
+                            magnetThreshold = 0.01f,
+                            hapticEffect = SliderDefaults.SliderHapticEffect.Step
+                        )
+                    },
+                    holdDownState = showDensityScaleDialog,
+                    onClick = {
+                        densityScaleTextState.setTextAndPlaceCursorAtEnd(densityScaleDraft.roundToInt().toString())
+                        showDensityScaleDialog = true
+                    }
+                )
+                AdaptiveDropdownPreference(
+                    title = "页面左右滑动手势模式",
+                    summary = if (appearance.pagerInterceptionMode == PagerInterceptionMode.CrossAxis) {
+                        "智能跨轴接管：竖滑后可丝滑切页，同时减少列表控件误触"
+                    } else {
+                        "系统原生：遵循 Compose 默认横向手势仲裁"
+                    },
+                    items = gestureItems,
+                    selectedIndex = selectedGestureIdx,
+                    onSelectedIndexChange = { idx ->
+                        gestureModeOptions.getOrNull(idx)?.let { (mode, _) ->
+                            onUpdateAppearance(appearance.copy(pagerInterceptionMode = mode))
+                        }
+                    }
+                )
+                val isDefaultAppearance = appearance == UiAppearanceConfig()
+                ArrowPreference(
+                    title = "恢复默认外观与交互设置",
+                    summary = if (isDefaultAppearance) "当前已是默认推荐配置 (HyperOS 4 Glass + 100%)" else "重置所有主题、配色、模糊与缩放选项为默认值",
+                    enabled = !isDefaultAppearance,
+                    onClick = { onUpdateAppearance(UiAppearanceConfig()) }
+                )
+            }
+        }
+
+        item(key = "entry_title") { SmallTitle(text = "系统入口与模块管理") }
+
+        item(key = "entry_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
                 SwitchPreference(
                     title = "在「设置 > 设备互联」注入控制台入口",
                     summary = "在设备互联主页面与同步本机通知页显示直达本控制台的入口，重新打开设置页生效",
@@ -381,17 +637,211 @@ fun ModuleTab(
         isRefreshing = isRefreshing,
         onRefresh = onRefreshAll,
         singleColumnContent = {
-            renderOverviewAndCoreFixes()
-            renderScopesAppearanceAndAbout()
+            renderOverviewFixesAndScopes()
+            renderAppearanceEntryAndAbout()
         },
-        dualLeftContent = renderOverviewAndCoreFixes,
-        dualRightContent = renderScopesAppearanceAndAbout
+        dualLeftContent = renderOverviewFixesAndScopes,
+        dualRightContent = renderAppearanceEntryAndAbout,
+        dialogs = {
+            AdaptiveGlassDialog(
+                show = showCustomColorDialog,
+                title = "自定义主题强调色",
+                summary = "选择任意种子色，将按当前调色板风格实时生成全套 Monet 配色",
+                onDismissRequest = { showCustomColorDialog = false }
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    ColorPalette(
+                        color = draftCustomColor,
+                        onColorChanged = { draftCustomColor = it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        GlassDialogButton(
+                            onClick = { showCustomColorDialog = false },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("取消", style = MiuixTheme.textStyles.button) }
+                        GlassDialogButton(
+                            onClick = {
+                                val argb = draftCustomColor.toArgb().toLong() and 0xFFFFFFFFL
+                                onUpdateAppearance(
+                                    appearance.copy(
+                                        accentPreset = ThemeAccentPreset.CUSTOM,
+                                        customSeedArgb = argb
+                                    )
+                                )
+                                showCustomColorDialog = false
+                            },
+                            role = GlassDialogButtonRole.Primary,
+                            modifier = Modifier.weight(1f)
+                        ) { Text("应用", style = MiuixTheme.textStyles.button) }
+                    }
+                }
+            }
+
+            DensityScaleDialog(
+                show = showDensityScaleDialog,
+                textState = densityScaleTextState,
+                currentPercent = { densityScaleDraft },
+                onDismiss = { showDensityScaleDialog = false },
+                onConfirm = { percent ->
+                    updateDensityScale(percent)
+                    showDensityScaleDialog = false
+                }
+            )
+        }
     )
+}
+
+@Composable
+private fun ThemeModePreview(
+    title: String,
+    dark: Boolean,
+    wide: Boolean,
+    isSelected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Card(
+        modifier = modifier.semantics(mergeDescendants = true) {
+            role = Role.RadioButton
+            selected = isSelected
+        },
+        cornerRadius = 24.dp,
+        insideMargin = PaddingValues(vertical = 6.dp),
+        colors = CardDefaults.defaultColors(color = Color.Transparent),
+        onClick = onClick
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .squircleBorder(
+                    width = 3.dp,
+                    color = if (isSelected) MiuixTheme.colorScheme.primary else Color.Transparent,
+                    cornerRadius = 24.dp
+                )
+                .padding(6.dp)
+        ) {
+            ThemeModeIllustration(dark = dark, wide = wide)
+        }
+        Text(
+            text = title,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(top = 6.dp),
+            color = if (isSelected) MiuixTheme.colorScheme.primary else MiuixTheme.colorScheme.onSurfaceSecondary,
+            style = MiuixTheme.textStyles.body2,
+            fontWeight = FontWeight.Medium,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
+private fun ThemeModeIllustration(
+    dark: Boolean,
+    wide: Boolean,
+    modifier: Modifier = Modifier
+) {
+    Canvas(
+        modifier = modifier
+            .fillMaxWidth()
+            .aspectRatio(if (wide) 2f else 1.15f)
+            .squircleClip(18.dp)
+    ) {
+        drawRect(brush = Brush.verticalGradient(ThemeIllustrationGradientColors))
+        val illustrationWidth = size.width * if (wide) 0.7f else 1f
+        val start = (size.width - illustrationWidth) / 2f
+        val unitX = illustrationWidth / 680f
+        val unitY = size.height / 680f
+        val cornerUnit = minOf(unitX, unitY)
+        val panelColor = if (dark) Color.Black.copy(alpha = 0.25f) else Color.White.copy(alpha = 0.22f)
+        val lineColor = if (dark) Color.White.copy(alpha = 0.38f) else Color(0xFF285ABC).copy(alpha = 0.6f)
+        for (top in ThemeIllustrationRowTops) {
+            drawRoundRect(
+                color = panelColor,
+                topLeft = Offset(start + 48f * unitX, top * unitY),
+                size = Size(584f * unitX, 176f * unitY),
+                cornerRadius = CornerRadius(44f * cornerUnit)
+            )
+            for (i in ThemeIllustrationLineOffsets.indices) {
+                drawRoundRect(
+                    color = lineColor,
+                    topLeft = Offset(start + 112f * unitX, (top + ThemeIllustrationLineOffsets[i]) * unitY),
+                    size = Size(ThemeIllustrationLineWidths[i] * unitX, 24f * unitY),
+                    cornerRadius = CornerRadius(12f * cornerUnit)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DensityScaleDialog(
+    show: Boolean,
+    textState: TextFieldState,
+    currentPercent: () -> Float,
+    onDismiss: () -> Unit,
+    onConfirm: (Float) -> Unit
+) {
+    AdaptiveGlassDialog(
+        show = show,
+        title = "全局界面缩放",
+        summary = "输入 80% ~ 110% 之间的整体密度缩放比例",
+        onDismissRequest = onDismiss
+    ) {
+        val focusRequester = remember { FocusRequester() }
+        val keyboardController = LocalSoftwareKeyboardController.current
+        LaunchedEffect(show) {
+            if (show) {
+                focusRequester.requestFocus()
+                keyboardController?.show()
+            }
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            GlassTextField(
+                state = textState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .focusRequester(focusRequester),
+                inputTransformation = ScaleDigitsOnlyTransformation,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                lineLimits = TextFieldLineLimits.SingleLine,
+                trailingIcon = {
+                    Text(
+                        text = "%",
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = MiuixTheme.colorScheme.onSurfaceVariantActions
+                    )
+                }
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                GlassDialogButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) { Text("取消", style = MiuixTheme.textStyles.button) }
+                GlassDialogButton(
+                    onClick = {
+                        val percent = textState.text.toString().toIntOrNull()?.toFloat() ?: currentPercent()
+                        onConfirm(percent)
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                    modifier = Modifier.weight(1f)
+                ) { Text("确定", style = MiuixTheme.textStyles.button) }
+            }
+        }
+    }
 }
 
 @Composable
 private fun ModuleStatusBentoGrid(
     isActivated: Boolean,
+    isDark: Boolean,
     mountedCount: Int,
     versionLabel: String,
     activeRuleCount: Int,
@@ -401,15 +851,14 @@ private fun ModuleStatusBentoGrid(
     onClickRules: () -> Unit,
     onClickSwitches: () -> Unit
 ) {
-    val isLight = MiuixTheme.colorScheme.background.luminance() > 0.5f
     val bannerBg = when {
-        isActivated && isLight -> Color(0xFFDFFAE4)
+        isActivated && !isDark -> Color(0xFFDFFAE4)
         isActivated -> Color(0xFF1B3A24)
-        isLight -> Color(0xFFFFE5E3)
+        !isDark -> Color(0xFFFFE5E3)
         else -> Color(0xFF3E1C1A)
     }
     val accentColor = if (isActivated) Color(0xFF36D167) else Color(0xFFFF5A52)
-    val titleColor = if (isLight) Color(0xFF101010) else Color(0xFFF5F5F5)
+    val titleColor = if (!isDark) Color(0xFF101010) else Color(0xFFF5F5F5)
 
     Row(
         modifier = Modifier
