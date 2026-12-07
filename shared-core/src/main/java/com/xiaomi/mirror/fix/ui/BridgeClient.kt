@@ -27,18 +27,18 @@ class BridgeClient(private val context: Context) {
     )
 
     private val connectivityMeta = listOf(
-        Triple("share_notification", "跨设备通知开关 (传统/Lyra)", "同步通知到已登录同账号的平板与电脑 (pref_key_connectivity_share_notification_state)"),
-        Triple("connection_service", "互联服务总开关", "HyperOS 跨设备互联基础发现与连接总控 (connection_service)"),
-        Triple("share_launcher", "妙享桌面开关", "允许在平板/电脑打开手机应用窗口或镜像桌面 (pref_key_share_launcher_switch)"),
-        Triple("mirror_switch", "跨屏镜像总开关", "允许在跨屏协同/妙享桌面中投射手机屏幕镜像 (pref_key_mirror_switch)"),
-        Triple("share_clipboard", "跨设备剪贴板开关", "同账号设备间无缝同步文本与图片剪贴板 (share_clipboard)"),
-        Triple("share_camera", "跨设备相机开关", "将手机摄像头共享给平板或电脑作为协同相机 (share_camera)"),
-        Triple("relay_app", "应用接力开关", "在靠近的设备间接续当前运行的应用会话 (relay_app)"),
-        Triple("share_file", "跨设备文件开关", "允许通过设备互联快速互传或跨端访问文件 (share_file)"),
-        Triple("corp_network", "通信共享开关", "允许平板/电脑自动连接并共享本机蜂窝移动网络 (corp_network)"),
-        Triple("corp_network_auto_share", "通信共享自动连接", "同账号靠近时免确认自动接入移动网络共享 (pref_key_easy_tether_auto_connect_state)"),
-        Triple("corp_phone", "跨设备通话开关", "支持在平板/电脑上接听或回拨手机来电 (pref_key_connectivity_relay_call_state)"),
-        Triple("connect_car", "车联互通开关", "允许连接智能车机使用 CarWith 等车载互联能力 (pref_key_connectivity_connect_car_state)")
+        Triple("share_notification", "跨设备通知", "将手机通知同步到同一小米账号的平板与电脑"),
+        Triple("connection_service", "设备互联总开关", "HyperOS 跨设备发现与连接基础总控"),
+        Triple("share_launcher", "妙享桌面", "允许在平板或电脑上打开手机应用窗口"),
+        Triple("mirror_switch", "跨屏镜像", "允许在妙享桌面投屏控制手机画面"),
+        Triple("share_clipboard", "跨设备剪贴板", "在同账号设备间自动同步复制的内容与图片"),
+        Triple("share_camera", "跨设备相机", "将手机摄像头共享给平板或电脑使用"),
+        Triple("relay_app", "应用接力", "在靠近的同账号设备上接续当前应用"),
+        Triple("share_file", "跨设备文件", "允许快速互传或跨设备访问文件"),
+        Triple("corp_network", "通信共享", "允许平板或电脑共享本机移动网络"),
+        Triple("corp_network_auto_share", "通信共享自动连接", "靠近同账号设备时自动连接移动网络共享"),
+        Triple("corp_phone", "通话共享", "允许在平板或电脑上接听和拨打手机来电"),
+        Triple("connect_car", "车联互通", "允许连接支持 CarWith 的智能车机")
     )
 
     suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
@@ -208,7 +208,7 @@ class BridgeClient(private val context: Context) {
         if (pi != null && launchPendingIntent(pi, activity)) {
             return@withContext null
         }
-        "打开系统原生跨设备通知设置页失败，请确认设备互联 Bridge 已挂载并在本页开启「解锁平板原生跨设备通知」。"
+        "打开系统跨设备通知页面失败，请确认设备互联已在 LSPosed 勾选生效，并已开启「解锁平板原生跨设备通知」"
     }
 
     suspend fun callVoiceAssist(action: String, payload: JSONObject = JSONObject()): BridgeResult =
@@ -238,7 +238,7 @@ class BridgeClient(private val context: Context) {
             putString(BridgeProtocol.EXTRA_ACTION, action)
             putString(BridgeProtocol.EXTRA_PAYLOAD, payload.toString())
         }
-        var lastError = "未找到可用的 Hook Bridge（请确认在 LSPosed 中已启用模块并勾选对应作用域后重启目标应用）"
+        var lastError = "未连接到目标应用，请在 LSPosed 勾选对应作用域并重启该应用"
         for (auth in authorities) {
             try {
                 val res = context.contentResolver.call(
@@ -322,8 +322,8 @@ class BridgeClient(private val context: Context) {
 
         val castJson = root.optJSONObject("cast") ?: JSONObject()
         val castList = listOf(
-            "screen_projection" to ("电视投屏开关" to "查看或结束当前正在进行的电视投屏"),
-            "private_projection" to ("隐私投屏开关" to "投屏时隐藏通知与来电悬浮弹窗")
+            "screen_projection" to ("电视投屏" to "查看或结束当前正在进行的电视投屏"),
+            "private_projection" to ("隐私投屏" to "投屏时自动隐藏通知与来电悬浮弹窗")
         ).map { (k, meta) ->
             val obj = castJson.optJSONObject(k)
             val raw = obj?.optString("raw", "") ?: ""
@@ -577,7 +577,7 @@ class BridgeClient(private val context: Context) {
             }
         }
         if (launchedFallback) {
-            return@withContext "设备互联 Bridge 未连接，已改为打开小米互联主页；若要直达设备互联设置页请在 LSPosed 启用 com.milink.service 后重启。"
+            return@withContext "设备互联未连接，已为你打开小米互联主页；如需直达系统设置页，请在 LSPosed 勾选设备互联后重启"
         }
 
         // 3. 兜底跳转系统设置主页
@@ -589,7 +589,7 @@ class BridgeClient(private val context: Context) {
             } catch (_: Throwable) {
             }
         }
-        "未检测到设备互联页面，已打开系统设置，请手动进入「更多连接 / 设备互联」"
+        "未找到设备互联页面，已打开系统设置，请进入「更多连接 > 设备互联」"
     }
 
     private suspend fun launchPendingIntent(pi: PendingIntent, activity: Activity?): Boolean {

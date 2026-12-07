@@ -141,11 +141,11 @@ internal fun RuleEditorDialog(
 
     AdaptiveSheetOrDialog(
         show = device != null,
-        title = if (dev != null) "配置通知转发 → ${dev.name}" else "",
+        title = if (dev != null) "通知转发 → ${dev.name}" else "",
         summary = if (existingRule != null && existingRule.ruleText.isNotBlank()) {
-            "当前生效: ${existingRule.ruleText}"
+            "当前规则: ${existingRule.ruleText}"
         } else {
-            "直接写入超级小爱 NotificationSubscriptionStore，实时生效"
+            "设置后立即写入超级小爱并生效"
         },
         onDismissRequest = onDismiss,
         onDismissFinished = { if (device == null) lastDev = null }
@@ -166,7 +166,7 @@ internal fun RuleEditorDialog(
                 ) {
                     item {
                         Text(
-                            text = "转发范围模板",
+                            text = "同步范围",
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 14.sp,
                             color = MiuixTheme.colorScheme.onSurface,
@@ -202,7 +202,7 @@ internal fun RuleEditorDialog(
                                 .formatAppListShort(selectedIslandApps, appLabelMap, limit = 5)
                                 .ifBlank { "可选：额外指定仅转发超级岛焦点通知的应用" }
                             ArrowPreference(
-                                title = "仅焦点通知应用 (${selectedIslandApps.size} 个)",
+                                title = "仅同步焦点通知 (${selectedIslandApps.size} 个)",
                                 summary = islandSummary,
                                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                                 onClick = { pickerTarget = AppPickTarget.ISLAND_APPS }
@@ -213,8 +213,8 @@ internal fun RuleEditorDialog(
                     if (mode == RulePresetMode.CUSTOM_APPS || mode == RulePresetMode.ISLAND_ONLY) {
                         item {
                             SwitchPreference(
-                                title = "附带短信验证码",
-                                summary = "额外转发短信 (com.android.mms) 验证码",
+                                title = "同步短信验证码",
+                                summary = "自动识别并转发短信中的验证码",
                                 checked = includeSmsVerifyCode,
                                 insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                                 onCheckedChange = { includeSmsVerifyCode = it }
@@ -225,9 +225,9 @@ internal fun RuleEditorDialog(
                     item {
                         val excludedSummary = PresetAppCatalog
                             .formatAppListShort(excludedApps, appLabelMap, limit = 5)
-                            .ifBlank { "点击选择不希望转发的应用" }
+                            .ifBlank { "选择不转发通知的应用" }
                         ArrowPreference(
-                            title = "全局排除应用 (${excludedApps.size} 个)",
+                            title = "排除指定应用 (${excludedApps.size} 个)",
                             summary = excludedSummary,
                             insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                             onClick = { pickerTarget = AppPickTarget.EXCLUDED_APPS }
@@ -238,7 +238,7 @@ internal fun RuleEditorDialog(
                         RegexRuleField(
                             value = senderRegex,
                             onValueChange = { senderRegex = it },
-                            label = "仅允许发送人（正则或空格/逗号分隔，如 张三|老板）",
+                            label = "仅允许发送人（可选，多个可用空格或 | 分隔）",
                             error = senderError
                         )
                     }
@@ -246,7 +246,7 @@ internal fun RuleEditorDialog(
                         RegexRuleField(
                             value = includeTextRegex,
                             onValueChange = { includeTextRegex = it },
-                            label = "必须包含关键词（如 验证码|加急 或空格分隔）",
+                            label = "必须包含关键词（可选，如 验证码|加急）",
                             error = includeError
                         )
                     }
@@ -254,14 +254,14 @@ internal fun RuleEditorDialog(
                         RegexRuleField(
                             value = excludeTextRegex,
                             onValueChange = { excludeTextRegex = it },
-                            label = "屏蔽关键词（如 广告|推广|营销）",
+                            label = "屏蔽关键词（可选，如 广告|推广|营销）",
                             error = excludeError
                         )
                     }
                     if (hasSpacedKeywords) {
                         item {
                             TextButton(
-                                text = "将空格/逗号分隔的关键词快捷转为 | 正则",
+                                text = "一键将空格或逗号转为标准分隔符 (|)",
                                 onClick = {
                                     senderRegex = PresetAppCatalog.keywordsToRegex(senderRegex)
                                     includeTextRegex = PresetAppCatalog.keywordsToRegex(includeTextRegex)
@@ -283,13 +283,13 @@ internal fun RuleEditorDialog(
                             TextField(
                                 value = customRuleText,
                                 onValueChange = { customRuleText = it },
-                                label = "规则备注名（可选，留空按条件自动生成摘要）",
+                                label = "规则备注（可选，留空自动生成）",
                                 useLabelAsPlaceholder = true,
                                 singleLine = true,
                                 modifier = Modifier.fillMaxWidth()
                             )
                             Text(
-                                text = validationError ?: "保存后规则描述: ${customRuleText.trim().ifBlank { autoPreviewDesc }}",
+                                text = validationError ?: "规则摘要: ${customRuleText.trim().ifBlank { autoPreviewDesc }}",
                                 fontSize = 12.sp,
                                 color = if (validationError != null) {
                                     MiuixTheme.colorScheme.onErrorContainer
@@ -344,8 +344,8 @@ internal fun RuleEditorDialog(
     if (existingRule != null) {
         ConfirmDestructiveDialog(
             show = showDeleteConfirm,
-            title = "确认删除转发规则？",
-            summary = "将移除「${dev?.name ?: existingRule.targetName}」的转发规则 (${existingRule.ruleId})，删除后该设备将不再收到通知转发。",
+            title = "删除转发规则？",
+            summary = "确定删除「${dev?.name ?: existingRule.targetName}」的转发规则？删除后该设备将不再收到本机通知。",
             confirmText = "确认删除",
             onDismiss = { showDeleteConfirm = false },
             onConfirm = {
@@ -417,7 +417,7 @@ private fun RegexRuleField(
         )
         if (error != null) {
             Text(
-                text = "正则语法错误: $error",
+                text = "格式有误: $error",
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onErrorContainer
             )
@@ -518,13 +518,13 @@ internal fun AppMultiPickerDialog(
     }
 
     val summaryText = when {
-        !isRemoteMode -> "已勾选 ${currentSelected.size} 个应用（已选置顶显示）"
+        !isRemoteMode -> "已选择 ${currentSelected.size} 个应用"
         remoteCatalog?.loading == true && !hasRemoteApps ->
-            "已勾选 ${currentSelected.size} 个 · 正在同步「${remoteDeviceName ?: "对端"}」应用列表..."
+            "已选择 ${currentSelected.size} 个 · 正在获取「${remoteDeviceName ?: "对方设备"}」的应用列表..."
         hasRemoteApps ->
-            "已勾选 ${currentSelected.size} 个 · 来自对端「${remoteDeviceName ?: "对端"}」(${remoteApps!!.size} 个)"
+            "已选择 ${currentSelected.size} 个 · 来自「${remoteDeviceName ?: "对方设备"}」(${remoteApps!!.size} 个应用)"
         else ->
-            "已勾选 ${currentSelected.size} 个 · 未连上对端，展示常用预设与本机参考"
+            "已选择 ${currentSelected.size} 个 · 暂未获取到对方应用列表，提供常用预设供选"
     }
 
     AdaptiveSheetOrDialog(
@@ -664,15 +664,15 @@ internal fun ManualDeviceDialog(
 
     AdaptiveGlassDialog(
         show = show,
-        title = "手动添加目标设备",
-        summary = "输入目标设备的 Xiaomi 设备 ID 与显示名称",
+        title = "手动添加设备",
+        summary = "输入目标设备 ID 与备注名称",
         onDismissRequest = onDismiss
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             TextField(
                 value = deviceId,
                 onValueChange = { deviceId = it },
-                label = "目标设备 ID（必填）",
+                label = "设备 ID（必填）",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -680,7 +680,7 @@ internal fun ManualDeviceDialog(
             TextField(
                 value = deviceName,
                 onValueChange = { deviceName = it },
-                label = "设备备注名（如 小米手机 / Xiaomi Pad）",
+                label = "备注名（如 小米手机 / Xiaomi Pad）",
                 useLabelAsPlaceholder = true,
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
@@ -755,8 +755,8 @@ internal fun NativeSubscriptionEditorDialog(
 
     AdaptiveSheetOrDialog(
         show = target != null,
-        title = if (devId != null) "原生通知订阅 ← $devName" else "",
-        summary = "当前已选 ${selectedPackages.size} 个应用（${if (nativeAllAppsEnabled) "已启用全应用扩展" else "仅限系统预置 6 款"}）",
+        title = if (devId != null) "订阅通知 ← $devName" else "",
+        summary = "已选 ${selectedPackages.size} 个应用（${if (nativeAllAppsEnabled) "支持全部第三方应用" else "仅限默认 6 款"}）",
         onDismissRequest = onDismiss,
         onDismissFinished = { if (target == null) lastTarget = null }
     ) {
@@ -776,13 +776,13 @@ internal fun NativeSubscriptionEditorDialog(
                 ) {
                     val syncStatusText = when {
                         remoteCatalog?.loading == true && !hasRemoteApps ->
-                            "正在同步「$devName」的应用列表..."
+                            "正在获取「$devName」的应用列表..."
                         hasRemoteApps && !remoteCatalog!!.stale ->
-                            "已同步「$devName」应用列表 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 更新中..." else ""}"
+                            "已同步「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
                         hasRemoteApps && remoteCatalog!!.stale ->
-                            "当前使用「$devName」缓存 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 更新中..." else ""}"
+                            "使用缓存的「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
                         else ->
-                            "未连上「$devName」应用目录（对方离线或未激活 MiMirrorFix），可选常用预设/本机参考"
+                            "未连上「$devName」应用目录，暂显示常用预设"
                     }
                     Text(
                         text = syncStatusText,
@@ -798,7 +798,7 @@ internal fun NativeSubscriptionEditorDialog(
                 }
 
                 Text(
-                    text = "快速应用集预设",
+                    text = "快速选择",
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp,
                     color = MiuixTheme.colorScheme.onSurface,
@@ -811,12 +811,12 @@ internal fun NativeSubscriptionEditorDialog(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     TextButton(
-                        text = "预置6款",
+                        text = "默认 6 款",
                         onClick = { selectedPackages = nativePresetAppPackages },
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = if (hasRemoteApps) "对端全部 (${allUserApps.size})" else "全部第三方 (${allUserApps.size})",
+                        text = if (hasRemoteApps) "全部应用 (${allUserApps.size})" else "全部第三方 (${allUserApps.size})",
                         onClick = {
                             selectedPackages = if (nativeAllAppsEnabled) allUserApps else nativePresetAppPackages
                         },
@@ -827,13 +827,13 @@ internal fun NativeSubscriptionEditorDialog(
 
                 ArrowPreference(
                     title = if (hasRemoteApps) {
-                        "从「$devName」应用中勾选 (${selectedPackages.size} 个)"
+                        "从「$devName」选择应用 (${selectedPackages.size} 个)"
                     } else {
                         "选择要订阅的应用 (${selectedPackages.size} 个)"
                     },
                     summary = selectedPackages.take(6)
                         .joinToString("、") { appLabelMap[it] ?: it }
-                        .ifBlank { "点击选择要订阅的应用" },
+                        .ifBlank { "点击选择要接收通知的应用" },
                     insideMargin = PaddingValues(horizontal = 24.dp, vertical = 14.dp),
                     onClick = { showAppPicker = true }
                 )
@@ -849,7 +849,7 @@ internal fun NativeSubscriptionEditorDialog(
                         TextField(
                             value = extraPkgInput,
                             onValueChange = { extraPkgInput = it },
-                            label = "追加发送端独有包名（如 com.example.app）",
+                            label = "手动添加应用包名（如 com.example.app）",
                             useLabelAsPlaceholder = true,
                             singleLine = true,
                             modifier = Modifier.weight(1f)
@@ -867,7 +867,7 @@ internal fun NativeSubscriptionEditorDialog(
                     }
                 } else {
                     Text(
-                        text = "提示：开启「突破 6 应用白名单限制」后，可订阅对端设备安装的任意第三方应用（需收发双端开启）。",
+                        text = "提示：在上一页开启「支持全部第三方应用」后，即可选择对方设备上的更多应用（需双端开启）。",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         modifier = Modifier.padding(horizontal = 24.dp)
@@ -876,11 +876,11 @@ internal fun NativeSubscriptionEditorDialog(
 
                 if (existingSub != null) {
                     SwitchPreference(
-                        title = "接收该设备通知开关",
+                        title = "接收该设备通知",
                         summary = if (existingSub.deviceSwitch == 1) {
-                            "已开启：接收来自「$devName」的已订阅通知"
+                            "正在接收来自「$devName」的通知"
                         } else {
-                            "已暂停：暂不弹出「$devName」发来的通知（保留应用列表）"
+                            "已暂停接收（保留已选应用列表）"
                         },
                         checked = existingSub.deviceSwitch == 1,
                         insideMargin = PaddingValues(horizontal = 24.dp, vertical = 10.dp),
@@ -889,7 +889,7 @@ internal fun NativeSubscriptionEditorDialog(
                 }
 
                 Text(
-                    text = "说明：保存后将通过 Continuity 向「$devName」发起近场订阅。首次订阅时对端设备会弹出授权确认窗，允许后再点一次保存即可开始流转。",
+                    text = "说明：保存后会向「$devName」请求同步通知。首次连接时对方设备会弹窗提示授权，点击「允许」后再次点击保存即可开始同步。",
                     fontSize = 12.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 24.dp)
@@ -967,7 +967,7 @@ internal fun NativeSubscriptionEditorDialog(
     ConfirmDestructiveDialog(
         show = showDeleteConfirm,
         title = "确认移除订阅？",
-        summary = "将退订并从本地移除与「$devName」($devId) 的原生通知订阅关系",
+        summary = "将取消与「$devName」($devId) 的通知同步关系",
         confirmText = "确认移除",
         onDismiss = { showDeleteConfirm = false },
         onConfirm = {
@@ -1074,7 +1074,7 @@ internal fun NativeSendTargetDialog(
     ConfirmDestructiveDialog(
         show = showRemoveConfirm,
         title = "确认移除接收端？",
-        summary = "将从本机发送列表中移除「$devName」($devId)，对方如需继续接收需重新发起订阅",
+        summary = "将不再向「$devName」($devId) 发送本机通知，如需恢复可在对方设备重新订阅",
         confirmText = "确认移除",
         onDismiss = { showRemoveConfirm = false },
         onConfirm = {

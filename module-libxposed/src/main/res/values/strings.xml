@@ -1,5 +1,5 @@
 <resources>
     <string name="app_name">修复小米跨设备通知</string>
-    <string name="xposed_desc">提供超级小爱跨设备通知转发与设备互联 AppFunctions Miuix 可视化控制台；修复低版本 HyperOS/MIUI 跨屏协同小窗镜像连接及锁屏密码误报，支持设备互联页面长按删除设备</string>
+    <string name="xposed_desc">增强并修复小米跨设备通知（支持超级小爱全应用转发与超级岛样式同步）、系统原生多应用通知互通、跨屏协同弹窗与锁屏限制修复，并提供 Miuix 可视化管理界面</string>
     <string name="xposed_author">柠小芒</string>
 </resources>

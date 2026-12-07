@@ -72,11 +72,11 @@ fun InterconnectTab(
     val grouped = remember(milinkStatus.connectivity) {
         milinkStatus.connectivity.groupBy { it.category }
     }
-    val positionItems = remember { listOf("左侧 (left)", "右侧 (right)") }
+    val positionItems = remember { listOf("左侧", "右侧") }
     val selectedPositionIdx = if (milinkStatus.desktopPosition == "right") 1 else 0
 
     val renderLeftCore: LazyListScope.() -> Unit = {
-        item(key = "milink_status_title") { SmallTitle(text = "设备互联进程状态 (com.milink.service)") }
+        item(key = "milink_status_title") { SmallTitle(text = "设备互联状态") }
 
         item(key = "milink_status_card") {
             Card(
@@ -85,28 +85,28 @@ fun InterconnectTab(
                     .padding(horizontal = 12.dp)
             ) {
                 BasicComponent(
-                    title = if (milinkStatus.alive) "设备互联 Bridge 已连接" else "设备互联 Bridge 未连接",
+                    title = if (milinkStatus.alive) "设备互联已连接" else "设备互联未连接",
                     summary = if (milinkStatus.alive) {
-                        "PID ${milinkStatus.pid} · Android API ${milinkStatus.sdkInt} · lyra通知状态标志=${milinkStatus.lyraUserSetCrossNotify}"
+                        "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
                     } else {
-                        milinkStatus.error ?: "请确保在 LSPosed 勾选 com.milink.service 后重启设备互联"
+                        milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 后重启该应用"
                     }
                 )
                 SwitchPreference(
-                    title = "系统受限项强写 Settings.Secure",
-                    summary = "当机型隐藏或 Handler 拦截某开关时自动同步写入真实 Settings.Secure 键与广播",
+                    title = "受限开关强制生效",
+                    summary = "当机型限制隐藏部分开关时，同步写入系统底层设置使其生效",
                     checked = forceSecureMode,
                     onCheckedChange = { forceSecureMode = it }
                 )
                 SwitchPreference(
-                    title = "长按已允许设备快捷删除",
-                    summary = "在系统「设置 > 设备互联」设备列表中长按设备项，弹出确认框并移除设备",
+                    title = "长按列表快捷删除设备",
+                    summary = "在系统「设置 > 设备互联」中长按已允许的设备即可移除",
                     checked = milinkDeleteEnabled,
                     onCheckedChange = onToggleMilinkDelete
                 )
                 ArrowPreference(
-                    title = "打开系统「设置 > 设备互联」页面",
-                    summary = "查看原生允许设备列表，支持长按列表项直接删除设备",
+                    title = "打开系统「设备互联」",
+                    summary = "查看系统允许的设备列表，支持长按列表项删除",
                     onClick = onOpenMilinkSettings
                 )
             }
@@ -137,7 +137,7 @@ fun InterconnectTab(
     }
 
     val renderRightCastAndDevices: LazyListScope.() -> Unit = {
-        item(key = "cast_title") { SmallTitle(text = "投屏与妙享桌面布局 AppFunctions") }
+        item(key = "cast_title") { SmallTitle(text = "投屏与妙享桌面") }
 
         item(key = "cast_card") {
             Card(
@@ -148,17 +148,17 @@ fun InterconnectTab(
                 milinkStatus.castSettings.forEach { cast ->
                     SwitchPreference(
                         title = cast.title,
-                        summary = "${if (cast.active) "开启" else "关闭"} · ${cast.summary}",
+                        summary = "${if (cast.active) "已开启" else "已关闭"} · ${cast.summary}",
                         checked = cast.active,
                         onCheckedChange = { newVal -> onToggleCast(cast.key, newVal) }
                     )
                 }
                 AdaptiveDropdownPreference(
-                    title = "Pad 妙享桌面手机窗口默认位置",
+                    title = "平板妙享桌面窗口位置",
                     summary = if (milinkStatus.desktopPositionSupported) {
-                        "当前: ${milinkStatus.desktopPosition} (desktopPosition)"
+                        "默认显示在${if (milinkStatus.desktopPosition == "right") "右侧" else "左侧"}"
                     } else {
-                        "当前设备暂未下发位置配置（仅支持妙享桌面受控端 / 平板侧生效）"
+                        "未检测到位置配置（通常在平板端使用妙享桌面时生效）"
                     },
                     items = positionItems,
                     selectedIndex = selectedPositionIdx,
@@ -169,29 +169,29 @@ fun InterconnectTab(
             }
         }
 
-        item(key = "desktop_devices_title") { SmallTitle(text = "妙享桌面设备列表 (${milinkStatus.desktopDevices.size} 台)") }
+        item(key = "desktop_devices_title") { SmallTitle(text = "妙享桌面设备 (${milinkStatus.desktopDevices.size} 台)") }
 
         item(key = "desktop_devices_card") {
             MilinkDeviceSectionCard(
                 feature = "share_launcher",
                 devices = milinkStatus.desktopDevices,
-                emptyText = "暂无已记录的妙享桌面设备（可在连接平板/电脑后下拉刷新）",
+                emptyText = "暂无设备记录（连接平板或电脑后可下拉刷新）",
                 onSelectDevice = { dev -> inspectingDevice = "share_launcher" to dev }
             )
         }
 
-        item(key = "unlock_devices_title") { SmallTitle(text = "无感解锁设备列表 (${milinkStatus.unlockDevices.size} 台)") }
+        item(key = "unlock_devices_title") { SmallTitle(text = "无感解锁设备 (${milinkStatus.unlockDevices.size} 台)") }
 
         item(key = "unlock_devices_card") {
             MilinkDeviceSectionCard(
                 feature = "share_unlock",
                 devices = milinkStatus.unlockDevices,
-                emptyText = "暂无已记录的无感解锁关联设备",
+                emptyText = "暂无无感解锁设备记录",
                 onSelectDevice = { dev -> inspectingDevice = "share_unlock" to dev }
             )
         }
 
-        item(key = "debug_title") { SmallTitle(text = "原始接口数据与底层 AppFunction 调试") }
+        item(key = "debug_title") { SmallTitle(text = "开发者诊断") }
 
         item(key = "debug_card") {
             Card(
@@ -200,26 +200,26 @@ fun InterconnectTab(
                     .padding(horizontal = 12.dp)
             ) {
                 ArrowPreference(
-                    title = "查看 desktopDeviceSwitch 原始返回",
+                    title = "查看妙享桌面设备原始数据",
                     summary = milinkStatus.desktopDevicesRaw.lineSequence().firstOrNull().orEmpty()
-                        .ifBlank { "点击查看接口原始文本" },
+                        .ifBlank { "查看接口返回的完整内容" },
                     onClick = {
-                        showRawDialogTitle = "desktopDeviceSwitch 原始返回"
-                        showRawDialogText = milinkStatus.desktopDevicesRaw.ifBlank { "(空或暂未查询到设备)" }
+                        showRawDialogTitle = "妙享桌面设备原始数据"
+                        showRawDialogText = milinkStatus.desktopDevicesRaw.ifBlank { "(暂无数据)" }
                     }
                 )
                 ArrowPreference(
-                    title = "查看 unlockSwitch 原始返回",
+                    title = "查看无感解锁设备原始数据",
                     summary = milinkStatus.unlockDevicesRaw.lineSequence().firstOrNull().orEmpty()
-                        .ifBlank { "点击查看接口原始文本" },
+                        .ifBlank { "查看接口返回的完整内容" },
                     onClick = {
-                        showRawDialogTitle = "unlockSwitch 原始返回"
-                        showRawDialogText = milinkStatus.unlockDevicesRaw.ifBlank { "(空或暂未查询到设备)" }
+                        showRawDialogTitle = "无感解锁设备原始数据"
+                        showRawDialogText = milinkStatus.unlockDevicesRaw.ifBlank { "(暂无数据)" }
                     }
                 )
                 ArrowPreference(
-                    title = "高级 AppFunction Handler 调用器",
-                    summary = "按模块预设快捷调用 deviceControl / tvControl / screenMedia / desktopDevice / unlock",
+                    title = "手动调用互联指令",
+                    summary = "直接向设备互联内部组件发送测试指令",
                     onClick = { showAdvancedDialog = true }
                 )
             }
@@ -228,7 +228,7 @@ fun InterconnectTab(
 
     AdaptiveTabScaffold(
         title = "设备互联",
-        subtitle = if (milinkStatus.alive) "com.milink.service 已连接" else "等待宿主机挂载",
+        subtitle = if (milinkStatus.alive) "设备互联运行中" else "等待连接",
         outerPadding = outerPadding,
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,
@@ -356,10 +356,10 @@ private fun FeatureDeviceActionDialog(
 
     val detailText = if (device != null) {
         buildString {
-            append("设备名称: ${device.deviceName}\n")
-            append("设备类型: ${device.deviceTypeName} (deviceType=${device.deviceType})\n")
+            append("名称: ${device.deviceName}\n")
+            append("类型: ${device.deviceTypeName}\n")
             append("设备 ID: ${device.deviceId}\n")
-            append("当前状态: ${if (device.enabled) "已开启 (status=1)" else "已关闭 (status=${device.status})"}")
+            append("状态: ${if (device.enabled) "已开启" else "已关闭"}")
             if (feature == "share_launcher") {
                 append(" · ${if (device.synergyActive) "协同中" else "待机"}")
             }
@@ -368,10 +368,10 @@ private fun FeatureDeviceActionDialog(
                 append("\n最近使用: $lastUsed")
             }
             if (!liveQueryResult.isNullOrBlank()) {
-                append("\n\n实时查询结果:\n$liveQueryResult")
+                append("\n\n实时状态:\n$liveQueryResult")
             }
             if (confirmDelete) {
-                append("\n\n确认删除后，设备互联将从「$featureLabel」允许设备列表中移除该设备。")
+                append("\n\n确认删除后，将从「$featureLabel」允许列表中移除该设备。")
             }
         }
     } else ""
@@ -468,8 +468,8 @@ private fun AdvancedHandlerDialog(
 
     AdaptiveSheetOrDialog(
         show = show,
-        title = "AppFunction 底层调试调用",
-        summary = "经由 com.milink.service 进程调用内部 Handler，执行后弹窗展示完整结果",
+        title = "互联指令调试",
+        summary = "直接向设备互联内部组件发送指令",
         onDismissRequest = onDismiss
     ) {
         Column(
@@ -621,32 +621,21 @@ private fun AdvancedHandlerDialog(
 
 private fun formatSwitchStatusLine(sw: ConnectivitySwitchState): String = buildString {
     val stateLabel = when {
-        sw.handlerSupported -> if (sw.checked) "开启" else "关闭"
+        sw.handlerSupported -> if (sw.checked) "已开启" else "已关闭"
         sw.nativeOnly -> when (sw.secureValue) {
-            1 -> "开启"
-            0 -> "关闭"
-            else -> "未写入"
+            1 -> "已开启"
+            0 -> "已关闭"
+            else -> "未设置"
         }
-        sw.secureValue >= 0 -> if (sw.checked) "开启" else "关闭"
-        else -> "未写入(系统默认1)"
+        sw.secureValue >= 0 -> if (sw.checked) "已开启" else "已关闭"
+        else -> "系统默认开启"
     }
     append("当前: $stateLabel")
     when {
-        sw.handlerSupported -> append(" · AppFunction 可控")
-        sw.nativeOnly -> append(" · Secure 直写")
-        sw.secureValue >= 0 -> append(" · Secure 直控 (${sw.secureKey})")
-        else -> {
-            val reason = sw.rawMessage
-                .lineSequence()
-                .firstOrNull()
-                ?.trim()
-                ?.takeIf { it.isNotEmpty() && !it.startsWith("{") }
-                ?: "Handler 判定受限"
-            append(" · $reason")
-        }
-    }
-    if (sw.secureValue >= 0 && sw.handlerSupported) {
-        append(" · Secure=${sw.secureValue}")
+        sw.handlerSupported -> append(" · 系统服务接管")
+        sw.nativeOnly -> append(" · 系统设置项")
+        sw.secureValue >= 0 -> append(" · 系统底层设置")
+        else -> append(" · 可尝试强制生效")
     }
 }
 

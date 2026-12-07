@@ -33,8 +33,8 @@ fun normalizeDensityScale(value: Float): Float =
 
 enum class ThemeBaseMode(val key: String, val label: String) {
     SYSTEM("system", "跟随系统"),
-    LIGHT("light", "浅色模式"),
-    DARK("dark", "深色模式");
+    LIGHT("light", "浅色"),
+    DARK("dark", "深色");
 
     companion object {
         fun fromKey(key: String?): ThemeBaseMode =
@@ -47,15 +47,15 @@ enum class ThemeAccentPreset(
     val label: String,
     val seedColor: Color?
 ) {
-    WALLPAPER("wallpaper", "跟随壁纸 (默认)", null),
-    BLUE("blue", "小米蓝", Color(0xFF3482FF)),
+    WALLPAPER("wallpaper", "系统壁纸取色", null),
+    BLUE("blue", "经典蓝", Color(0xFF3482FF)),
     GREEN("green", "森系绿", Color(0xFF36D167)),
     PURPLE("purple", "暮光紫", Color(0xFF7C4DFF)),
     YELLOW("yellow", "琥珀金", Color(0xFFFFB21D)),
     ORANGE("orange", "珊瑚橙", Color(0xFFFF5722)),
     PINK("pink", "樱花粉", Color(0xFFE91E63)),
     TEAL("teal", "青碧蓝", Color(0xFF00BCD4)),
-    CUSTOM("custom", "自定义调色盘...", null);
+    CUSTOM("custom", "自定义色盘...", null);
 
     companion object {
         fun fromKey(key: String?): ThemeAccentPreset =
@@ -64,9 +64,9 @@ enum class ThemeAccentPreset(
 }
 
 enum class NavigationBarStyle(val key: String, val label: String, val desc: String) {
-    OS4_GLASS("os4", "HyperOS 4 玻璃胶囊 (默认)", "悬浮玻璃胶囊底栏 + 渐进模糊顶栏 + 玻璃浮层"),
-    OS3_FLOATING("os3", "HyperOS 3 悬浮胶囊", "传统悬浮胶囊底栏 + 模糊顶栏"),
-    CLASSIC("classic", "经典贴底导航栏", "经典全宽贴底导航栏");
+    OS4_GLASS("os4", "HyperOS 4 玻璃胶囊 (默认)", "悬浮玻璃底栏 + 渐进模糊顶栏"),
+    OS3_FLOATING("os3", "HyperOS 3 悬浮胶囊", "悬浮胶囊底栏 + 模糊顶栏"),
+    CLASSIC("classic", "经典底栏", "全宽贴底导航栏");
 
     companion object {
         fun fromKey(key: String?): NavigationBarStyle =
@@ -80,14 +80,14 @@ enum class PaletteStyleOption(
     val style: ThemePaletteStyle,
     val supportsSpec2025: Boolean
 ) {
-    TONAL_SPOT("tonal_spot", "默认平衡 (TonalSpot)", ThemePaletteStyle.TonalSpot, true),
-    VIBRANT("vibrant", "鲜艳高彩度 (Vibrant)", ThemePaletteStyle.Vibrant, true),
-    EXPRESSIVE("expressive", "创意多色相 (Expressive)", ThemePaletteStyle.Expressive, true),
-    NEUTRAL("neutral", "柔和低彩度 (Neutral)", ThemePaletteStyle.Neutral, true),
-    FIDELITY("fidelity", "贴合原色 (Fidelity)", ThemePaletteStyle.Fidelity, false),
-    RAINBOW("rainbow", "广谱彩虹 (Rainbow)", ThemePaletteStyle.Rainbow, false),
-    CONTENT("content", "内容自适应 (Content)", ThemePaletteStyle.Content, false),
-    CMF("cmf", "现代材质 (CMF · Spec2026)", ThemePaletteStyle.Cmf, false);
+    TONAL_SPOT("tonal_spot", "色调点 (平衡)", ThemePaletteStyle.TonalSpot, true),
+    VIBRANT("vibrant", "鲜明 (高饱和)", ThemePaletteStyle.Vibrant, true),
+    EXPRESSIVE("expressive", "表现力 (多彩)", ThemePaletteStyle.Expressive, true),
+    NEUTRAL("neutral", "中性 (柔和)", ThemePaletteStyle.Neutral, true),
+    FIDELITY("fidelity", "保真 (贴合原色)", ThemePaletteStyle.Fidelity, false),
+    RAINBOW("rainbow", "彩虹 (广谱多色)", ThemePaletteStyle.Rainbow, false),
+    CONTENT("content", "内容自适应", ThemePaletteStyle.Content, false),
+    CMF("cmf", "质感 (CMF · 2026)", ThemePaletteStyle.Cmf, false);
 
     companion object {
         fun fromKey(key: String?): PaletteStyleOption =
@@ -98,7 +98,7 @@ enum class PaletteStyleOption(
 @Immutable
 data class UiAppearanceConfig(
     val baseMode: ThemeBaseMode = ThemeBaseMode.SYSTEM,
-    val monetEnabled: Boolean = true,
+    val monetEnabled: Boolean = false,
     val accentPreset: ThemeAccentPreset = ThemeAccentPreset.WALLPAPER,
     val customSeedArgb: Long = DEFAULT_CUSTOM_SEED_ARGB,
     val paletteStyle: PaletteStyleOption = PaletteStyleOption.TONAL_SPOT,
@@ -126,7 +126,7 @@ data class UiAppearanceConfig(
 
 val LocalUiAppearance = staticCompositionLocalOf { UiAppearanceConfig() }
 val LocalAppDarkMode = staticCompositionLocalOf { false }
-val LocalAppMonetEnabled = staticCompositionLocalOf { true }
+val LocalAppMonetEnabled = staticCompositionLocalOf { false }
 val LocalPlatformDensity = staticCompositionLocalOf<Density?> { null }
 val LocalOverlayBackdrop = compositionLocalOf<Backdrop?> { null }
 
@@ -191,7 +191,19 @@ fun MiMirrorFixTheme(
         }
     }
 
-    val themedContent: @Composable () -> Unit = {
+    val rawColors = controller.currentColors()
+    val themedColors = remember(rawColors, isDark, appearance.pureBlack) {
+        if (appearance.pureBlack && isDark) {
+            rawColors.copy(
+                background = Color.Black,
+                surface = Color.Black
+            )
+        } else {
+            rawColors
+        }
+    }
+
+    MiuixTheme(colors = themedColors) {
         CompositionLocalProvider(
             LocalUiAppearance provides appearance,
             LocalAppDarkMode provides isDark,
@@ -201,18 +213,5 @@ fun MiMirrorFixTheme(
             LocalSquircleEnabled provides appearance.squircleEnabled,
             content = content
         )
-    }
-
-    if (appearance.pureBlack && isDark) {
-        val rawColors = controller.currentColors()
-        val pureBlackColors = remember(rawColors) {
-            rawColors.copy(
-                background = Color.Black,
-                surface = Color.Black
-            )
-        }
-        MiuixTheme(colors = pureBlackColors, content = themedContent)
-    } else {
-        MiuixTheme(controller = controller, content = themedContent)
     }
 }

@@ -114,11 +114,11 @@ data class InstalledAppInfo(
 )
 
 enum class RulePresetMode(val label: String, val desc: String) {
-    DEFAULT_SMART("默认智能范围", "微信/QQ/钉钉/飞书等重要消息 + 焦点通知(美团/12306/快递等) + 短信验证码"),
-    CUSTOM_APPS("自定义应用选择", "只转发勾选应用的通知（可选仅焦点/排除关键词）"),
-    ISLAND_ONLY("仅焦点通知 (超级岛)", "只转发超级岛焦点通知（打车、外卖、高铁、导航等）"),
-    VERIFY_CODE_ONLY("仅短信验证码", "只转发短信应用识别出的验证码通知"),
-    ALL_NOTIFICATIONS("全部应用通知", "无白名单限制，转发所有普通应用通知（可选关键词过滤）")
+    DEFAULT_SMART("智能推荐", "重要聊天消息、超级岛焦点通知与短信验证码"),
+    CUSTOM_APPS("自选应用", "仅同步勾选应用的通知或焦点状态"),
+    ISLAND_ONLY("仅超级岛", "只同步打车、外卖、高铁、导航等焦点通知"),
+    VERIFY_CODE_ONLY("仅验证码", "只同步短信识别出的验证码"),
+    ALL_NOTIFICATIONS("全部通知", "不限制应用范围，可搭配关键词过滤")
 }
 
 object PresetAppCatalog {
@@ -382,12 +382,12 @@ object PresetAppCatalog {
             val validNormal = draft.selectedApps.any { it.isNotBlank() && it !in blockedPackages }
             val validIsland = draft.selectedIslandApps.any { it.isNotBlank() && it !in blockedPackages }
             if (!validNormal && !validIsland && !draft.includeSmsVerifyCode) {
-                return "自定义模式下请至少勾选 1 个应用或开启短信验证码（若想停用请删除规则）"
+                return "请至少勾选 1 个应用或开启短信验证码（如需停用可删除规则）"
             }
         }
-        validateRegex(draft.senderRegex)?.let { return "发送人正则有误: $it" }
-        validateRegex(draft.includeTextRegex)?.let { return "包含关键词正则有误: $it" }
-        validateRegex(draft.excludeTextRegex)?.let { return "屏蔽关键词正则有误: $it" }
+        validateRegex(draft.senderRegex)?.let { return "发送人过滤规则有误: $it" }
+        validateRegex(draft.includeTextRegex)?.let { return "包含关键词格式有误: $it" }
+        validateRegex(draft.excludeTextRegex)?.let { return "屏蔽关键词格式有误: $it" }
         return null
     }
 
@@ -408,7 +408,7 @@ object PresetAppCatalog {
         val parsed = parseExistingRule(rule)
         val parts = mutableListOf<String>()
         when (parsed.mode) {
-            RulePresetMode.DEFAULT_SMART -> parts.add("默认重要消息(IM+焦点+短信验证码)")
+            RulePresetMode.DEFAULT_SMART -> parts.add("智能推荐(聊天+超级岛+验证码)")
             RulePresetMode.CUSTOM_APPS -> {
                 if (parsed.selectedApps.isNotEmpty()) {
                     parts.add("全部通知(${formatAppListShort(parsed.selectedApps, appLabelMap)})")
@@ -646,17 +646,17 @@ enum class NotificationSolutionMode(
     NATIVE_ONLY(
         key = "native",
         label = "小米原生通知",
-        description = "通过设备互联直连推送，按本机接收端 / 发送端分别管理"
+        description = "通过设备互联直连推送，按本机接收端 / 发送端管理"
     ),
     VOICEASSIST_ONLY(
         key = "voiceassist",
         label = "超级小爱转发",
-        description = "支持全应用规则过滤与超级岛样式同步"
+        description = "支持按应用、关键词过滤，并同步超级岛样式"
     ),
     BOTH_ALL(
         key = "both",
-        label = "同时显示两套",
-        description = "按应用分流时使用，避免同设备同应用双开"
+        label = "同时开启两套",
+        description = "同时显示两套管理方案，适合按应用分流使用"
     );
 
     companion object {

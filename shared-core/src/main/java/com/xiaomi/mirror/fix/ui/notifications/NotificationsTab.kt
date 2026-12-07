@@ -178,22 +178,22 @@ fun NotificationsTab(
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     StatusBadge(
-                        text = if (isTablet) "形态:平板" else "形态:手机",
+                        text = if (isTablet) "当前: 平板" else "当前: 手机",
                         tone = BadgeTone.PRIMARY
                     )
                     if (solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY) {
                         StatusBadge(
-                            text = "接收订阅:$nativeActiveCount",
+                            text = "接收订阅: $nativeActiveCount",
                             tone = if (nativeActiveCount > 0) BadgeTone.SUCCESS else BadgeTone.NEUTRAL
                         )
                         StatusBadge(
-                            text = "向外发送:${nativeNotifyState.sendSubscriptions.size}",
+                            text = "向外发送: ${nativeNotifyState.sendSubscriptions.size}",
                             tone = if (nativeNotifyState.sendSubscriptions.isNotEmpty()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
                         )
                     }
                     if (solutionMode != NotificationSolutionMode.NATIVE_ONLY) {
                         StatusBadge(
-                            text = "小爱规则:${rules.size}",
+                            text = "小爱规则: ${rules.size}",
                             tone = if (rules.isNotEmpty()) BadgeTone.PRIMARY else BadgeTone.NEUTRAL
                         )
                     }
@@ -273,7 +273,7 @@ fun NotificationsTab(
 
     AdaptiveTabScaffold(
         title = "跨设备通知",
-        subtitle = if (isTablet) "平板端双流转控制" else "手机端跨端通知与焦点样式",
+        subtitle = if (isTablet) "平板通知收发与焦点样式" else "通知流转与焦点样式",
         outerPadding = outerPadding,
         isRefreshing = isRefreshing,
         onRefresh = onRefresh,

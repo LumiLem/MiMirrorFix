@@ -39,24 +39,24 @@ internal fun FocusIslandPreferences(
     disabledSummary: String
 ) {
     SwitchPreference(
-        title = "同步超级岛 / 焦点样式",
+        title = "同步焦点与超级岛样式",
         summary = when {
             !syncFocusIsland -> disabledSummary
-            focusSystemUiEnhanced -> "已开启：双端同步焦点样式与图标（当前使用系统界面增强排版）"
-            else -> "已开启：标准模式同步焦点参数与源应用图标（图标位于左侧头像位，下方可开启增强模式）"
+            focusSystemUiEnhanced -> "已开启（增强模式）：双端同步焦点通知样式与图标"
+            else -> "已开启（标准模式）：同步焦点参数与来源图标（显示在左侧头像位）"
         },
         checked = syncFocusIsland,
         onCheckedChange = onToggleSyncFocusIsland
     )
     SwitchPreference(
-        title = "焦点通知增强模式 (Hook 系统界面)",
+        title = "焦点通知增强模式",
         summary = when {
             focusSystemUiEnhanced && syncFocusIsland ->
-                "已开启（增强模式）：Hook 接收端系统界面超级岛插件，在原生右侧小图标槽位直接绘制源应用彩色图标，使卡片排版与手机端完全一致。需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启系统界面；关闭后立即回退标准模式。"
+                "已开启：将在接收端还原与手机端一致的右侧原生图标位与样式。需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启系统界面；关闭立即恢复标准模式。"
             focusSystemUiEnhanced ->
-                "已开启但暂未生效：需同时开启上方「同步超级岛 / 焦点样式」，并在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」后重启系统界面。"
+                "未完全生效：请同时开启上方「同步焦点与超级岛样式」，并在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」后重启系统界面。"
             else ->
-                "默认不开启（标准兜底模式）：无需勾选系统界面作用域，零侵入 SystemUI 进程，由超级小爱在卡片左侧头像位展示源应用彩色图标。\n开启后将在接收端 Hook 系统界面插件，将图标还原至与手机端一致的右侧原生图标位，并兼容无头像槽位模板（需在接收端 LSPosed 勾选 com.android.systemui 并重启系统界面）。"
+                "默认关闭（标准模式）：无需勾选系统界面，来源图标显示在左侧头像位。开启后需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启，可将图标还原到右侧原生槽位并兼容更多模板。"
         },
         checked = focusSystemUiEnhanced,
         onCheckedChange = { enabled ->
@@ -90,7 +90,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
         rules.isEmpty()
 
     if (compactOnTablet) {
-        item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 平板接收 (com.miui.voiceassist)") }
+        item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 焦点样式接收") }
         item(key = "va_tablet_compact_card") {
             Card(
                 modifier = Modifier
@@ -98,19 +98,19 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     .padding(horizontal = 12.dp)
             ) {
                 BasicComponent(
-                    title = if (vaStatus.alive) "超级小爱 Bridge 已挂载" else "超级小爱 Bridge 未连接",
-                    summary = "规则通常在手机端配置；平板保持挂载即可同步超级岛样式"
+                    title = if (vaStatus.alive) "超级小爱已连接" else "超级小爱未连接",
+                    summary = "转发规则通常在手机端设置，平板保持连接即可还原超级岛样式"
                 )
                 FocusIslandPreferences(
                     syncFocusIsland = syncFocusIsland,
                     onToggleSyncFocusIsland = onToggleSyncFocusIsland,
                     focusSystemUiEnhanced = focusSystemUiEnhanced,
                     onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
-                    disabledSummary = "已关闭：按常规通知显示"
+                    disabledSummary = "已关闭：按普通通知样式显示"
                 )
                 ArrowPreference(
-                    title = "展开平板端转发规则",
-                    summary = "仅平板 → 手机反向转发时需要",
+                    title = "展开平板反向转发设置",
+                    summary = "仅需要将平板通知转发回手机时使用",
                     onClick = { onToggleTabletVaRulesExpanded(true) }
                 )
             }
@@ -119,9 +119,9 @@ internal fun LazyListScope.voiceAssistCoreItems(
     }
 
     val headerTitle = if (isTabletView) {
-        "超级小爱 · 平板反向转发 (com.miui.voiceassist)"
+        "超级小爱 · 平板反向转发"
     } else {
-        "超级小爱转发 (com.miui.voiceassist)"
+        "超级小爱转发"
     }
     item(key = "va_core_title") { SmallTitle(text = headerTitle) }
 
@@ -133,42 +133,40 @@ internal fun LazyListScope.voiceAssistCoreItems(
         ) {
             val bridgeSummary = if (vaStatus.alive) {
                 buildString {
-                    append("PID ${vaStatus.pid} · ")
-                    append("规则:${if (vaStatus.hasStore) "就绪" else "待建"} · ")
-                    append("通道:${if (vaStatus.hasDeviceService) "就绪" else "待连"} · ")
-                    append("监听:${if (vaStatus.nlsGranted) "已授权" else "未授权"}")
+                    append("通道${if (vaStatus.hasDeviceService) "就绪" else "待连接"} · ")
+                    append("通知权限${if (vaStatus.nlsGranted) "已开启" else "未开启"}")
                     if (vaStatus.localDeviceName.isNotBlank()) {
-                        append("\n本机: ${vaStatus.localDeviceName}")
+                        append(" · 本机: ${vaStatus.localDeviceName}")
                     }
                 }
             } else {
-                vaStatus.error ?: "超级小爱未连接（请在 LSPosed 勾选 com.miui.voiceassist 并重启）"
+                vaStatus.error ?: "请在 LSPosed 勾选超级小爱 (com.miui.voiceassist) 并重启"
             }
 
             BasicComponent(
-                title = if (vaStatus.alive) "超级小爱 Bridge 已挂载" else "超级小爱 Bridge 未连接",
+                title = if (vaStatus.alive) "超级小爱已连接" else "超级小爱未连接",
                 summary = bridgeSummary
             )
 
             if (vaStatus.alive && !vaStatus.nlsGranted) {
                 ArrowPreference(
-                    title = "一键授予通知读取权限",
-                    summary = "启用 NotificationForwardListener 并立即重绑",
+                    title = "一键授予通知使用权",
+                    summary = "开启超级小爱的通知读取权限并立即生效",
                     onClick = onGrantNls
                 )
                 ArrowPreference(
-                    title = "前往系统通知使用权设置页",
-                    summary = "手动勾选「超级小爱」",
+                    title = "前往系统设置手动开启",
+                    summary = "在通知使用权列表中找到并勾选「超级小爱」",
                     onClick = onOpenNlsSettings
                 )
             }
 
             SwitchPreference(
-                title = "亮屏也转发通知",
+                title = "亮屏解锁时也转发通知",
                 summary = if (bypassLockScreen) {
-                    "已开启：亮屏解锁时也按规则实时转发"
+                    "手机正在亮屏使用时也按规则同步转发"
                 } else {
-                    "已关闭：仅息屏或锁屏时转发"
+                    "仅在息屏或锁屏状态下转发"
                 },
                 checked = bypassLockScreen,
                 onCheckedChange = onToggleBypassLockScreen
@@ -178,13 +176,13 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 onToggleSyncFocusIsland = onToggleSyncFocusIsland,
                 focusSystemUiEnhanced = focusSystemUiEnhanced,
                 onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
-                disabledSummary = "已关闭：仅短信验证码同步焦点样式"
+                disabledSummary = "已关闭：仅验证码等默认类型支持样式同步"
             )
 
             if (isTabletView && solutionMode != NotificationSolutionMode.BOTH_ALL && rules.isEmpty()) {
                 ArrowPreference(
-                    title = "收起平板端转发规则",
-                    summary = "仅保留接收侧超级岛样式同步",
+                    title = "收起平板反向转发设置",
+                    summary = "仅保留平板接收超级岛样式能力",
                     onClick = { onToggleTabletVaRulesExpanded(false) }
                 )
             }
@@ -212,7 +210,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
 
     if (compactOnTablet) {
         if (solutionMode == NotificationSolutionMode.VOICEASSIST_ONLY) {
-            item(key = "va_compact_right_hint") { SmallTitle(text = "接收端说明") }
+            item(key = "va_compact_right_hint") { SmallTitle(text = "使用说明") }
             item(key = "va_compact_right_card") {
                 Card(
                     modifier = Modifier
@@ -220,8 +218,8 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         .padding(horizontal = 12.dp)
                 ) {
                     BasicComponent(
-                        title = "平板当前处于接收模式",
-                        summary = "请在手机端配置发送给本平板的转发规则；收到焦点通知后，本端将按左侧所选模式（标准兜底 / 系统界面增强）自动还原超级岛样式。"
+                        title = "平板当前为接收模式",
+                        summary = "请在手机端为本平板配置转发规则；收到焦点通知后，本端会自动按左侧选择的模式还原超级岛样式。"
                     )
                 }
             }
@@ -229,7 +227,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         return
     }
 
-    item(key = "va_targets_title") { SmallTitle(text = "可接收设备（点击配置或新建规则）") }
+    item(key = "va_targets_title") { SmallTitle(text = "接收设备（点击配置规则）") }
 
     if (!vaStatus.alive || (!vaStatus.hasDeviceService && remoteDevices.isEmpty())) {
         item(key = "va_targets_unready") {
@@ -241,9 +239,9 @@ internal fun LazyListScope.voiceAssistDeviceItems(
             ) {
                 Text(
                     text = if (!vaStatus.alive) {
-                        "请确保已在 LSPosed 中勾选「超级小爱」并重启该应用，随后下拉刷新或手动指定设备。"
+                        "请在 LSPosed 勾选「超级小爱」并重启该应用，然后点击重新检测。"
                     } else {
-                        "超级小爱 OSBot 设备通道正在初始化，可先唤醒一次超级小爱后下拉刷新，或手动添加目标设备。"
+                        "超级小爱设备通道正在初始化，可先唤醒一次超级小爱后点击重新检测，或手动添加设备。"
                     },
                     fontSize = 14.sp,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
@@ -257,7 +255,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = "手动输入设备",
+                        text = "手动添加设备",
                         onClick = onShowManualTargetDialog,
                         modifier = Modifier.weight(1f)
                     )
@@ -273,7 +271,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 insideMargin = PaddingValues(16.dp)
             ) {
                 Text(
-                    text = "暂未发现其它在线平板/电脑。请确认手机与平板登录同一小米账号并处于同一局域网/蓝牙发现范围。",
+                    text = "暂未发现同一小米账号下的可用设备，请确认两台设备已连接 Wi-Fi 或处于蓝牙可发现范围。",
                     fontSize = 14.sp,
                     color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
                 )
@@ -286,7 +284,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = "手动输入设备",
+                        text = "手动添加设备",
                         onClick = onShowManualTargetDialog,
                         modifier = Modifier.weight(1f)
                     )
@@ -308,24 +306,24 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         else -> BadgeTone.NEUTRAL
                     }
                     val statusText = when {
-                        dev.continuityReachable -> "可转发·互联可达"
-                        dev.isOnline -> "在线·互联待就绪"
-                        else -> "当前离线"
+                        dev.continuityReachable -> "可转发"
+                        dev.isOnline -> "在线"
+                        else -> "离线"
                     }
                     DeviceListItemRow(
                         title = dev.name.ifBlank { dev.deviceId },
                         badges = buildList {
                             add(statusText to statusTone)
-                            if (dev.mitalkOnline) add("MiTalk在线" to BadgeTone.PRIMARY)
+                            if (dev.mitalkOnline) add("消息在线" to BadgeTone.PRIMARY)
                             add(
                                 if (dev.permissionGranted) "已授权" to BadgeTone.SUCCESS
                                 else "未授权" to BadgeTone.WARNING
                             )
                         },
                         subtitle = if (activeRule != null) {
-                            "已启用规则 ${activeRule.ruleId} · 点击修改"
+                            "已配置转发规则 · 点击修改"
                         } else {
-                            "暂未配置规则 · 点击快速配置"
+                            "尚未配置规则 · 点击设置"
                         },
                         onClick = { onEditDevice(dev) }
                     )
@@ -335,15 +333,15 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
-                    title = "手动添加其他目标设备",
-                    summary = "若目标设备暂未出现在发现列表，可手动输入设备 ID 配置",
+                    title = "手动添加其他设备",
+                    summary = "列表中找不到设备时，可输入设备 ID 添加",
                     onClick = onShowManualTargetDialog
                 )
             }
         }
     }
 
-    item(key = "va_rules_title") { SmallTitle(text = "已生效转发规则 (${rules.size})") }
+    item(key = "va_rules_title") { SmallTitle(text = "转发规则 (${rules.size})") }
 
     item(key = "va_rules_card") {
         Card(
@@ -354,7 +352,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
             if (rules.isEmpty()) {
                 BasicComponent(
                     title = "暂无转发规则",
-                    summary = "点击上方目标设备，即可可视化选择预设模板、勾选应用与关键词过滤"
+                    summary = "点击上方任意设备，即可挑选要同步的应用或设置关键词过滤"
                 )
             } else {
                 rules.forEachIndexed { idx, rule ->
@@ -369,10 +367,10 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                     }
                     val matchedTarget = deviceMap[rule.targetId]
                     val (targetState, targetTone) = when {
-                        matchedTarget == null -> "未在发现列表" to BadgeTone.NEUTRAL
-                        matchedTarget.continuityReachable -> "互联可达" to BadgeTone.SUCCESS
-                        matchedTarget.isOnline -> "目标在线" to BadgeTone.PRIMARY
-                        else -> "目标离线" to BadgeTone.NEUTRAL
+                        matchedTarget == null -> "未知设备" to BadgeTone.NEUTRAL
+                        matchedTarget.continuityReachable -> "可转发" to BadgeTone.SUCCESS
+                        matchedTarget.isOnline -> "在线" to BadgeTone.PRIMARY
+                        else -> "离线" to BadgeTone.NEUTRAL
                     }
                     val statusText = if (rule.status == "active") "生效中" else rule.status
                     val statusTone = if (rule.status == "active") BadgeTone.SUCCESS else BadgeTone.WARNING
@@ -381,21 +379,20 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         !isRuleTextRedundant(rule.ruleText, breakdown)
                     val detailText = buildString {
                         if (breakdown.isNotBlank()) {
-                            append("条件: $breakdown")
+                            append("同步内容: $breakdown")
                         }
                         if (showCustomNote) {
                             if (isNotEmpty()) append('\n')
-                            append("说明: ${rule.ruleText}")
+                            append("备注: ${rule.ruleText}")
                         }
                     }
                     DeviceListItemRow(
                         title = "$displaySourceName → ${rule.targetName.ifBlank { rule.targetId }}",
                         badges = listOf(
                             statusText to statusTone,
-                            targetState to targetTone,
-                            rule.ruleId to BadgeTone.NEUTRAL
+                            targetState to targetTone
                         ),
-                        subtitle = detailText.ifBlank { "点击查看或编辑规则详情" },
+                        subtitle = detailText.ifBlank { "点击查看或修改规则" },
                         onClick = {
                             onEditDevice(
                                 matchedTarget ?: RemoteDeviceInfo(

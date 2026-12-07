@@ -43,7 +43,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onOpenNativeNotificationSettings: () -> Unit
 ) {
-    item(key = "native_core_title") { SmallTitle(text = "小米原生通知 · 通用与解锁 (com.milink.service)") }
+    item(key = "native_core_title") { SmallTitle(text = "小米原生通知") }
 
     item(key = "native_core_card") {
         Card(
@@ -53,17 +53,16 @@ internal fun LazyListScope.nativeNotifyCoreItems(
         ) {
             val nativeBridgeSummary = if (nativeNotifyState.alive) {
                 buildString {
-                    append("${nativeNotifyState.processName.ifBlank { "crossdeviceservice" }} · ")
-                    append("形态:${if (isTablet) "平板" else "手机"} · ")
-                    append("互联总开关:${if (nativeNotifyState.connectionServiceEnabled) "开" else "关"} · ")
-                    append("隐私:${if (nativeNotifyState.privacyEnabled) "已授权" else "未开启"}")
+                    append("${if (isTablet) "平板端" else "手机端"} · ")
+                    append("互联总开关${if (nativeNotifyState.connectionServiceEnabled) "已开启" else "已关闭"} · ")
+                    append("隐私授权${if (nativeNotifyState.privacyEnabled) "已通过" else "未开启"}")
                 }
             } else {
-                nativeNotifyState.error ?: "通道未连接（请在 LSPosed 勾选 com.milink.service 并重启）"
+                nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 并重启"
             }
 
             BasicComponent(
-                title = if (nativeNotifyState.alive) "原生通道已挂载" else "原生通道未连接",
+                title = if (nativeNotifyState.alive) "原生通知通道已就绪" else "原生通知通道未连接",
                 summary = nativeBridgeSummary
             )
 
@@ -71,9 +70,9 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                 SwitchPreference(
                     title = "解锁平板原生跨设备通知",
                     summary = if (unlockPadNativeNotify) {
-                        "已开启：放开平板入口、发现能力与本地订阅兜底"
+                        "已解锁平板设置入口、设备搜索与通知订阅"
                     } else {
-                        "已关闭：恢复系统默认限制（平板原生通道停用）"
+                        "已关闭，保持系统默认限制（平板原生通知停用）"
                     },
                     checked = unlockPadNativeNotify,
                     onCheckedChange = onToggleUnlockPadNativeNotify
@@ -84,15 +83,15 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                 title = if (isTablet) "允许平板与手机双向同步" else "允许发现并连接平板设备",
                 summary = if (isTablet) {
                     if (nativeBidirectional) {
-                        "已开启：允许平板反向推送通知给手机（及被手机发现）"
+                        "允许平板反向推送通知给手机"
                     } else {
-                        "已关闭：默认仅允许接收来自手机的通知"
+                        "当前仅允许接收来自手机的通知"
                     }
                 } else {
                     if (nativeBidirectional) {
-                        "已开启：手机可发现并连接平板（原生仅支持手机↔手机）"
+                        "允许手机与平板互传通知（系统原生仅限手机之间）"
                     } else {
-                        "已关闭：保持原生仅手机↔手机发现范围"
+                        "保持系统默认，仅在手机之间同步"
                     }
                 },
                 checked = nativeBidirectional,
@@ -100,22 +99,22 @@ internal fun LazyListScope.nativeNotifyCoreItems(
             )
 
             SwitchPreference(
-                title = "突破 6 应用白名单限制",
+                title = "支持全部第三方应用",
                 summary = if (nativeAllApps) {
-                    "已开启：收发任意第三方应用通知（手机↔手机/平板均需双方装模块）"
+                    "可同步任意应用通知（需收发两台设备均安装本模块）"
                 } else {
-                    "已关闭：仅限微信/QQ/飞书/钉钉/企微/短信"
+                    "仅限微信、QQ、飞书、钉钉、企微、短信"
                 },
                 checked = nativeAllApps,
                 onCheckedChange = onToggleNativeAllApps
             )
 
             SwitchPreference(
-                title = "亮屏也同步发送（去除锁屏限制）",
+                title = "亮屏解锁时也同步发送",
                 summary = if (nativeBypassLockScreen) {
-                    "已开启：本机亮屏解锁使用时也会同步发送"
+                    "手机亮屏使用时也会同步发送通知"
                 } else {
-                    "已关闭：仅本机息屏或锁屏时发送（原生策略）"
+                    "仅息屏或锁屏时发送（系统默认策略）"
                 },
                 checked = nativeBypassLockScreen,
                 onCheckedChange = onToggleNativeBypassLockScreen
@@ -124,15 +123,15 @@ internal fun LazyListScope.nativeNotifyCoreItems(
             if (legacyNotifySwitch != null) {
                 SwitchPreference(
                     title = "系统跨设备通知总开关",
-                    summary = "控制跨设备通知整体能力 (share_notification: ${if (legacyNotifySwitch.checked) "开启" else "关闭"})",
+                    summary = "控制跨设备通知总开关（当前${if (legacyNotifySwitch.checked) "已开启" else "已关闭"}）",
                     checked = legacyNotifySwitch.checked,
                     onCheckedChange = onToggleLegacyShareNotification
                 )
             }
 
             ArrowPreference(
-                title = "打开系统原生通知设置页",
-                summary = "前往设备互联「跨设备通知」系统管理页",
+                title = "打开系统「跨设备通知」设置",
+                summary = "前往系统设备互联通知管理页",
                 onClick = onOpenNativeNotificationSettings
             )
         }
@@ -152,7 +151,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
     onEditNativeTarget: (Pair<String, String>) -> Unit,
     onEditSendTarget: (NativeSubscriptionEntry) -> Unit
 ) {
-    item(key = "native_receive_title") { SmallTitle(text = "作为接收端 · 订阅并接收远端通知") }
+    item(key = "native_receive_title") { SmallTitle(text = "接收其他设备的通知") }
 
     item(key = "native_receive_card") {
         Card(
@@ -162,22 +161,22 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
         ) {
             if (isTablet) {
                 SwitchPreference(
-                    title = "平板近场接收 (WLAN 直连)",
+                    title = "平板近场接收",
                     summary = if (nativeNotifyState.padReceiveEnabled) {
-                        "已开启：接收局域网其他设备推送的通知（支持点击开小窗）"
+                        "接收附近同账号设备推送的通知（点击可开小窗）"
                     } else {
-                        "已关闭：暂停在本平板弹窗显示跨设备通知"
+                        "已暂停在本平板显示跨设备通知"
                     },
                     checked = nativeNotifyState.padReceiveEnabled,
                     onCheckedChange = onTogglePadReceiveState
                 )
             } else {
                 BasicComponent(
-                    title = "手机接收能力状态",
+                    title = "手机接收说明",
                     summary = if (nativeBidirectional) {
-                        "已开启跨形态连接：下方可扫描并订阅手机或平板的通知"
+                        "已开启跨设备兼容，可在下方扫描并订阅手机或平板通知"
                     } else {
-                        "手机原生支持接收其他手机通知；如需接收平板，请在上方开启「允许发现并连接平板设备」"
+                        "默认接收其他手机通知；如需接收平板，请在上方开启「允许发现并连接平板设备」"
                     }
                 )
             }
@@ -186,7 +185,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "暂未扫描到附近的同账号设备。请确保两端登录同一小米账号、开启蓝牙与同一 WLAN，并在「设备互联」开启总开关。",
+                        text = "暂未发现附近同账号设备。请确认两台设备登录同一小米账号、已开启蓝牙和同一 Wi-Fi，并打开设备互联开关。",
                         fontSize = 13.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -199,7 +198,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                             modifier = Modifier.weight(1f)
                         )
                         TextButton(
-                            text = "手动输入 ID",
+                            text = "手动添加设备",
                             onClick = onShowManualNativeDialog,
                             modifier = Modifier.weight(1f)
                         )
@@ -214,13 +213,13 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                         add(dev.deviceTypeName to BadgeTone.PRIMARY)
                         add(
                             if (dev.isOnline) "近场在线" to BadgeTone.SUCCESS
-                            else "离线/缓存" to BadgeTone.NEUTRAL
+                            else "离线" to BadgeTone.NEUTRAL
                         )
                         add(
                             when {
                                 subCount <= 0 -> "未订阅" to BadgeTone.WARNING
-                                sub?.deviceSwitch == 0 -> "已暂停 $subCount 应用" to BadgeTone.NEUTRAL
-                                else -> "已订阅 $subCount 应用" to BadgeTone.SUCCESS
+                                sub?.deviceSwitch == 0 -> "已暂停 $subCount 个" to BadgeTone.NEUTRAL
+                                else -> "已订阅 $subCount 个" to BadgeTone.SUCCESS
                             }
                         )
                     }
@@ -230,7 +229,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                     val subtitle = if (subCount > 0) {
                         "已订阅: $previewApps${if (subCount > 4) " 等${subCount}个" else ""} · 点击管理"
                     } else {
-                        "ID: ${dev.deviceId} · 点击配置并订阅该设备通知"
+                        "ID: ${dev.deviceId} · 点击选择要接收的应用"
                     }
                     DeviceListItemRow(
                         title = dev.deviceName.ifBlank { dev.deviceId },
@@ -246,21 +245,21 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                 }
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
-                    title = "重新扫描附近可订阅设备",
-                    summary = "触发 Lyra 蓝牙/WLAN 发现并刷新列表",
+                    title = "重新扫描附近设备",
+                    summary = "搜索附近同一小米账号设备并刷新列表",
                     onClick = onStartNativeDiscovery
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
-                    title = "手动指定设备 ID 订阅",
-                    summary = "输入远端 deviceId 管理接收订阅",
+                    title = "手动添加设备 ID",
+                    summary = "直接输入设备 ID 添加订阅",
                     onClick = onShowManualNativeDialog
                 )
             }
         }
     }
 
-    item(key = "native_send_title") { SmallTitle(text = "作为发送端 · 向远端发送本机通知") }
+    item(key = "native_send_title") { SmallTitle(text = "向其他设备发送通知") }
 
     item(key = "native_send_card") {
         Card(
@@ -270,29 +269,29 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
         ) {
             if (isTablet && !nativeBidirectional) {
                 BasicComponent(
-                    title = "平板向外发送提示",
-                    summary = "当前未开启「允许平板与手机双向同步」，如需向手机发送本平板通知请在左侧开启"
+                    title = "平板发送说明",
+                    summary = "如需向手机发送本平板通知，请先开启上方的「允许平板与手机双向同步」"
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
             }
 
             if (nativeNotifyState.sendSubscriptions.isEmpty()) {
                 BasicComponent(
-                    title = "当前无远端设备订阅本机 (0)",
-                    summary = "需在接收端设备的「跨设备通知」中扫描并订阅本机；如需突破 6 应用或亮屏限制，保留设置即可"
+                    title = "暂无设备订阅本机",
+                    summary = "在其他设备的「跨设备通知」页面中扫描并选择本机即可开始同步"
                 )
             } else {
                 nativeNotifyState.sendSubscriptions.forEachIndexed { idx, entry ->
                     val previewApps = entry.apps.take(4)
                         .joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
                     DeviceListItemRow(
-                        title = "→ ${entry.deviceName.ifBlank { entry.deviceId }} (${entry.deviceTypeName})",
+                        title = "发送至 ${entry.deviceName.ifBlank { entry.deviceId }} (${entry.deviceTypeName})",
                         badges = listOf(
-                            (if (entry.deviceSwitch == 1) "发送开启" else "发送暂停") to
+                            (if (entry.deviceSwitch == 1) "正在发送" else "已暂停") to
                                 (if (entry.deviceSwitch == 1) BadgeTone.SUCCESS else BadgeTone.NEUTRAL),
-                            "${entry.apps.size} 应用" to BadgeTone.PRIMARY
+                            "${entry.apps.size} 个应用" to BadgeTone.PRIMARY
                         ),
-                        subtitle = "已订阅本机: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""} · 点击管理或暂停/移除",
+                        subtitle = "已订阅: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""} · 点击管理",
                         onClick = { onEditSendTarget(entry) }
                     )
                     if (idx < nativeNotifyState.sendSubscriptions.lastIndex) {
