@@ -4,7 +4,11 @@ plugins {
 
 android {
     namespace 'com.xiaomi.mirror.fix.traditional'
-    compileSdk 37
+    compileSdk {
+        version = release(37) {
+            minorApiLevel = 2
+        }
+    }
 
     defaultConfig {
         applicationId "com.xiaomi.mirror.fix.traditional"
