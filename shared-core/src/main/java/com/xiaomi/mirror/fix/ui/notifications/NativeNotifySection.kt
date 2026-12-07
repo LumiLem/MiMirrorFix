@@ -53,9 +53,9 @@ internal fun LazyListScope.nativeNotifyCoreItems(
         ) {
             val nativeBridgeSummary = if (nativeNotifyState.alive) {
                 buildString {
-                    append("当前形态: ${if (isTablet) "平板端" else "手机端"}\n")
-                    append("互联开关: ${if (nativeNotifyState.connectionServiceEnabled) "已开启" else "已关闭"}\n")
-                    append("隐私授权: ${if (nativeNotifyState.privacyEnabled) "已通过" else "未开启"}")
+                    append("${if (isTablet) "平板端" else "手机端"} · ")
+                    append("互联${if (nativeNotifyState.connectionServiceEnabled) "已开" else "已关"} · ")
+                    append("隐私${if (nativeNotifyState.privacyEnabled) "已开" else "未开"}")
                 }
             } else {
                 nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 并重启"

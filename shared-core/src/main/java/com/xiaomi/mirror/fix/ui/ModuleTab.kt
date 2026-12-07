@@ -254,7 +254,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（默认关闭 · 仅低版本系统装新版互联时按需开启）") }
+        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（低版本兼容 · 默认关闭）") }
 
         item(key = "core_fixes_card") {
             Card(
@@ -300,7 +300,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "scopes_title") { SmallTitle(text = "作用域说明与状态（按需勾选，点击应用可前往重启）") }
+        item(key = "scopes_title") { SmallTitle(text = "作用域状态（按需勾选，点击应用可重启）") }
 
         item(key = "scopes_card") {
             Card(
@@ -634,8 +634,7 @@ fun ModuleTab(
                 BasicComponent(
                     title = "修复小米跨设备通知 (MiMirrorFix)",
                     summary = buildString {
-                        append("版本: $moduleVersionLabel\n")
-                        append("作者: 柠小芒\n")
+                        append("版本 $moduleVersionLabel · 作者: 柠小芒\n")
                         if (frameworkSummary.isNotBlank()) {
                             append("框架: $frameworkSummary\n")
                         }
@@ -962,9 +961,9 @@ private fun ModuleStatusBentoGrid(
                 ) {
                     val (notifyCardTitle, notifyCardValue) = when (solutionMode) {
                         NotificationSolutionMode.NATIVE_ONLY ->
-                            "原生跨设备通知" to "$nativeReceiveCount 收 / $nativeSendCount 发"
+                            "原生跨设备通知" to "$nativeReceiveCount 收 · $nativeSendCount 发"
                         NotificationSolutionMode.VOICEASSIST_ONLY ->
-                            "小爱通知转发" to "$activeRuleCount 规则 / $remoteDeviceCount 设备"
+                            "小爱通知转发" to "$activeRuleCount 规则 · $remoteDeviceCount 设备"
                         NotificationSolutionMode.BOTH_ALL ->
                             "跨设备通知 (双方案)" to "小爱 $activeRuleCount 条\n原生 ${nativeReceiveCount + nativeSendCount} 项"
                     }

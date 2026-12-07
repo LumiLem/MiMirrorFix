@@ -756,7 +756,7 @@ internal fun NativeSubscriptionEditorDialog(
     AdaptiveSheetOrDialog(
         show = target != null,
         title = if (devId != null) "订阅通知 ← $devName" else "",
-        summary = "已选 ${selectedPackages.size} 个应用\n当前范围: ${if (nativeAllAppsEnabled) "支持全部第三方应用" else "仅限默认 6 款"}",
+        summary = "已选 ${selectedPackages.size} 个应用 · ${if (nativeAllAppsEnabled) "支持全部应用" else "仅限默认 6 款"}",
         onDismissRequest = onDismiss,
         onDismissFinished = { if (target == null) lastTarget = null }
     ) {
@@ -778,9 +778,9 @@ internal fun NativeSubscriptionEditorDialog(
                         remoteCatalog?.loading == true && !hasRemoteApps ->
                             "正在获取「$devName」的应用列表..."
                         hasRemoteApps && !remoteCatalog!!.stale ->
-                            "已同步「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) "\n正在刷新..." else ""}"
+                            "已同步「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
                         hasRemoteApps && remoteCatalog!!.stale ->
-                            "使用缓存的「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) "\n正在刷新..." else ""}"
+                            "使用缓存的「$devName」应用 (${remoteApps.size} 个)${if (remoteCatalog.loading) " · 刷新中..." else ""}"
                         else ->
                             "未连上「$devName」应用目录，暂显示常用预设"
                     }
@@ -996,7 +996,7 @@ internal fun NativeSendTargetDialog(
         show = entry != null,
         title = if (activeEntry != null) "发送到 → $devName" else "",
         summary = if (activeEntry != null) {
-            "设备类型: ${activeEntry.deviceTypeName}\n已订阅本机 ${activeEntry.apps.size} 个应用"
+            "${activeEntry.deviceTypeName} · 已订阅本机 ${activeEntry.apps.size} 个应用"
         } else {
             ""
         },

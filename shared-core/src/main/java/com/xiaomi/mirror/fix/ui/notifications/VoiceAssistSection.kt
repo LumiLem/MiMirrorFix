@@ -133,10 +133,10 @@ internal fun LazyListScope.voiceAssistCoreItems(
         ) {
             val bridgeSummary = if (vaStatus.alive) {
                 buildString {
-                    append("通道: ${if (vaStatus.hasDeviceService) "就绪" else "待连接"}\n")
-                    append("通知权限: ${if (vaStatus.nlsGranted) "已开启" else "未开启"}")
+                    append("通道${if (vaStatus.hasDeviceService) "就绪" else "待连"} · ")
+                    append("通知权限${if (vaStatus.nlsGranted) "已开" else "未开"}")
                     if (vaStatus.localDeviceName.isNotBlank()) {
-                        append("\n本机设备: ${vaStatus.localDeviceName}")
+                        append("\n本机: ${vaStatus.localDeviceName}")
                     }
                 }
             } else {
@@ -379,7 +379,11 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         !isRuleTextRedundant(rule.ruleText, breakdown)
                     val detailText = buildString {
                         if (breakdown.isNotBlank()) {
-                            append("同步内容:\n$breakdown")
+                            if (breakdown.contains('\n')) {
+                                append("同步内容:\n$breakdown")
+                            } else {
+                                append("同步内容: $breakdown")
+                            }
                         }
                         if (showCustomNote) {
                             if (isNotEmpty()) append('\n')

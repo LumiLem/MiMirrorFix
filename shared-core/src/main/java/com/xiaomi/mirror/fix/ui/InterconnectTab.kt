@@ -87,7 +87,7 @@ fun InterconnectTab(
                 BasicComponent(
                     title = if (milinkStatus.alive) "设备互联已连接" else "设备互联未连接",
                     summary = if (milinkStatus.alive) {
-                        "运行正常 (PID ${milinkStatus.pid})\nAndroid API ${milinkStatus.sdkInt}"
+                        "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
                     } else {
                         milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 后重启该应用"
                     }
@@ -632,10 +632,10 @@ private fun formatSwitchStatusLine(sw: ConnectivitySwitchState): String = buildS
     }
     append("当前: $stateLabel")
     when {
-        sw.handlerSupported -> append("（系统服务接管）")
-        sw.nativeOnly -> append("（系统设置项）")
-        sw.secureValue >= 0 -> append("（系统底层设置）")
-        else -> append("（可尝试强制生效）")
+        sw.handlerSupported -> append(" · 系统服务接管")
+        sw.nativeOnly -> append(" · 系统设置项")
+        sw.secureValue >= 0 -> append(" · 系统底层设置")
+        else -> append(" · 可尝试强制生效")
     }
 }
 
