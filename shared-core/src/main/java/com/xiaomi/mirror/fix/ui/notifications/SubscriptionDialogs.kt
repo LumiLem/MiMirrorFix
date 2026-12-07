@@ -756,7 +756,7 @@ internal fun NativeSubscriptionEditorDialog(
     AdaptiveSheetOrDialog(
         show = target != null,
         title = if (devId != null) "订阅通知 ← $devName" else "",
-        summary = "已选 ${selectedPackages.size} 个应用（${if (nativeAllAppsEnabled) "支持全部第三方应用" else "仅限默认 6 款"}）",
+        summary = "已选 ${selectedPackages.size} 个应用\n当前范围: ${if (nativeAllAppsEnabled) "支持全部第三方应用" else "仅限默认 6 款"}",
         onDismissRequest = onDismiss,
         onDismissFinished = { if (target == null) lastTarget = null }
     ) {
@@ -996,7 +996,7 @@ internal fun NativeSendTargetDialog(
         show = entry != null,
         title = if (activeEntry != null) "发送到 → $devName" else "",
         summary = if (activeEntry != null) {
-            "${activeEntry.deviceTypeName} · 已订阅本机 ${activeEntry.apps.size} 个应用"
+            "设备类型: ${activeEntry.deviceTypeName}\n已订阅本机 ${activeEntry.apps.size} 个应用"
         } else {
             ""
         },

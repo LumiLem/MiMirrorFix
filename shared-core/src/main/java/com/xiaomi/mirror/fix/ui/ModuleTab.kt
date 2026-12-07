@@ -195,7 +195,7 @@ fun ModuleTab(
                     isActivated = isActivated,
                     isDark = isDark,
                     mountedCount = mountedCount,
-                    versionLabel = "$moduleVersionLabel · $archLabel",
+                    versionLabel = "$moduleVersionLabel\n$archLabel",
                     solutionMode = solutionMode,
                     activeRuleCount = rules.size,
                     nativeReceiveCount = nativeReceiveCount,
@@ -634,9 +634,10 @@ fun ModuleTab(
                 BasicComponent(
                     title = "修复小米跨设备通知 (MiMirrorFix)",
                     summary = buildString {
-                        append("版本 $moduleVersionLabel · 作者: 柠小芒\n")
+                        append("版本: $moduleVersionLabel\n")
+                        append("作者: 柠小芒\n")
                         if (frameworkSummary.isNotBlank()) {
-                            append("$frameworkSummary\n")
+                            append("框架: $frameworkSummary\n")
                         }
                         append("包名: $modulePackageName")
                     }
@@ -931,8 +932,9 @@ private fun ModuleStatusBentoGrid(
                     Text(
                         text = versionLabel,
                         fontSize = 12.sp,
+                        lineHeight = 16.sp,
                         color = titleColor.copy(alpha = 0.65f),
-                        modifier = Modifier.padding(top = 18.dp)
+                        modifier = Modifier.padding(top = 14.dp)
                     )
                 }
             }
@@ -960,11 +962,11 @@ private fun ModuleStatusBentoGrid(
                 ) {
                     val (notifyCardTitle, notifyCardValue) = when (solutionMode) {
                         NotificationSolutionMode.NATIVE_ONLY ->
-                            "原生跨设备通知" to "$nativeReceiveCount 收 · $nativeSendCount 发"
+                            "原生跨设备通知" to "$nativeReceiveCount 收 / $nativeSendCount 发"
                         NotificationSolutionMode.VOICEASSIST_ONLY ->
-                            "小爱通知转发" to "$activeRuleCount 规则 · $remoteDeviceCount 设备"
+                            "小爱通知转发" to "$activeRuleCount 规则 / $remoteDeviceCount 设备"
                         NotificationSolutionMode.BOTH_ALL ->
-                            "跨设备通知 (双方案)" to "$activeRuleCount 小爱 · ${nativeReceiveCount + nativeSendCount} 原生"
+                            "跨设备通知 (双方案)" to "小爱 $activeRuleCount 条\n原生 ${nativeReceiveCount + nativeSendCount} 项"
                     }
                     Text(
                         text = notifyCardTitle,
@@ -973,7 +975,8 @@ private fun ModuleStatusBentoGrid(
                     )
                     Text(
                         text = notifyCardValue,
-                        fontSize = 19.sp,
+                        fontSize = if (solutionMode == NotificationSolutionMode.BOTH_ALL) 17.sp else 19.sp,
+                        lineHeight = 22.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = MiuixTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(top = 2.dp)

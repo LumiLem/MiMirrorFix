@@ -632,10 +632,10 @@ private fun formatSwitchStatusLine(sw: ConnectivitySwitchState): String = buildS
     }
     append("当前: $stateLabel")
     when {
-        sw.handlerSupported -> append(" · 系统服务接管")
-        sw.nativeOnly -> append(" · 系统设置项")
-        sw.secureValue >= 0 -> append(" · 系统底层设置")
-        else -> append(" · 可尝试强制生效")
+        sw.handlerSupported -> append("（系统服务接管）")
+        sw.nativeOnly -> append("（系统设置项）")
+        sw.secureValue >= 0 -> append("（系统底层设置）")
+        else -> append("（可尝试强制生效）")
     }
 }
 
