@@ -647,12 +647,10 @@ fun ModuleTab(
     AdaptiveTabScaffold(
         title = "设置",
         outerPadding = outerPadding,
-        singleColumnContent = {
+        content = {
             renderOverviewFixesAndScopes()
             renderAppearanceEntryAndAbout()
         },
-        dualLeftContent = renderOverviewFixesAndScopes,
-        dualRightContent = renderAppearanceEntryAndAbout,
         dialogs = {
             AdaptiveGlassDialog(
                 show = showCustomColorDialog,

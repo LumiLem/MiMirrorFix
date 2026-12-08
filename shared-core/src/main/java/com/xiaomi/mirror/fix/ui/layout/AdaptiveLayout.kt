@@ -10,13 +10,10 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.calculateEndPadding
-import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -49,7 +46,6 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
@@ -72,7 +68,6 @@ import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TopAppBar
-import top.yukonga.miuix.kmp.basic.VerticalDivider
 import top.yukonga.miuix.kmp.basic.VerticalScrollBar
 import top.yukonga.miuix.kmp.basic.rememberScrollBarAdapter
 import top.yukonga.miuix.kmp.blur.BlendColorEntry
@@ -101,8 +96,7 @@ data class WindowMetrics(
     val widthDp: Dp,
     val heightDp: Dp,
     val isWideScreen: Boolean,
-    val expandRail: Boolean,
-    val isDualPane: Boolean
+    val expandRail: Boolean
 )
 
 @Composable
@@ -113,7 +107,7 @@ fun rememberWindowMetrics(): WindowMetrics {
         computedStateOf {
             val size = windowInfo.containerSize
             if (size.width <= 0 || size.height <= 0) {
-                WindowMetrics(0.dp, 0.dp, isWideScreen = false, expandRail = false, isDualPane = false)
+                WindowMetrics(0.dp, 0.dp, isWideScreen = false, expandRail = false)
             } else {
                 with(density) {
                     val widthDp = size.width.toDp()
@@ -121,13 +115,11 @@ fun rememberWindowMetrics(): WindowMetrics {
                     val ratio = heightDp / widthDp
                     val wide = widthDp >= 840.dp || (widthDp >= 600.dp && ratio < 1.2f)
                     val expand = widthDp >= 1200.dp
-                    val dualPane = widthDp >= 780.dp
                     WindowMetrics(
                         widthDp = widthDp,
                         heightDp = heightDp,
                         isWideScreen = wide,
-                        expandRail = expand,
-                        isDualPane = dualPane
+                        expandRail = expand
                     )
                 }
             }
@@ -166,7 +158,6 @@ val LocalAppPageInsets = staticCompositionLocalOf {
     AppPageInsets(WindowInsets(0), WindowInsets(0)) { 0.dp }
 }
 val LocalIsWideScreen = staticCompositionLocalOf { false }
-val LocalIsDualPane = staticCompositionLocalOf { false }
 val LocalTopAppBarTitleAlpha = staticCompositionLocalOf<() -> Float> { { 1f } }
 val LocalTopAppBarCenterObstructionStart = staticCompositionLocalOf<() -> Dp> { { Dp.Unspecified } }
 
@@ -536,26 +527,15 @@ fun AdaptiveSheetOrDialog(
 fun AdaptiveTabScaffold(
     title: String,
     outerPadding: PaddingValues,
-    singleColumnContent: LazyListScope.() -> Unit,
-    dualLeftContent: LazyListScope.() -> Unit,
-    dualRightContent: LazyListScope.() -> Unit,
-    dialogs: @Composable () -> Unit = {}
+    dialogs: @Composable () -> Unit = {},
+    content: LazyListScope.() -> Unit
 ) {
-    val isDualPane = LocalIsDualPane.current
     val topBarScrollBehavior = MiuixScrollBehavior()
     val backdrop = rememberBlurBackdrop()
-    val singleListState = rememberLazyListState()
-    val leftListState = rememberLazyListState()
-    val rightListState = rememberLazyListState()
+    val listState = rememberLazyListState()
 
-    val isScrolled by remember(isDualPane, singleListState, leftListState, rightListState) {
-        computedStateOf {
-            if (isDualPane) {
-                leftListState.canScrollBackward || rightListState.canScrollBackward
-            } else {
-                singleListState.canScrollBackward
-            }
-        }
+    val isScrolled by remember(listState) {
+        computedStateOf { listState.canScrollBackward }
     }
 
     Scaffold(
@@ -580,100 +560,26 @@ fun AdaptiveTabScaffold(
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
         ) {
-            if (isDualPane) {
-                val layoutDirection = LocalLayoutDirection.current
-                Row(modifier = Modifier.fillMaxSize()) {
-                    Box(
-                        modifier = Modifier
-                            .weight(0.46f)
-                            .fillMaxHeight()
-                    ) {
-                        LazyColumn(
-                            state = leftListState,
-                            modifier = Modifier
-                                .pageScrollModifiers(topBarScrollBehavior)
-                                .imePadding(),
-                            contentPadding = PaddingValues(
-                                start = contentPadding.calculateStartPadding(layoutDirection),
-                                top = contentPadding.calculateTopPadding(),
-                                bottom = contentPadding.calculateBottomPadding()
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            overscrollEffect = null,
-                            content = dualLeftContent
-                        )
-                        VerticalScrollBar(
-                            adapter = rememberScrollBarAdapter(leftListState),
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight(),
-                            trackPadding = PaddingValues(
-                                top = contentPadding.calculateTopPadding(),
-                                bottom = contentPadding.calculateBottomPadding()
-                            )
-                        )
-                    }
-                    VerticalDivider(
-                        thickness = 1.dp,
-                        modifier = Modifier
-                            .fillMaxHeight()
-                            .padding(top = contentPadding.calculateTopPadding())
-                    )
-                    Box(
-                        modifier = Modifier
-                            .weight(0.54f)
-                            .fillMaxHeight()
-                    ) {
-                        LazyColumn(
-                            state = rightListState,
-                            modifier = Modifier
-                                .pageScrollModifiers(topBarScrollBehavior)
-                                .imePadding(),
-                            contentPadding = PaddingValues(
-                                top = contentPadding.calculateTopPadding(),
-                                end = contentPadding.calculateEndPadding(layoutDirection),
-                                bottom = contentPadding.calculateBottomPadding()
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
-                            overscrollEffect = null,
-                            content = dualRightContent
-                        )
-                        VerticalScrollBar(
-                            adapter = rememberScrollBarAdapter(rightListState),
-                            modifier = Modifier
-                                .align(Alignment.CenterEnd)
-                                .fillMaxHeight(),
-                            trackPadding = PaddingValues(
-                                top = contentPadding.calculateTopPadding(),
-                                bottom = contentPadding.calculateBottomPadding()
-                            )
-                        )
-                    }
-                }
-            } else {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    LazyColumn(
-                        state = singleListState,
-                        modifier = Modifier
-                            .pageScrollModifiers(topBarScrollBehavior)
-                            .imePadding(),
-                        contentPadding = contentPadding,
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        overscrollEffect = null,
-                        content = singleColumnContent
-                    )
-                    VerticalScrollBar(
-                        adapter = rememberScrollBarAdapter(singleListState),
-                        modifier = Modifier
-                            .align(Alignment.CenterEnd)
-                            .fillMaxHeight(),
-                        trackPadding = PaddingValues(
-                            top = contentPadding.calculateTopPadding(),
-                            bottom = contentPadding.calculateBottomPadding()
-                        )
-                    )
-                }
-            }
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .pageScrollModifiers(topBarScrollBehavior)
+                    .imePadding(),
+                contentPadding = contentPadding,
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                overscrollEffect = null,
+                content = content
+            )
+            VerticalScrollBar(
+                adapter = rememberScrollBarAdapter(listState),
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .fillMaxHeight(),
+                trackPadding = PaddingValues(
+                    top = contentPadding.calculateTopPadding(),
+                    bottom = contentPadding.calculateBottomPadding()
+                )
+            )
         }
         dialogs()
     }

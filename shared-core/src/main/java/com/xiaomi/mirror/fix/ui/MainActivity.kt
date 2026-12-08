@@ -31,7 +31,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -48,7 +50,6 @@ import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveBottomNavigation
 import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
-import com.xiaomi.mirror.fix.ui.layout.LocalIsDualPane
 import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
@@ -160,6 +161,15 @@ class MainActivity : ComponentActivity() {
         setContent {
             var appearance by remember { mutableStateOf(initialAppearance) }
             var solutionMode by remember { mutableStateOf(initialSolutionMode) }
+            var savedRailExpanded by remember {
+                mutableStateOf(
+                    if (prefs.contains("ui_rail_expanded")) {
+                        prefs.getBoolean("ui_rail_expanded", false)
+                    } else {
+                        null
+                    }
+                )
+            }
 
             MiMirrorFixTheme(appearance = appearance) {
                 val useDarkSystemBars = isInDarkTheme()
@@ -197,6 +207,11 @@ class MainActivity : ComponentActivity() {
                             .putFloat("ui_density_scale", normalized.densityScale)
                             .apply()
                     },
+                    savedRailExpanded = savedRailExpanded,
+                    onUpdateRailExpanded = { expanded ->
+                        savedRailExpanded = expanded
+                        prefs.edit().putBoolean("ui_rail_expanded", expanded).apply()
+                    },
                     solutionMode = solutionMode,
                     onChangeSolutionMode = { mode ->
                         solutionMode = mode
@@ -216,6 +231,8 @@ private fun ControlCenterApp(
     resumeTick: Int,
     appearance: UiAppearanceConfig,
     onUpdateAppearance: (UiAppearanceConfig) -> Unit,
+    savedRailExpanded: Boolean?,
+    onUpdateRailExpanded: (Boolean) -> Unit,
     solutionMode: NotificationSolutionMode,
     onChangeSolutionMode: (NotificationSolutionMode) -> Unit
 ) {
@@ -331,15 +348,41 @@ private fun ControlCenterApp(
     }
 
     val useGlassRail = metrics.isWideScreen && appearance.barStyle != NavigationBarStyle.CLASSIC
-    val glassRailState = rememberGlassNavigationRailState(initialExpanded = metrics.expandRail)
-    LaunchedEffect(metrics.expandRail) {
-        glassRailState.expanded = metrics.expandRail
-    }
+    val railExpanded = savedRailExpanded ?: metrics.expandRail
+    val currentRailExpanded by rememberUpdatedState(railExpanded)
+    val glassRailState = rememberGlassNavigationRailState(initialExpanded = railExpanded)
     val classicRailState = rememberNavigationRailState(
-        initialValue = if (metrics.expandRail) NavigationRailValue.Expanded else NavigationRailValue.Collapsed
+        initialValue = if (railExpanded) NavigationRailValue.Expanded else NavigationRailValue.Collapsed
     )
-    LaunchedEffect(metrics.expandRail) {
-        if (metrics.expandRail) classicRailState.expand() else classicRailState.collapse()
+    LaunchedEffect(railExpanded) {
+        if (glassRailState.expanded != railExpanded) {
+            glassRailState.expanded = railExpanded
+        }
+        if (classicRailState.isExpanded != railExpanded) {
+            if (railExpanded) classicRailState.expand() else classicRailState.collapse()
+        }
+    }
+    LaunchedEffect(glassRailState) {
+        var lastSeen = glassRailState.expanded
+        snapshotFlow { glassRailState.expanded }.collect { current ->
+            if (current != lastSeen) {
+                lastSeen = current
+                if (current != currentRailExpanded) {
+                    onUpdateRailExpanded(current)
+                }
+            }
+        }
+    }
+    LaunchedEffect(classicRailState) {
+        var lastSeen = classicRailState.isExpanded
+        snapshotFlow { classicRailState.isExpanded }.collect { current ->
+            if (current != lastSeen) {
+                lastSeen = current
+                if (current != currentRailExpanded) {
+                    onUpdateRailExpanded(current)
+                }
+            }
+        }
     }
 
     val pageInsets = rememberAppPageInsets(
@@ -807,7 +850,6 @@ private fun ControlCenterApp(
 
     CompositionLocalProvider(
         LocalIsWideScreen provides metrics.isWideScreen,
-        LocalIsDualPane provides metrics.isDualPane,
         LocalAppPageInsets provides pageInsets,
         LocalTopAppBarTitleAlpha provides { 1f },
         LocalTopAppBarCenterObstructionStart provides centerObstructionStart,

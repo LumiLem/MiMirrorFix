@@ -273,7 +273,7 @@ fun NotificationsTab(
     AdaptiveTabScaffold(
         title = "跨设备通知",
         outerPadding = outerPadding,
-        singleColumnContent = {
+        content = {
             renderSolutionCard()
             if (isTablet) {
                 if (showNativeSection) {
@@ -294,15 +294,6 @@ fun NotificationsTab(
                     renderNativeDevices()
                 }
             }
-        },
-        dualLeftContent = {
-            renderSolutionCard()
-            if (showNativeSection) renderNativeCore()
-            if (showVoiceAssistSection) renderVoiceAssistCore()
-        },
-        dualRightContent = {
-            if (showNativeSection) renderNativeDevices()
-            if (showVoiceAssistSection) renderVoiceAssistDevices()
         },
         dialogs = {
             val activeRule = editingDevice?.let { dev ->

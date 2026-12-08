@@ -229,12 +229,10 @@ fun InterconnectTab(
     AdaptiveTabScaffold(
         title = "设备互联",
         outerPadding = outerPadding,
-        singleColumnContent = {
+        content = {
             renderLeftCore()
             renderRightCastAndDevices()
         },
-        dualLeftContent = renderLeftCore,
-        dualRightContent = renderRightCastAndDevices,
         dialogs = {
             var lastRawTitle by remember { mutableStateOf("") }
             if (showRawDialogTitle != null) {
