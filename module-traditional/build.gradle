@@ -10,13 +10,17 @@ android {
         }
     }
 
+    def baseVersionCode = (project.findProperty("VERSION_CODE") ?: "6").toString().toInteger()
+    def baseVersionName = (project.findProperty("VERSION_NAME") ?: "2.0").toString()
+    def versionSuffix = (project.findProperty("versionSuffix") ?: "").toString()
+    def fullVersionName = "${baseVersionName}${versionSuffix}"
+
     defaultConfig {
         applicationId "com.xiaomi.mirror.fix.traditional"
         minSdk 26
         targetSdk 36
-        versionCode 6
-        def versionSuffix = project.findProperty("versionSuffix") ?: ""
-        versionName "2.0${versionSuffix}"
+        versionCode baseVersionCode
+        versionName fullVersionName
     }
 
     signingConfigs {
@@ -41,7 +45,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()) {
                 signingConfig signingConfigs.release

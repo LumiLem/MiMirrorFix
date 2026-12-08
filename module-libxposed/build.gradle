@@ -2,6 +2,44 @@ plugins {
     id 'com.android.application'
 }
 
+abstract class GenerateXposedModulePropTask extends org.gradle.api.DefaultTask {
+    @org.gradle.api.tasks.Input
+    abstract org.gradle.api.provider.Property<String> getPropVersionName()
+
+    @org.gradle.api.tasks.Input
+    abstract org.gradle.api.provider.Property<String> getPropVersionCode()
+
+    @org.gradle.api.tasks.InputFile
+    @org.gradle.api.tasks.PathSensitive(org.gradle.api.tasks.PathSensitivity.NONE)
+    abstract org.gradle.api.file.RegularFileProperty getTemplateFile()
+
+    @org.gradle.api.tasks.OutputDirectory
+    abstract org.gradle.api.file.DirectoryProperty getOutputDir()
+
+    @org.gradle.api.tasks.TaskAction
+    void generate() {
+        File outFile = outputDir.file("META-INF/xposed/module.prop").get().asFile
+        outFile.parentFile.mkdirs()
+        String text = templateFile.get().asFile.getText("UTF-8")
+                .replace("@VERSION_NAME@", propVersionName.get())
+                .replace("@VERSION_CODE@", propVersionCode.get())
+        outFile.setText(text, "UTF-8")
+    }
+}
+
+def baseVersionCode = (project.findProperty("VERSION_CODE") ?: "6").toString().toInteger()
+def baseVersionName = (project.findProperty("VERSION_NAME") ?: "2.0").toString()
+def versionSuffix = (project.findProperty("versionSuffix") ?: "").toString()
+def fullVersionName = "${baseVersionName}${versionSuffix}"
+def generatedXposedResDir = layout.buildDirectory.dir("generated/xposedResources")
+
+def generateXposedModuleProp = tasks.register("generateXposedModuleProp", GenerateXposedModulePropTask) {
+    propVersionName.set(fullVersionName)
+    propVersionCode.set(baseVersionCode.toString())
+    templateFile.set(layout.projectDirectory.file("src/main/xposed/module.prop.in"))
+    outputDir.set(generatedXposedResDir)
+}
+
 android {
     namespace 'com.xiaomi.mirror.fix.libxposed'
     compileSdk {
@@ -14,9 +52,14 @@ android {
         applicationId "com.xiaomi.mirror.fix.libxposed"
         minSdk 26
         targetSdk 36
-        versionCode 6
-        def versionSuffix = project.findProperty("versionSuffix") ?: ""
-        versionName "2.0${versionSuffix}"
+        versionCode baseVersionCode
+        versionName fullVersionName
+    }
+
+    sourceSets {
+        main {
+            resources.srcDir(generatedXposedResDir.get().asFile)
+        }
     }
 
     signingConfigs {
@@ -41,7 +84,8 @@ android {
 
     buildTypes {
         release {
-            minifyEnabled false
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             if (signingConfigs.release.storeFile != null && signingConfigs.release.storeFile.exists()) {
                 signingConfig signingConfigs.release
@@ -54,6 +98,12 @@ android {
         sourceCompatibility JavaVersion.VERSION_1_8
         targetCompatibility JavaVersion.VERSION_1_8
     }
+}
+
+tasks.matching {
+    it.name == "preBuild" || it.name.contains("JavaRes") || it.name.contains("Lint")
+}.configureEach {
+    dependsOn(generateXposedModuleProp)
 }
 
 dependencies {

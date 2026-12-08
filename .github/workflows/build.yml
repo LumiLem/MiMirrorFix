@@ -37,18 +37,33 @@ jobs:
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Determine Build Channel
         id: meta
         run: |
           SHORT_SHA="$(git rev-parse --short HEAD)"
+          PROP_VERSION_NAME="$(grep -E '^VERSION_NAME=' gradle.properties | head -n1 | cut -d'=' -f2- | tr -d '[:space:]')"
+          PROP_VERSION_CODE="$(grep -E '^VERSION_CODE=' gradle.properties | head -n1 | cut -d'=' -f2- | tr -d '[:space:]')"
+          if [[ -z "${PROP_VERSION_NAME}" || -z "${PROP_VERSION_CODE}" ]]; then
+            echo "::error::VERSION_NAME or VERSION_CODE missing in gradle.properties"
+            exit 1
+          fi
           if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
             CHANNEL="release"
             LABEL="${GITHUB_REF_NAME}"
-            VERSION_SUFFIX=""
-            if [[ "${GITHUB_REF_NAME}" == *-* ]]; then
+            TAG_VER="${GITHUB_REF_NAME#v}"
+            TAG_BASE="${TAG_VER%%-*}"
+            if [[ "${TAG_BASE}" != "${PROP_VERSION_NAME}" ]]; then
+              echo "::error::Tag ${GITHUB_REF_NAME} (base ${TAG_BASE}) 与 gradle.properties 中的 VERSION_NAME=${PROP_VERSION_NAME} 不一致，请先同步版本号再打 Tag。"
+              exit 1
+            fi
+            if [[ "${TAG_VER}" == *-* ]]; then
+              VERSION_SUFFIX="-${TAG_VER#*-}"
               IS_PRERELEASE="true"
             else
+              VERSION_SUFFIX=""
               IS_PRERELEASE="false"
             fi
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${{ inputs.release_type }}" == "release" ]]; then
@@ -62,9 +77,12 @@ jobs:
             VERSION_SUFFIX="-beta.${GITHUB_RUN_NUMBER}.${SHORT_SHA}"
             IS_PRERELEASE="true"
           fi
+          FULL_VERSION="${PROP_VERSION_NAME}${VERSION_SUFFIX}"
           echo "channel=${CHANNEL}" >> "$GITHUB_OUTPUT"
           echo "label=${LABEL}" >> "$GITHUB_OUTPUT"
           echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "version_name=${FULL_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${PROP_VERSION_CODE}" >> "$GITHUB_OUTPUT"
           echo "version_suffix=${VERSION_SUFFIX}" >> "$GITHUB_OUTPUT"
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
@@ -74,12 +92,10 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Setup Gradle 9.9.0
-        run: |
-          curl -fsSL --retry 3 "https://github.com/gradle/gradle-distributions/releases/download/v9.9.0/gradle-9.9.0-bin.zip" -o /tmp/gradle-9.9.0-bin.zip
-          sudo unzip -q /tmp/gradle-9.9.0-bin.zip -d /opt
-          rm -f /tmp/gradle-9.9.0-bin.zip
-          echo "/opt/gradle-9.9.0/bin" >> "$GITHUB_PATH"
+      - name: Setup Gradle 9.9.0 & Cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.9.0'
 
       - name: Decode Keystore
         env:
@@ -126,6 +142,34 @@ jobs:
           path: dist/*
           retention-days: 90
 
+      - name: Generate Beta Changelog
+        if: github.event_name == 'push' && steps.meta.outputs.channel == 'beta'
+        run: |
+          LAST_TAG="$(git describe --tags --match 'v*' --abbrev=0 2>/dev/null || true)"
+          if [[ -n "${LAST_TAG}" ]]; then
+            COMMIT_COUNT="$(git rev-list --count "${LAST_TAG}..HEAD")"
+            RANGE_DESC="自 \`${LAST_TAG}\` 以来共 ${COMMIT_COUNT} 个提交（展示最近 20 条）"
+            CHANGES="$(git log "${LAST_TAG}..HEAD" --no-merges --pretty=format:'- %s (`%h`)' -n 20)"
+          else
+            RANGE_DESC="最近 20 条提交记录"
+            CHANGES="$(git log HEAD --no-merges --pretty=format:'- %s (`%h`)' -n 20)"
+          fi
+          if [[ -z "${CHANGES}" ]]; then
+            CHANGES="- 暂无新增提交"
+          fi
+          cat <<EOF > /tmp/beta_release_body.md
+          ### 小米跨设备通知增强 (MiMirrorFix) 测试版 \`${{ steps.meta.outputs.label }}\`
+
+          - **版本号**: \`${{ steps.meta.outputs.version_name }}\` (\`${{ steps.meta.outputs.version_code }}\`)
+          - **提交**: \`${{ github.sha }}\`
+          - **签名**: 与正式版一致的 Release 签名（可直接覆盖测试），可在下方或 Actions Artifacts 中下载。
+
+          #### 近期变更 (${RANGE_DESC})
+          ${CHANGES}
+
+          > 每次推送至主分支都会自动更新此测试版；打 \`v*\` tag 将触发正式版发布。
+          EOF
+
       - name: Update Rolling Beta Pre-release
         if: github.event_name == 'push' && steps.meta.outputs.channel == 'beta'
         uses: softprops/action-gh-release@v2
@@ -135,13 +179,7 @@ jobs:
           draft: false
           prerelease: true
           make_latest: false
-          body: |
-            ### 小米跨设备通知增强 (MiMirrorFix) 测试版 `${{ steps.meta.outputs.label }}`
-
-            - **提交**: `${{ github.sha }}`
-            - **签名**: 与正式版一致的 Release 签名（可直接覆盖测试），可在下方或 Actions Artifacts 中下载。
-
-            > 每次推送至主分支都会自动更新此测试版；打 `v*` tag 将触发正式版发布。
+          body_path: /tmp/beta_release_body.md
           files: dist/*
 
       - name: Publish Formal Release
@@ -156,6 +194,7 @@ jobs:
           body: |
             ### 小米跨设备通知增强 (MiMirrorFix) ${{ steps.meta.outputs.label }}
 
+            - **版本号**: `${{ steps.meta.outputs.version_name }}` (`${{ steps.meta.outputs.version_code }}`)
             > **作者**：柠小芒  
             > **描述**：增强小米设备的跨设备通知体验，支持超级小爱全应用转发与超级岛样式同步、系统原生多应用通知互通及设备互联开关管理（系统框架与跨屏协同按需勾选）。
 
