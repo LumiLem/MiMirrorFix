@@ -40,17 +40,23 @@ public class MilinkHooker {
     }
 
     private static void hookNativeNotifications(XposedModule module, ClassLoader cl) {
-        // 1. 平板隐藏跨设备通知设置入口放开：ConnectivityHelper.z(Context)
+        // 1. 平板隐藏跨设备通知设置入口放开：兼容 18.2+ ConnectivityHelper.z(Context) 与旧版 y(Context)
         try {
             Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_CONNECTIVITY_HELPER);
-            Method m = cls.getDeclaredMethod("z", Context.class);
-            m.setAccessible(true);
-            module.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        boolean orig = Boolean.TRUE.equals(chain.proceed());
-                        return !MilinkNotificationHelper.shouldRevealSettingsOnTablet(orig) && orig;
-                    });
-            MainModule.log("Hooked ConnectivityHelper.z");
+            for (String methodName : MilinkNotificationHelper.CONNECTIVITY_GATE_METHOD_CANDIDATES) {
+                try {
+                    Method m = cls.getDeclaredMethod(methodName, Context.class);
+                    if (m.getReturnType() != boolean.class) continue;
+                    m.setAccessible(true);
+                    module.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                            .intercept(chain -> {
+                                boolean orig = Boolean.TRUE.equals(chain.proceed());
+                                return orig && !MilinkNotificationHelper.shouldRevealSettingsOnTablet(orig);
+                            });
+                    MainModule.log("Hooked ConnectivityHelper." + methodName);
+                } catch (Throwable ignored) {
+                }
+            }
         } catch (Throwable ignored) {
         }
 

@@ -1,6 +1,5 @@
 package com.xiaomi.mirror.fix.bridge;
 
-import android.app.ActivityOptions;
 import android.app.PendingIntent;
 import android.content.ContentProvider;
 import android.content.Context;
@@ -127,7 +126,7 @@ public final class MilinkBridgeHandler {
                 case "fetch_remote_apps":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleFetchRemoteApps(context, cl, payload).toString());
                 case "get_feature_notify_pending_intent":
-                    return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context);
+                    return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context, cl, payload);
                 default:
                     return BridgeProtocol.errorBundle("unknown milink action: " + action);
             }
@@ -182,7 +181,6 @@ public final class MilinkBridgeHandler {
         return null;
     }
 
-    @SuppressWarnings("deprecation")
     private static Bundle handleGetSettingsPendingIntent(Context context) {
         Intent launch = new Intent();
         launch.setClassName(
@@ -190,29 +188,7 @@ public final class MilinkBridgeHandler {
                 "com.miui.circulate.world.ui.connectivitysettings.ConnectivityActivity"
         );
         launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi;
-        if (Build.VERSION.SDK_INT >= 34) {
-            int mode = Build.VERSION.SDK_INT >= 36
-                    ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
-                    : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
-            Bundle opts = ActivityOptions.makeBasic()
-                    .setPendingIntentCreatorBackgroundActivityStartMode(mode)
-                    .toBundle();
-            pi = PendingIntent.getActivity(
-                    context,
-                    1002,
-                    launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-                    opts
-            );
-        } else {
-            pi = PendingIntent.getActivity(
-                    context,
-                    1002,
-                    launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
-        }
+        PendingIntent pi = BridgeProtocol.createLaunchPendingIntent(context, 1002, launch);
         Bundle b = BridgeProtocol.okBundle("{\"ready\":true}");
         b.putParcelable("pendingIntent", pi);
         return b;

@@ -157,9 +157,19 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                 )
             }
 
+            val openSettingsSummary = when {
+                milinkScopeMissing && !nativeNotifyState.alive ->
+                    "未勾选设备互联作用域，点击后将降级打开小米互联主页"
+                isTablet && unlockPadNativeNotify ->
+                    "前往系统「跨设备通知」双标签收发页（已与手机端保持一致）"
+                isTablet ->
+                    "前往平板系统「跨设备通知」通用页（开启上方解锁可切为收发双页）"
+                else ->
+                    "前往系统「跨设备通知」双标签收发页，管理设备互传与 iPhone 同步"
+            }
             ArrowPreference(
                 title = "打开系统「跨设备通知」设置",
-                summary = "前往系统设备互联通知管理页",
+                summary = openSettingsSummary,
                 onClick = onOpenNativeNotificationSettings
             )
         }

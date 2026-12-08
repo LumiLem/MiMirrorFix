@@ -41,6 +41,10 @@ public final class FeatureConfig {
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
     public static final String KEY_FOCUS_SYSTEMUI_ENHANCED = "focus_systemui_enhanced";
 
+    // 跨设备通知方案状态 (UI 同步给宿主用于动态适配设备互联入口)
+    public static final String KEY_SOLUTION_VOICEASSIST_ENABLED = "solution_voiceassist_enabled";
+    public static final String KEY_SOLUTION_NATIVE_ENABLED = "solution_native_enabled";
+
     public static final String[] ALL_KEYS = new String[]{
             KEY_FIX_LOCK_PASSWORD,
             KEY_FIX_TRANSITION_READY,
@@ -55,7 +59,9 @@ public final class FeatureConfig {
             KEY_NATIVE_NOTIFY_ALL_APPS,
             KEY_BYPASS_VA_LOCKSCREEN,
             KEY_FORWARD_FOCUS_ISLAND,
-            KEY_FOCUS_SYSTEMUI_ENHANCED
+            KEY_FOCUS_SYSTEMUI_ENHANCED,
+            KEY_SOLUTION_VOICEASSIST_ENABLED,
+            KEY_SOLUTION_NATIVE_ENABLED
     };
 
     public static boolean isLowVersionCompatSdk() {
@@ -70,7 +76,8 @@ public final class FeatureConfig {
         if (KEY_FIX_MILINK_DELETE_DEVICE.equals(key)
                 || KEY_INJECT_MILINK_SETTINGS.equals(key)
                 || KEY_NATIVE_NOTIFY_ALL_APPS.equals(key)
-                || KEY_FORWARD_FOCUS_ISLAND.equals(key)) {
+                || KEY_FORWARD_FOCUS_ISLAND.equals(key)
+                || KEY_SOLUTION_VOICEASSIST_ENABLED.equals(key)) {
             return true;
         }
         if (KEY_FIX_FOREGROUND_COMPAT.equals(key)) {
@@ -149,6 +156,14 @@ public final class FeatureConfig {
             }
         }
         return defaultValue;
+    }
+
+    public static boolean isSolutionVoiceAssistEnabled() {
+        return isEnabled(KEY_SOLUTION_VOICEASSIST_ENABLED);
+    }
+
+    public static boolean isSolutionNativeEnabled() {
+        return isEnabled(KEY_SOLUTION_NATIVE_ENABLED);
     }
 
     public static void setUiStore(UiStore store) {

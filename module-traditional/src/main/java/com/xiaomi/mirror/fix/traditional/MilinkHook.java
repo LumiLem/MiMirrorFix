@@ -43,19 +43,26 @@ public class MilinkHook {
     }
 
     private static void hookNativeNotifications(ClassLoader cl) {
-        // 1. 平板隐藏跨设备通知设置入口放开
+        // 1. 平板隐藏跨设备通知设置入口放开（兼容 18.2+ z(Context) 与旧版 y(Context)）
         try {
             Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_CONNECTIVITY_HELPER);
-            XposedHelpers.findAndHookMethod(cls, "z", Context.class, new XC_MethodHook() {
-                @Override
-                protected void afterHookedMethod(MethodHookParam param) {
-                    boolean orig = Boolean.TRUE.equals(param.getResult());
-                    if (MilinkNotificationHelper.shouldRevealSettingsOnTablet(orig)) {
-                        param.setResult(false);
-                    }
+            for (String methodName : MilinkNotificationHelper.CONNECTIVITY_GATE_METHOD_CANDIDATES) {
+                try {
+                    Method m = cls.getDeclaredMethod(methodName, Context.class);
+                    if (m.getReturnType() != boolean.class) continue;
+                    XposedHelpers.findAndHookMethod(cls, methodName, Context.class, new XC_MethodHook() {
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            boolean orig = Boolean.TRUE.equals(param.getResult());
+                            if (MilinkNotificationHelper.shouldRevealSettingsOnTablet(orig)) {
+                                param.setResult(false);
+                            }
+                        }
+                    });
+                    XposedBridge.log(TAG + "Hooked ConnectivityHelper." + methodName);
+                } catch (Throwable ignored) {
                 }
-            });
-            XposedBridge.log(TAG + "Hooked ConnectivityHelper.z");
+            }
         } catch (Throwable ignored) {
         }
 

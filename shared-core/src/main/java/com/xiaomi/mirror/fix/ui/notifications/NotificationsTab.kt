@@ -271,7 +271,8 @@ fun NotificationsTab(
             onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
             onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onGrantNls = onGrantNls,
-            onOpenNlsSettings = onOpenNlsSettings
+            onOpenNlsSettings = onOpenNlsSettings,
+            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
         )
     }
 

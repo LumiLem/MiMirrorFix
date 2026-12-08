@@ -31,6 +31,20 @@ import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @Composable
+internal fun VoiceAssistSystemNotificationEntry(
+    solutionMode: NotificationSolutionMode,
+    onOpenNativeNotificationSettings: () -> Unit
+) {
+    if (solutionMode == NotificationSolutionMode.VOICEASSIST_ONLY) {
+        ArrowPreference(
+            title = "打开系统「跨设备通知」设置",
+            summary = "检查或关闭系统自带跨设备通知，避免与超级小爱重复弹窗",
+            onClick = onOpenNativeNotificationSettings
+        )
+    }
+}
+
+@Composable
 internal fun FocusIslandPreferences(
     syncFocusIsland: Boolean,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
@@ -79,7 +93,8 @@ internal fun LazyListScope.voiceAssistCoreItems(
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     onRequestVaScope: () -> Unit,
     onGrantNls: () -> Unit,
-    onOpenNlsSettings: () -> Unit
+    onOpenNlsSettings: () -> Unit,
+    onOpenNativeNotificationSettings: () -> Unit
 ) {
     val compactOnTablet = isTabletView &&
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
@@ -119,6 +134,10 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     title = "展开平板反向转发设置",
                     summary = "仅需要将平板通知转发回手机时使用",
                     onClick = { onToggleTabletVaRulesExpanded(true) }
+                )
+                VoiceAssistSystemNotificationEntry(
+                    solutionMode = solutionMode,
+                    onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
                 )
             }
         }
@@ -192,6 +211,11 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 focusSystemUiEnhanced = focusSystemUiEnhanced,
                 onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                 disabledSummary = "已关闭：仅验证码等默认类型支持样式同步"
+            )
+
+            VoiceAssistSystemNotificationEntry(
+                solutionMode = solutionMode,
+                onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
             )
 
             if (isTabletView && solutionMode != NotificationSolutionMode.BOTH_ALL && rules.isEmpty()) {

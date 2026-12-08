@@ -414,7 +414,7 @@ fun ModuleTab(
             ) {
                 SwitchPreference(
                     title = "在「设置 > 设备互联」显示入口",
-                    summary = "在系统设备互联及跨设备通知页显示本控制台快捷入口，重进设置页生效",
+                    summary = "在设备互联主页、手机跨设备通知收发页及平板通知通用页显示本控制台入口，重进设置页生效",
                     checked = featureStates[FeatureConfig.KEY_INJECT_MILINK_SETTINGS]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_INJECT_MILINK_SETTINGS),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, it) }

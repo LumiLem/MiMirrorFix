@@ -1,9 +1,12 @@
 package com.xiaomi.mirror.fix.bridge;
 
+import android.app.ActivityOptions;
+import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Build;
 import android.os.Bundle;
 
 /**
@@ -129,6 +132,21 @@ public final class BridgeProtocol {
         } catch (Throwable ignored) {
             return false;
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    public static PendingIntent createLaunchPendingIntent(Context context, int requestCode, Intent launch) {
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        if (Build.VERSION.SDK_INT >= 34) {
+            int mode = Build.VERSION.SDK_INT >= 36
+                    ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
+                    : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
+            Bundle opts = ActivityOptions.makeBasic()
+                    .setPendingIntentCreatorBackgroundActivityStartMode(mode)
+                    .toBundle();
+            return PendingIntent.getActivity(context, requestCode, launch, flags, opts);
+        }
+        return PendingIntent.getActivity(context, requestCode, launch, flags);
     }
 
     public static Bundle okBundle(String jsonData) {

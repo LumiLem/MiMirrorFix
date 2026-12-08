@@ -1,6 +1,5 @@
 package com.xiaomi.mirror.fix.bridge;
 
-import android.app.ActivityOptions;
 import android.app.Notification;
 import android.app.PendingIntent;
 import android.content.ContentResolver;
@@ -67,6 +66,11 @@ public final class MilinkNotificationHelper {
 
     public static final String CLS_CONNECTIVITY_HELPER =
             "com.miui.circulate.world.ui.connectivitysettings.ConnectivityHelper";
+    public static final String CLS_GENERAL_ACTIVITY =
+            "com.miui.circulate.world.ui.connectivitysettings.GeneralActivity";
+    public static final String EXTRA_PREF_KEY = "extra_pref_key";
+    public static final String PREF_KEY_SHARE_NOTIFICATION = "text_pref_key_share_notification";
+    public static final String[] CONNECTIVITY_GATE_METHOD_CANDIDATES = new String[]{"z", "y"};
     public static final String CLS_FEATURE_NOTIFICATION_ACTIVITY =
             "com.miui.circulate.world.ui.connectivitysettings.Notification.FeatureNotificationActivity";
     public static final String CLS_NOTIF_DEVICE_MANAGER_UI =
@@ -782,7 +786,7 @@ public final class MilinkNotificationHelper {
     }
 
     /**
-     * 判断是否为大陆版构建且仅因平板型号被 ConnectivityHelper.z 隐藏了跨设备通知入口。
+     * 判断是否为大陆版构建且仅因平板型号被 ConnectivityHelper.z/y 隐藏了跨设备通知双标签入口。
      */
     public static boolean shouldRevealSettingsOnTablet(boolean origHidden) {
         if (!origHidden) return false;
@@ -790,6 +794,41 @@ public final class MilinkNotificationHelper {
             return false;
         }
         return isPadBuild() && !isInternationalBuild();
+    }
+
+    /**
+     * 判断当前设备互联页实际走向平板/国际版通用页 (GeneralActivity) 还是收发双标签页 (FeatureNotificationActivity)。
+     * 同时兼容 18.2+ (z) 与旧版 (y) 的混淆方法名：注意旧版中 z(Context) 为固定返回 false 的无关桩方法。
+     */
+    public static boolean shouldUseGeneralShareNotificationPage(Context context, ClassLoader cl) {
+        boolean invoked = false;
+        boolean gateResult = false;
+        try {
+            ClassLoader targetCl = cl != null ? cl : (context != null ? context.getClassLoader() : null);
+            if (targetCl != null && context != null) {
+                Class<?> helperCls = targetCl.loadClass(CLS_CONNECTIVITY_HELPER);
+                for (String name : CONNECTIVITY_GATE_METHOD_CANDIDATES) {
+                    try {
+                        Method m = helperCls.getDeclaredMethod(name, Context.class);
+                        if (m.getReturnType() != boolean.class) continue;
+                        m.setAccessible(true);
+                        invoked = true;
+                        if (Boolean.TRUE.equals(m.invoke(null, context))) {
+                            gateResult = true;
+                            break;
+                        }
+                    } catch (NoSuchMethodException ignored) {
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (invoked) {
+            return gateResult;
+        }
+        // 反射失败兜底：仅当未解锁原生通知的平板/国际版时走 GeneralActivity
+        return isInternationalBuild()
+                || (isPadBuild() && !FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY));
     }
 
     private static boolean isInternationalBuild() {
@@ -1316,35 +1355,47 @@ public final class MilinkNotificationHelper {
         return out;
     }
 
-    @SuppressWarnings("deprecation")
     public static Bundle handleGetFeatureNotificationPendingIntent(Context context) {
-        Intent launch = new Intent();
-        launch.setClassName(context.getPackageName(), CLS_FEATURE_NOTIFICATION_ACTIVITY);
-        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        PendingIntent pi;
-        if (Build.VERSION.SDK_INT >= 34) {
-            int mode = Build.VERSION.SDK_INT >= 36
-                    ? ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOW_ALWAYS
-                    : ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED;
-            Bundle opts = ActivityOptions.makeBasic()
-                    .setPendingIntentCreatorBackgroundActivityStartMode(mode)
-                    .toBundle();
-            pi = PendingIntent.getActivity(
-                    context,
-                    1003,
-                    launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE,
-                    opts
-            );
+        return handleGetFeatureNotificationPendingIntent(
+                context,
+                context != null ? context.getClassLoader() : null,
+                null
+        );
+    }
+
+    public static Bundle handleGetFeatureNotificationPendingIntent(
+            Context context,
+            ClassLoader cl,
+            JSONObject payload
+    ) {
+        String target = payload != null ? payload.optString("target", "auto") : "auto";
+        boolean useGeneralPage;
+        if ("general".equals(target)) {
+            useGeneralPage = true;
+        } else if ("feature".equals(target)) {
+            useGeneralPage = false;
         } else {
-            pi = PendingIntent.getActivity(
-                    context,
-                    1003,
-                    launch,
-                    PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE
-            );
+            useGeneralPage = shouldUseGeneralShareNotificationPage(context, cl);
         }
-        Bundle b = BridgeProtocol.okBundle("{\"ready\":true}");
+
+        Intent launch = new Intent();
+        if (useGeneralPage) {
+            launch.setClassName(context.getPackageName(), CLS_GENERAL_ACTIVITY);
+            launch.putExtra(EXTRA_PREF_KEY, PREF_KEY_SHARE_NOTIFICATION);
+        } else {
+            launch.setClassName(context.getPackageName(), CLS_FEATURE_NOTIFICATION_ACTIVITY);
+        }
+        launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+
+        int requestCode = useGeneralPage ? 1004 : 1003;
+        PendingIntent pi = BridgeProtocol.createLaunchPendingIntent(context, requestCode, launch);
+        JSONObject info = new JSONObject();
+        try {
+            info.put("ready", true);
+            info.put("pageType", useGeneralPage ? "general" : "feature");
+        } catch (Throwable ignored) {
+        }
+        Bundle b = BridgeProtocol.okBundle(info.toString());
         b.putParcelable("pendingIntent", pi);
         return b;
     }

@@ -173,6 +173,7 @@ class MainActivity : ComponentActivity() {
             prefs.getString("notification_solution_mode", null),
             isPadDevice
         )
+        syncSolutionModeToConfig(applicationContext, initialSolutionMode)
 
         setContent {
             var appearance by remember { mutableStateOf(initialAppearance) }
@@ -234,10 +235,24 @@ class MainActivity : ComponentActivity() {
                     onChangeSolutionMode = { mode ->
                         solutionMode = mode
                         prefs.edit().putString("notification_solution_mode", mode.key).apply()
+                        syncSolutionModeToConfig(applicationContext, mode)
                     }
                 )
             }
         }
+    }
+
+    private fun syncSolutionModeToConfig(context: Context, mode: NotificationSolutionMode) {
+        FeatureConfig.uiPutBoolean(
+            context,
+            FeatureConfig.KEY_SOLUTION_VOICEASSIST_ENABLED,
+            mode != NotificationSolutionMode.NATIVE_ONLY
+        )
+        FeatureConfig.uiPutBoolean(
+            context,
+            FeatureConfig.KEY_SOLUTION_NATIVE_ENABLED,
+            mode != NotificationSolutionMode.VOICEASSIST_ONLY
+        )
     }
 }
 
@@ -720,7 +735,8 @@ private fun ControlCenterApp(
                     },
                     onOpenNativeNotificationSettings = {
                         scope.launch {
-                            val msg = client.openFeatureNotificationPage(activity)
+                            val milinkMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
+                            val msg = client.openFeatureNotificationPage(activity, milinkMissing)
                             if (msg != null) showStatus(msg, longDuration = true)
                         }
                     },
@@ -995,7 +1011,8 @@ private fun ControlCenterApp(
                     },
                     onOpenMilinkSettings = {
                         scope.launch {
-                            val msg = client.openMilinkSettingsPage(activity)
+                            val milinkMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
+                            val msg = client.openMilinkSettingsPage(activity, milinkMissing)
                             if (msg != null) showStatus(msg, longDuration = true)
                         }
                     }

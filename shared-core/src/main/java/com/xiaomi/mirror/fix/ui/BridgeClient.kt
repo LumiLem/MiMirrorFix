@@ -203,12 +203,28 @@ class BridgeClient(private val context: Context) {
         return list
     }
 
-    suspend fun openFeatureNotificationPage(activity: Activity? = null): String? = withContext(Dispatchers.IO) {
+    suspend fun openFeatureNotificationPage(
+        activity: Activity? = null,
+        milinkScopeMissing: Boolean = false
+    ): String? = withContext(Dispatchers.IO) {
+        // 1. 由设备互联进程根据设备形态与“解锁平板原生跨设备通知”状态签发对应页面：
+        //    手机 / 已解锁平板 -> FeatureNotificationActivity (收发双页)
+        //    默认平板 / 国际版 -> GeneralActivity (extra_pref_key=text_pref_key_share_notification)
         val pi = fetchMilinkPendingIntent("get_feature_notify_pending_intent")
         if (pi != null && launchPendingIntent(pi, activity)) {
             return@withContext null
         }
-        "打开系统跨设备通知页面失败，请确认设备互联已在 LSPosed 勾选生效，并已开启「解锁平板原生跨设备通知」"
+
+        // 2. Bridge 未挂载时的降级方案
+        if (launchCirculateFallback()) {
+            return@withContext if (milinkScopeMissing) {
+                "未在 LSPosed 勾选设备互联，无法直达系统「跨设备通知」设置，已为你打开小米互联主页"
+            } else {
+                "设备互联未连接，无法直达「跨设备通知」设置，已为你打开小米互联主页；请强行停止并重启「设备互联」"
+            }
+        }
+        launchSystemSettingsFallback()
+        "未找到跨设备通知页面，已打开系统设置，请确认设备互联已在 LSPosed 勾选生效"
     }
 
     suspend fun callVoiceAssist(action: String, payload: JSONObject = JSONObject()): BridgeResult =
@@ -553,7 +569,10 @@ class BridgeClient(private val context: Context) {
         }
     }
 
-    suspend fun openMilinkSettingsPage(activity: Activity? = null): String? = withContext(Dispatchers.IO) {
+    suspend fun openMilinkSettingsPage(
+        activity: Activity? = null,
+        milinkScopeMissing: Boolean = false
+    ): String? = withContext(Dispatchers.IO) {
         // 1. 通过已挂载的 com.milink.service 签发 PendingIntent，合法绕过 miui.permission.USE_INTERNAL_GENERAL_API 限制直达 ConnectivityActivity
         val pi = fetchMilinkPendingIntent("get_settings_pending_intent")
         if (pi != null && launchPendingIntent(pi, activity)) {
@@ -561,35 +580,42 @@ class BridgeClient(private val context: Context) {
         }
 
         // 2. Bridge 未挂载时的降级方案：打开无权限限制的设备互联主页 (CirculateWorldActivity)
-        val launchedFallback = withContext(Dispatchers.Main) {
-            try {
-                val intent = Intent().apply {
-                    setClassName(
-                        BridgeProtocol.MILINK_PACKAGE,
-                        "com.miui.circulate.world.CirculateWorldActivity"
-                    )
-                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                }
-                context.startActivity(intent)
-                true
-            } catch (_: Throwable) {
-                false
+        if (launchCirculateFallback()) {
+            return@withContext if (milinkScopeMissing) {
+                "未在 LSPosed 勾选设备互联，已为你打开小米互联主页；如需直达系统设置页，请在 LSPosed 勾选设备互联后重启"
+            } else {
+                "设备互联未连接，已为你打开小米互联主页；如需直达系统设置页，请强行停止并重启「设备互联」"
             }
-        }
-        if (launchedFallback) {
-            return@withContext "设备互联未连接，已为你打开小米互联主页；如需直达系统设置页，请在 LSPosed 勾选设备互联后重启"
         }
 
         // 3. 兜底跳转系统设置主页
-        withContext(Dispatchers.Main) {
-            try {
-                context.startActivity(
-                    Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                )
-            } catch (_: Throwable) {
-            }
-        }
+        launchSystemSettingsFallback()
         "未找到设备互联页面，已打开系统设置，请进入「更多连接 > 设备互联」"
+    }
+
+    private suspend fun launchCirculateFallback(): Boolean = withContext(Dispatchers.Main) {
+        try {
+            val intent = Intent().apply {
+                setClassName(
+                    BridgeProtocol.MILINK_PACKAGE,
+                    "com.miui.circulate.world.CirculateWorldActivity"
+                )
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    private suspend fun launchSystemSettingsFallback() = withContext(Dispatchers.Main) {
+        try {
+            context.startActivity(
+                Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            )
+        } catch (_: Throwable) {
+        }
     }
 
     private suspend fun launchPendingIntent(pi: PendingIntent, activity: Activity?): Boolean {
