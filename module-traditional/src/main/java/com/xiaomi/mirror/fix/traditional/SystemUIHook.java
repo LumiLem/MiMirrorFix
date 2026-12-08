@@ -111,5 +111,76 @@ public class SystemUIHook {
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook FocusTemplate.showAppIcon: " + t.getMessage());
         }
+
+        try {
+            Class<?> extCls = pluginCl.loadClass(SystemUIFocusHandler.CLS_MODULE_VIEW_HOLDER_EXT);
+            Method v3ShowAppIcon = SystemUIFocusHandler.findModuleV3ShowAppIconMethod(extCls);
+            if (v3ShowAppIcon != null) {
+                XposedBridge.hookMethod(v3ShowAppIcon, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args != null && param.args.length >= 4) {
+                            SystemUIFocusHandler.handleAfterModuleV3ShowAppIcon(
+                                    param.args[0],
+                                    param.args[1],
+                                    param.args[2],
+                                    param.args[3]
+                            );
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked ModuleViewHolderExtKt.showAppIcon in MIUISystemUIPlugin");
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook ModuleViewHolderExtKt.showAppIcon: " + t.getMessage());
+        }
+
+        try {
+            Class<?> islandIconCls = pluginCl.loadClass(SystemUIFocusHandler.CLS_ISLAND_ICON_VIEW_HOLDER);
+            Method setAppIcon = SystemUIFocusHandler.findIslandSetAppIconMethod(islandIconCls);
+            if (setAppIcon != null) {
+                XposedBridge.hookMethod(setAppIcon, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args != null && param.args.length >= 1) {
+                            SystemUIFocusHandler.handleAfterIslandSetAppIcon(
+                                    param.thisObject,
+                                    param.args[0]
+                            );
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked IslandIconViewHolder.setAppIcon in MIUISystemUIPlugin");
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook IslandIconViewHolder.setAppIcon: " + t.getMessage());
+        }
+
+        hookImProfilePicture(pluginCl, SystemUIFocusHandler.CLS_MODULE_TINY_IM_HOLDER);
+        hookImProfilePicture(pluginCl, SystemUIFocusHandler.CLS_MODULE_IM_HOLDER);
+    }
+
+    private static void hookImProfilePicture(ClassLoader pluginCl, String className) {
+        try {
+            Class<?> imCls = pluginCl.loadClass(className);
+            Method method = SystemUIFocusHandler.findShowProfilePictureMethod(imCls);
+            if (method != null) {
+                XposedBridge.hookMethod(method, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        if (param.args != null && param.args.length >= 2) {
+                            SystemUIFocusHandler.handleAfterShowImProfilePicture(
+                                    param.thisObject,
+                                    param.args[0],
+                                    param.args[1]
+                            );
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked " + className + ".showProfilePicture in MIUISystemUIPlugin");
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook " + className + ".showProfilePicture: " + t.getMessage());
+        }
     }
 }

@@ -18,8 +18,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -42,7 +44,10 @@ public final class FocusIslandSyncHelper {
     private static final int MAX_CACHE_ENTRIES = 64;
     private static final long CACHE_TTL_MS = 120_000L;
     private static final int MAX_ICON_PX = 72;
-    private static final int MAX_TOTAL_PICS_B64_CHARS = 14_000;
+    private static final int FALLBACK_ICON_PX = 48;
+    private static final int COMPACT_ICON_PX = 36;
+    private static final int WEBP_ENCODE_QUALITY = 80;
+    private static final int MAX_TOTAL_PICS_B64_CHARS = 18_000;
     private static final int MAX_MMF_FOCUS_JSON_CHARS = 24_000;
 
     private static final Map<String, CachedFocusPayload> sOutgoingCache = new BoundedLruMap<>();
@@ -82,14 +87,14 @@ public final class FocusIslandSyncHelper {
         String title = charSeqToString(extras.getCharSequence("android.title"));
         String content = charSeqToString(extras.getCharSequence("android.text"));
 
-        String cleanedParam = sanitizeFocusParamJson(rawParam);
+        String cleanedParam = sanitizeFocusParamJson(rawParam, pkg);
         boolean fallbackIsland = cleanedParam == null;
         Map<String, String> picsBase64 = new LinkedHashMap<>();
 
         if (!fallbackIsland) {
             Bundle picsBundle = extras.getBundle(EXTRA_FOCUS_PICS);
             if (picsBundle != null) {
-                extractPicsBundle(context, pkg, picsBundle, picsBase64);
+                extractPicsBundle(context, pkg, cleanedParam, picsBundle, picsBase64);
             }
         }
 
@@ -161,8 +166,7 @@ public final class FocusIslandSyncHelper {
             boolean picsTrimmed = false;
             boolean compactFallback = false;
             if (focusJson.toString().length() > MAX_MMF_FOCUS_JSON_CHARS && focusJson.has("pics")) {
-                focusJson.remove("pics");
-                picsTrimmed = true;
+                picsTrimmed = trimPicsToFit(focusJson, MAX_MMF_FOCUS_JSON_CHARS);
             }
             if (focusJson.toString().length() > MAX_MMF_FOCUS_JSON_CHARS) {
                 focusJson = new JSONObject().put("fallback", true);
@@ -312,7 +316,7 @@ public final class FocusIslandSyncHelper {
         return p;
     }
 
-    private static String sanitizeFocusParamJson(String rawParam) {
+    private static String sanitizeFocusParamJson(String rawParam, String sourcePkg) {
         if (rawParam == null || rawParam.trim().isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(rawParam);
@@ -333,9 +337,10 @@ public final class FocusIslandSyncHelper {
                 root.put("filterWhenNoPermission", false);
             }
             if (paramV2 != null) {
-                paramV2.put("filterWhenNoPermission", false);
-                paramV2.put("enableFloat", true);
-                fillMissingIslandPicRefs(paramV2.optJSONObject("param_island"));
+                sanitizeV2Section(paramV2, sourcePkg);
+            }
+            if (paramVoipV2 != null) {
+                sanitizeV2Section(paramVoipV2, sourcePkg);
             }
             if (isProtocolV1) {
                 JSONObject paramIsland = root.optJSONObject("param_island");
@@ -353,6 +358,18 @@ public final class FocusIslandSyncHelper {
             return root.toString();
         } catch (Throwable ignored) {
             return null;
+        }
+    }
+
+    private static void sanitizeV2Section(JSONObject section, String sourcePkg) throws Exception {
+        if (section == null) return;
+        section.put("filterWhenNoPermission", false);
+        section.put("enableFloat", true);
+        fillMissingIslandPicRefs(section.optJSONObject("param_island"));
+        JSONObject chatInfo = section.optJSONObject("chatInfo");
+        if (chatInfo != null && chatInfo.optString("appIconPkg", "").isEmpty()
+                && sourcePkg != null && !sourcePkg.isEmpty()) {
+            chatInfo.put("appIconPkg", sourcePkg);
         }
     }
 
@@ -374,12 +391,10 @@ public final class FocusIslandSyncHelper {
         if (node instanceof JSONObject) {
             JSONObject obj = (JSONObject) node;
             if (obj.has("picInfo")) {
-                JSONObject picInfo = obj.optJSONObject("picInfo");
-                if (picInfo != null
-                        && picInfo.optInt("type", 1) == 1
-                        && picInfo.optString("pic", "").isEmpty()) {
-                    picInfo.put("pic", KEY_FALLBACK_PIC);
-                }
+                fillPicInfoEntry(obj.optJSONObject("picInfo"));
+            }
+            if (obj.has("smallPicInfo")) {
+                fillPicInfoEntry(obj.optJSONObject("smallPicInfo"));
             }
             if (obj.has("animIconInfo")) {
                 JSONObject anim = obj.optJSONObject("animIconInfo");
@@ -399,6 +414,14 @@ public final class FocusIslandSyncHelper {
             for (int i = 0; i < arr.length(); i++) {
                 fillPicInfoObject(arr.opt(i));
             }
+        }
+    }
+
+    private static void fillPicInfoEntry(JSONObject picInfo) throws Exception {
+        if (picInfo != null
+                && picInfo.optInt("type", 1) == 1
+                && picInfo.optString("pic", "").isEmpty()) {
+            picInfo.put("pic", KEY_FALLBACK_PIC);
         }
     }
 
@@ -426,28 +449,125 @@ public final class FocusIslandSyncHelper {
         }
     }
 
+    private static boolean trimPicsToFit(JSONObject focusJson, int maxJsonChars) {
+        JSONObject picsObj = focusJson.optJSONObject("pics");
+        if (picsObj == null) {
+            focusJson.remove("pics");
+            return true;
+        }
+        boolean removedAny = false;
+        while (focusJson.toString().length() > maxJsonChars && picsObj.length() > 0) {
+            String largestKey = null;
+            int largestLen = -1;
+            Iterator<String> keys = picsObj.keys();
+            while (keys.hasNext()) {
+                String k = keys.next();
+                int len = picsObj.optString(k, "").length();
+                if (len > largestLen) {
+                    largestLen = len;
+                    largestKey = k;
+                }
+            }
+            if (largestKey == null) break;
+            picsObj.remove(largestKey);
+            removedAny = true;
+        }
+        if (picsObj.length() == 0) {
+            focusJson.remove("pics");
+        }
+        return removedAny;
+    }
+
     private static void extractPicsBundle(
             Context context,
             String pkg,
+            String cleanedParam,
             Bundle picsBundle,
             Map<String, String> outMap
     ) {
         Context iconCtx = resolvePackageContext(context, pkg);
-        int totalChars = 0;
+        List<String> referencedKeys = new ArrayList<>();
+        List<String> extraKeys = new ArrayList<>();
         for (String key : picsBundle.keySet()) {
             if (key == null) continue;
+            if (cleanedParam != null && cleanedParam.contains(key)) {
+                referencedKeys.add(key);
+            } else {
+                extraKeys.add(key);
+            }
+        }
+
+        Map<String, Bitmap> decodedBitmaps = new LinkedHashMap<>();
+        for (String key : referencedKeys) {
             @SuppressWarnings("deprecation")
             Object val = picsBundle.get(key);
-            Bitmap bmp = toScaledBitmap(iconCtx, context, val);
-            if (bmp == null) continue;
-            String b64 = encodeBitmapBase64(bmp);
-            if (b64 == null || b64.isEmpty()) continue;
-            if (totalChars + b64.length() > MAX_TOTAL_PICS_B64_CHARS) {
-                continue;
-            }
-            outMap.put(key, b64);
-            totalChars += b64.length();
+            Bitmap bmp = toScaledBitmap(iconCtx, context, val, MAX_ICON_PX);
+            if (bmp != null) decodedBitmaps.put(key, bmp);
         }
+
+        // 若多张插画合并超限（兼顾 paramJson 占位），依次尝试渐进缩尺 (72px -> 48px -> 36px) 保住所有引用图标
+        int picBudget = Math.min(
+                MAX_TOTAL_PICS_B64_CHARS,
+                Math.max(4_000, MAX_MMF_FOCUS_JSON_CHARS - (cleanedParam != null ? cleanedParam.length() : 0) - 512)
+        );
+        int[] pxAttempts = new int[]{MAX_ICON_PX, FALLBACK_ICON_PX, COMPACT_ICON_PX};
+        int[] qualityAttempts = new int[]{WEBP_ENCODE_QUALITY, 72, 65};
+        Map<String, String> bestEncoded = null;
+        int totalChars = 0;
+
+        for (int attempt = 0; attempt < pxAttempts.length; attempt++) {
+            int targetPx = pxAttempts[attempt];
+            int quality = qualityAttempts[attempt];
+            Map<String, String> encoded = new LinkedHashMap<>();
+            int sum = 0;
+            for (Map.Entry<String, Bitmap> e : decodedBitmaps.entrySet()) {
+                Bitmap src = e.getValue();
+                Bitmap scaled = (attempt == 0) ? src : scaleBitmapMax(src, targetPx);
+                String b64 = encodeBitmapBase64(scaled, quality);
+                if (b64 != null && !b64.isEmpty()) {
+                    encoded.put(e.getKey(), b64);
+                    sum += b64.length();
+                }
+            }
+            bestEncoded = encoded;
+            totalChars = sum;
+            if (sum <= picBudget) {
+                break;
+            }
+        }
+
+        if (bestEncoded != null) {
+            List<Map.Entry<String, String>> sortedEntries = new ArrayList<>(bestEncoded.entrySet());
+            sortedEntries.sort((a, b) -> Integer.compare(a.getValue().length(), b.getValue().length()));
+            for (Map.Entry<String, String> e : sortedEntries) {
+                if (outMap.isEmpty() || outTotalChars(outMap) + e.getValue().length() <= picBudget) {
+                    outMap.put(e.getKey(), e.getValue());
+                }
+            }
+            totalChars = outTotalChars(outMap);
+        }
+
+        for (String key : extraKeys) {
+            if (totalChars >= picBudget) break;
+            @SuppressWarnings("deprecation")
+            Object val = picsBundle.get(key);
+            Bitmap bmp = toScaledBitmap(iconCtx, context, val, MAX_ICON_PX);
+            if (bmp == null) continue;
+            String b64 = encodeBitmapBase64(bmp, WEBP_ENCODE_QUALITY);
+            if (b64 == null || b64.isEmpty()) continue;
+            if (totalChars + b64.length() <= picBudget) {
+                outMap.put(key, b64);
+                totalChars += b64.length();
+            }
+        }
+    }
+
+    private static int outTotalChars(Map<String, String> map) {
+        int sum = 0;
+        for (String v : map.values()) {
+            if (v != null) sum += v.length();
+        }
+        return sum;
     }
 
     private static Bundle decodePicsBundle(Map<String, String> picsMap) {
@@ -474,7 +594,7 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static Bitmap toScaledBitmap(Context pkgCtx, Context hostCtx, Object iconOrBitmap) {
+    private static Bitmap toScaledBitmap(Context pkgCtx, Context hostCtx, Object iconOrBitmap, int maxPx) {
         try {
             Bitmap raw = null;
             if (iconOrBitmap instanceof Bitmap) {
@@ -498,25 +618,29 @@ public final class FocusIslandSyncHelper {
                     raw = drawableToBitmap(d);
                 }
             }
-            if (raw == null || raw.isRecycled()) return null;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
-                    && raw.getConfig() == Bitmap.Config.HARDWARE) {
-                raw = raw.copy(Bitmap.Config.ARGB_8888, false);
-                if (raw == null) return null;
-            }
-            int w = raw.getWidth();
-            int h = raw.getHeight();
-            if (w <= 0 || h <= 0) return null;
-            if (w <= MAX_ICON_PX && h <= MAX_ICON_PX) {
-                return raw;
-            }
-            float scale = Math.min((float) MAX_ICON_PX / w, (float) MAX_ICON_PX / h);
-            int nw = Math.max(1, Math.round(w * scale));
-            int nh = Math.max(1, Math.round(h * scale));
-            return Bitmap.createScaledBitmap(raw, nw, nh, true);
+            return scaleBitmapMax(raw, maxPx);
         } catch (Throwable ignored) {
             return null;
         }
+    }
+
+    private static Bitmap scaleBitmapMax(Bitmap raw, int maxPx) {
+        if (raw == null || raw.isRecycled()) return null;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && raw.getConfig() == Bitmap.Config.HARDWARE) {
+            raw = raw.copy(Bitmap.Config.ARGB_8888, false);
+            if (raw == null) return null;
+        }
+        int w = raw.getWidth();
+        int h = raw.getHeight();
+        if (w <= 0 || h <= 0) return null;
+        if (w <= maxPx && h <= maxPx) {
+            return raw;
+        }
+        float scale = Math.min((float) maxPx / w, (float) maxPx / h);
+        int nw = Math.max(1, Math.round(w * scale));
+        int nh = Math.max(1, Math.round(h * scale));
+        return Bitmap.createScaledBitmap(raw, nw, nh, true);
     }
 
     private static Bitmap drawableToBitmap(Drawable d) {
@@ -540,16 +664,31 @@ public final class FocusIslandSyncHelper {
         return bmp;
     }
 
-    private static String encodeBitmapBase64(Bitmap bmp) {
+    @SuppressWarnings("deprecation")
+    private static String encodeBitmapBase64(Bitmap bmp, int webpQuality) {
         try {
+            if (bmp == null || bmp.isRecycled()) return null;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                     && bmp.getConfig() == Bitmap.Config.HARDWARE) {
                 bmp = bmp.copy(Bitmap.Config.ARGB_8888, false);
                 if (bmp == null) return null;
             }
-            ByteArrayOutputStream baos = new ByteArrayOutputStream();
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, baos);
-            return Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+            byte[] bestBytes = null;
+            ByteArrayOutputStream webpOut = new ByteArrayOutputStream();
+            Bitmap.CompressFormat webpFmt = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
+                    ? Bitmap.CompressFormat.WEBP_LOSSY
+                    : Bitmap.CompressFormat.WEBP;
+            if (bmp.compress(webpFmt, webpQuality, webpOut)) {
+                bestBytes = webpOut.toByteArray();
+            }
+            ByteArrayOutputStream pngOut = new ByteArrayOutputStream();
+            if (bmp.compress(Bitmap.CompressFormat.PNG, 100, pngOut)) {
+                byte[] pngBytes = pngOut.toByteArray();
+                if (bestBytes == null || pngBytes.length < bestBytes.length) {
+                    bestBytes = pngBytes;
+                }
+            }
+            return bestBytes != null ? Base64.encodeToString(bestBytes, Base64.NO_WRAP) : null;
         } catch (Throwable ignored) {
             return null;
         }
