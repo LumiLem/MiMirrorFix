@@ -32,7 +32,14 @@ public class VoiceAssistHooker {
         hookConstructors(module, cl, VoiceAssistBridgeHandler.CLS_MANAGE_TOOL,
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(module, cl);
-        hookFocusIslandSync(module, cl);
+        MainModule.runOrObserve(
+                "VoiceAssist.focusIslandSync",
+                FocusIslandSyncHelper::isEnabled,
+                () -> {
+                    hookForwardOnNotificationPosted(module, cl);
+                    hookFocusIslandSync(module, cl);
+                }
+        );
     }
 
     private interface ConstructorCallback {
@@ -124,6 +131,18 @@ public class VoiceAssistHooker {
                     });
             MainModule.log("Hooked NotificationForwardListener.onListenerConnected");
 
+            MainModule.runOrObserve(
+                    "VoiceAssist.bypassLock",
+                    VoiceAssistBridgeHandler::shouldBypassLockScreenRestriction,
+                    () -> hookForwardLockScreenCheck(module, listenerCls)
+            );
+        } catch (Throwable t) {
+            MainModule.log("Failed to hook NotificationForwardListener: " + t.getMessage());
+        }
+    }
+
+    private static void hookForwardLockScreenCheck(XposedModule module, Class<?> listenerCls) {
+        try {
             Method lockCheck = VoiceAssistBridgeHandler.findLockOrScreenOffCheckMethod(listenerCls);
             if (lockCheck != null) {
                 module.hook(lockCheck)
@@ -138,7 +157,14 @@ public class VoiceAssistHooker {
             } else {
                 MainModule.log("NotificationForwardListener lock-screen check method not found");
             }
+        } catch (Throwable t) {
+            MainModule.log("Failed to hook NotificationForwardListener lock-screen check: " + t.getMessage());
+        }
+    }
 
+    private static void hookForwardOnNotificationPosted(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> listenerCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_LISTENER);
             Method onPosted = VoiceAssistBridgeHandler.findOnNotificationPostedMethod(listenerCls);
             if (onPosted != null) {
                 module.hook(onPosted)
@@ -159,7 +185,7 @@ public class VoiceAssistHooker {
                 MainModule.log("NotificationForwardListener.onNotificationPosted not found");
             }
         } catch (Throwable t) {
-            MainModule.log("Failed to hook NotificationForwardListener: " + t.getMessage());
+            MainModule.log("Failed to hook NotificationForwardListener.onNotificationPosted: " + t.getMessage());
         }
     }
 

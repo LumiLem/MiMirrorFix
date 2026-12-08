@@ -28,18 +28,78 @@ import io.github.libxposed.api.XposedModule;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class MilinkHooker {
 
+    private static final AtomicBoolean sPadSwitchHooked = new AtomicBoolean(false);
+
     public static void hook(XposedModule module, ClassLoader cl) {
-        hookDeviceItemLongClick(module, cl);
         hookBridgeProviderCall(module, cl);
-        hookSettingsEntries(module, cl);
         hookDeviceTypeNameFixes(module, cl);
+        MainModule.runOrObserve(
+                "Milink.deleteDevice",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, true),
+                () -> hookDeviceItemLongClick(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Milink.settingsEntries",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true),
+                () -> hookSettingsEntries(module, cl)
+        );
         hookNativeNotifications(module, cl);
     }
 
     private static void hookNativeNotifications(XposedModule module, ClassLoader cl) {
+        MainModule.runOrObserve(
+                "Milink.padUnlockCore",
+                () -> MilinkNotificationHelper.isPadBuild()
+                        && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY),
+                () -> installPadUnlockCoreHooks(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Milink.nativeAllApps",
+                () -> MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                        && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true),
+                () -> installAllAppsWhitelistHooks(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Milink.nativeBidirectional",
+                () -> MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                        && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false),
+                () -> installBidirectionalDiscoveryHooks(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Milink.nativeBypassLock",
+                () -> MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
+                        && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN, false),
+                () -> installNativeBypassLockHooks(module, cl)
+        );
+    }
+
+    private static void installPadSwitchAllowedHookOnce(XposedModule module, ClassLoader cl) {
+        if (!sPadSwitchHooked.compareAndSet(false, true)) {
+            return;
+        }
+        // 平板近场接收开关：NotificationTransSetting.isPadSwitchEnabled(Context)
+        try {
+            Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_SETTING);
+            Method m = cls.getDeclaredMethod("isPadSwitchEnabled", Context.class);
+            m.setAccessible(true);
+            module.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        boolean orig = Boolean.TRUE.equals(chain.proceed());
+                        Context ctx = (Context) chain.getArg(0);
+                        return MilinkNotificationHelper.isPadReceiveSwitchAllowed(ctx, orig);
+                    });
+            MainModule.log("Hooked NotificationTransSetting.isPadSwitchEnabled");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void installPadUnlockCoreHooks(XposedModule module, ClassLoader cl) {
+        installPadSwitchAllowedHookOnce(module, cl);
+
         // 1. 平板隐藏跨设备通知设置入口放开：兼容 18.2+ ConnectivityHelper.z(Context) 与旧版 y(Context)
         try {
             Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_CONNECTIVITY_HELPER);
@@ -60,46 +120,7 @@ public class MilinkHooker {
         } catch (Throwable ignored) {
         }
 
-        // 2. 平板近场接收开关：NotificationTransSetting.isPadSwitchEnabled(Context)
-        try {
-            Class<?> cls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_SETTING);
-            Method m = cls.getDeclaredMethod("isPadSwitchEnabled", Context.class);
-            m.setAccessible(true);
-            module.hook(m).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> {
-                        boolean orig = Boolean.TRUE.equals(chain.proceed());
-                        Context ctx = (Context) chain.getArg(0);
-                        return MilinkNotificationHelper.isPadReceiveSwitchAllowed(ctx, orig);
-                    });
-            MainModule.log("Hooked NotificationTransSetting.isPadSwitchEnabled");
-        } catch (Throwable ignored) {
-        }
-
-        // 3. 订阅 / 退订云端失败本地成功兜底：SubscribeController$1/$2 & 17.x NotificationSubscribeManger$1/$2.onFailure
-        for (String cbClsName : new String[]{
-                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_1,
-                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_2,
-                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB1_LEGACY,
-                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB2_LEGACY
-        }) {
-            try {
-                Class<?> cbCls = cl.loadClass(cbClsName);
-                Method onFailure = cbCls.getDeclaredMethod("onFailure", int.class, String.class);
-                onFailure.setAccessible(true);
-                module.hook(onFailure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            if (MilinkNotificationHelper.shouldFallbackSubscribeCloudFailure()
-                                    && MilinkNotificationHelper.invokeCloudCallbackSuccessFallback(chain.getThisObject())) {
-                                return null;
-                            }
-                            return chain.proceed();
-                        });
-                MainModule.log("Hooked cloud failure fallback in " + cbClsName);
-            } catch (Throwable ignored) {
-            }
-        }
-
-        // 4. LyraDiscover：平板本机能力兜底 + 双向发现过滤增补
+        // 2. LyraDiscover：平板本机能力兜底
         try {
             Class<?> lyraCls = cl.loadClass(MilinkNotificationHelper.CLS_LYRA_DISCOVER);
             Class<?> snCls = cl.loadClass("com.xiaomi.continuity.ServiceName");
@@ -113,6 +134,17 @@ public class MilinkHooker {
                         }
                         return orig;
                     });
+            MainModule.log("Hooked LyraDiscover.isLocalServiceDataSupport");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void installBidirectionalDiscoveryHooks(XposedModule module, ClassLoader cl) {
+        installPadSwitchAllowedHookOnce(module, cl);
+
+        // LyraDiscover 双向发现过滤增补
+        try {
+            Class<?> lyraCls = cl.loadClass(MilinkNotificationHelper.CLS_LYRA_DISCOVER);
             Method startDiscovery = lyraCls.getDeclaredMethod("startDiscovery");
             startDiscovery.setAccessible(true);
             module.hook(startDiscovery).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
@@ -121,11 +153,11 @@ public class MilinkHooker {
                         MilinkNotificationHelper.addPadFilterOnStartDiscovery(chain.getThisObject(), cl);
                         return res;
                     });
-            MainModule.log("Hooked LyraDiscover");
+            MainModule.log("Hooked LyraDiscover.startDiscovery");
         } catch (Throwable ignored) {
         }
 
-        // 5. 双向发现 UI 过滤放行：Notification.s.t(NotifiDevice) & 近场 WLAN 双向直连
+        // 双向发现 UI 过滤放行：Notification.s.t(NotifiDevice) & 近场 WLAN 双向直连
         try {
             Class<?> uiMgrCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_DEVICE_MANAGER_UI);
             Class<?> devCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFI_DEVICE);
@@ -168,8 +200,10 @@ public class MilinkHooker {
                     });
         } catch (Throwable ignored) {
         }
+    }
 
-        // 6. 发送端：去除亮屏解锁限制 + 第三方常驻条抑制 + 缺失标题/正文补全
+    private static void installNativeBypassLockHooks(XposedModule module, ClassLoader cl) {
+        // 发送端：去除亮屏解锁限制
         try {
             Class<?> handlerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_HANDLER);
             try {
@@ -213,20 +247,51 @@ public class MilinkHooker {
                         return chain.proceed();
                     });
             MainModule.log("Hooked NotificationHandler.isDeviceSupported");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void installAllAppsWhitelistHooks(XposedModule module, ClassLoader cl) {
+        installPadSwitchAllowedHookOnce(module, cl);
+
+        // 订阅 / 退订云端失败本地成功兜底：SubscribeController$1/$2 & 17.x NotificationSubscribeManger$1/$2.onFailure
+        for (String cbClsName : new String[]{
+                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_1,
+                MilinkNotificationHelper.CLS_SUBSCRIBE_CALLBACK_2,
+                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB1_LEGACY,
+                MilinkNotificationHelper.CLS_NOTIF_SUBSCRIBE_CB2_LEGACY
+        }) {
             try {
-                Class<?> respCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.data.ResponseBody");
-                Method lambdaOnResp = handlerCls.getDeclaredMethod(
-                        "lambda$onResponse$3", respCls, String.class, String.class);
-                lambdaOnResp.setAccessible(true);
-                module.hook(lambdaOnResp).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                Class<?> cbCls = cl.loadClass(cbClsName);
+                Method onFailure = cbCls.getDeclaredMethod("onFailure", int.class, String.class);
+                onFailure.setAccessible(true);
+                module.hook(onFailure).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
-                            if (MilinkNotificationHelper.shouldIgnoreCloudUnsubscribeResponse(chain.getArg(0))) {
+                            if (MilinkNotificationHelper.shouldFallbackSubscribeCloudFailure()
+                                    && MilinkNotificationHelper.invokeCloudCallbackSuccessFallback(chain.getThisObject())) {
                                 return null;
                             }
                             return chain.proceed();
                         });
+                MainModule.log("Hooked cloud failure fallback in " + cbClsName);
             } catch (Throwable ignored) {
             }
+        }
+
+        // 云端 24764/24765 退订保护
+        try {
+            Class<?> handlerCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIFICATION_HANDLER);
+            Class<?> respCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.data.ResponseBody");
+            Method lambdaOnResp = handlerCls.getDeclaredMethod(
+                    "lambda$onResponse$3", respCls, String.class, String.class);
+            lambdaOnResp.setAccessible(true);
+            module.hook(lambdaOnResp).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        if (MilinkNotificationHelper.shouldIgnoreCloudUnsubscribeResponse(chain.getArg(0))) {
+                            return null;
+                        }
+                        return chain.proceed();
+                    });
         } catch (Throwable ignored) {
         }
         try {

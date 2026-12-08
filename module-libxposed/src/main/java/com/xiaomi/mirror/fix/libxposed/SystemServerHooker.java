@@ -11,9 +11,15 @@ import java.util.List;
 public class SystemServerHooker {
 
     public static void hook(XposedModule module, ClassLoader cl) {
-        hookMoveRootTaskToDisplay(module, cl);
-        hookEnforceTaskPermission(module, cl);
-        hookIsCallerAllowedToLaunchOnDisplay(module, cl);
+        MainModule.runOrObserve(
+                "SystemServer.taskUnlock",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK),
+                () -> {
+                    hookMoveRootTaskToDisplay(module, cl);
+                    hookEnforceTaskPermission(module, cl);
+                    hookIsCallerAllowedToLaunchOnDisplay(module, cl);
+                }
+        );
     }
 
     /**

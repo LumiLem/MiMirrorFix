@@ -1,6 +1,8 @@
 package com.xiaomi.mirror.fix.libxposed;
 
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
@@ -12,17 +14,33 @@ import io.github.libxposed.api.XposedModuleInterface.SystemServerStartingParam;
 import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 
 public class MainModule extends XposedModule {
 
     private static final String TAG = "MiMirrorFix-LibXposed";
-    private static volatile XposedModule sModule;
+    private static volatile MainModule sModule;
     private static final Set<String> sHookedTargets = Collections.synchronizedSet(new HashSet<>());
+
+    private static final class LazyHookRule {
+        final String label;
+        final BooleanSupplier condition;
+        final Runnable installer;
+        final AtomicBoolean installed = new AtomicBoolean(false);
+
+        LazyHookRule(String label, BooleanSupplier condition, Runnable installer) {
+            this.label = label;
+            this.condition = condition;
+            this.installer = installer;
+        }
+    }
 
     private volatile SharedPreferences remotePrefs;
     private volatile boolean configInitialized = false;
-    private final AtomicBoolean systemUiHooksInstalled = new AtomicBoolean(false);
+    private final CopyOnWriteArrayList<LazyHookRule> lazyRules = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean prefsListenerRegistered = new AtomicBoolean(false);
     // 强引用保持监听器，避免 SharedPreferences 内部 WeakHashMap 提前回收导致动态挂载失效
     @SuppressWarnings("FieldCanBeLocal")
     private SharedPreferences.OnSharedPreferenceChangeListener remotePrefsListener;
@@ -104,33 +122,79 @@ public class MainModule extends XposedModule {
             VoiceAssistHooker.hook(this, classLoader);
         } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
-            installOrObserveSystemUiHook(classLoader);
+            runOrObserve(
+                    "SystemUI.focusEnhanced",
+                    SystemUIFocusHandler::isEnhancedModeEnabled,
+                    () -> SystemUIHooker.hook(this, classLoader)
+            );
         }
     }
 
-    private void installOrObserveSystemUiHook(ClassLoader sysUiCl) {
-        if (SystemUIFocusHandler.isEnhancedModeEnabled()) {
-            if (systemUiHooksInstalled.compareAndSet(false, true)) {
-                SystemUIHooker.hook(this, sysUiCl);
+    /**
+     * 按功能开关惰性挂载 Hook：若当前开关已启用则立即安装；若关闭则零挂载，
+     * 并监听 RemotePreferences 在用户开启开关后动态安装对应 Hook。
+     */
+    public static void runOrObserve(String label, BooleanSupplier condition, Runnable installer) {
+        if (condition == null || installer == null) return;
+        if (condition.getAsBoolean()) {
+            try {
+                installer.run();
+            } catch (Throwable t) {
+                log("Failed immediate hook installation (" + label + "): " + t.getMessage());
             }
             return;
         }
+        MainModule mod = sModule;
+        if (mod == null) {
+            log("Feature disabled (" + label + ") and module unavailable; skipped.");
+            return;
+        }
+        mod.enqueueLazyHook(label, condition, installer);
+    }
+
+    private void enqueueLazyHook(String label, BooleanSupplier condition, Runnable installer) {
         SharedPreferences prefs = this.remotePrefs;
         if (prefs == null) {
-            log("SystemUI loaded with enhanced mode disabled and RemotePreferences unavailable; skip SystemUI hooks.");
+            log("Feature disabled (" + label + ") and RemotePreferences unavailable; zero hooks installed.");
             return;
         }
-        remotePrefsListener = (changedPrefs, key) -> {
-            if ((key == null
-                    || FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED.equals(key)
-                    || FeatureConfig.KEY_FORWARD_FOCUS_ISLAND.equals(key))
-                    && SystemUIFocusHandler.isEnhancedModeEnabled()
-                    && systemUiHooksInstalled.compareAndSet(false, true)) {
-                log("Enhanced focus mode enabled dynamically, installing SystemUI hooks");
-                SystemUIHooker.hook(MainModule.this, sysUiCl);
+        LazyHookRule rule = new LazyHookRule(label, condition, installer);
+        lazyRules.add(rule);
+        if (prefsListenerRegistered.compareAndSet(false, true)) {
+            remotePrefsListener = (changedPrefs, key) -> evaluateLazyHooks();
+            prefs.registerOnSharedPreferenceChangeListener(remotePrefsListener);
+        }
+        log("Deferred hook (" + label + "): feature disabled, zero hooks installed.");
+        // 防止在条件判断与监听器注册间隙配置已发生变更
+        evaluateLazyHooks();
+    }
+
+    private void evaluateLazyHooks() {
+        for (LazyHookRule rule : lazyRules) {
+            boolean enabled;
+            try {
+                enabled = rule.condition.getAsBoolean();
+            } catch (Throwable ignored) {
+                enabled = false;
             }
-        };
-        prefs.registerOnSharedPreferenceChangeListener(remotePrefsListener);
-        log("SystemUI enhanced mode disabled; registered lazy listener (zero hooks installed)");
+            if (enabled && rule.installed.compareAndSet(false, true)) {
+                lazyRules.remove(rule);
+                Looper mainLooper = Looper.getMainLooper();
+                if (mainLooper == null || Looper.myLooper() == mainLooper) {
+                    installRuleNow(rule);
+                } else {
+                    new Handler(mainLooper).post(() -> installRuleNow(rule));
+                }
+            }
+        }
+    }
+
+    private static void installRuleNow(LazyHookRule rule) {
+        log("Feature enabled dynamically, installing hook: " + rule.label);
+        try {
+            rule.installer.run();
+        } catch (Throwable t) {
+            log("Failed dynamic hook installation (" + rule.label + "): " + t.getMessage());
+        }
     }
 }

@@ -19,9 +19,21 @@ public class MirrorHooker {
 
     public static void hook(XposedModule module, ClassLoader cl) {
         hookBridgeProviderCall(module, cl);
-        hookLockPasswordCheck(module, cl);
-        hookTransitionReadyState(module, cl);
-        hookSupportSubScreen(module, cl);
+        MainModule.runOrObserve(
+                "Mirror.lockPassword",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
+                () -> hookLockPasswordCheck(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Mirror.transitionReady",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY),
+                () -> hookTransitionReadyState(module, cl)
+        );
+        MainModule.runOrObserve(
+                "Mirror.supportSubScreen",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
+                () -> hookSupportSubScreen(module, cl)
+        );
         hookForegroundInfoCompat(module, cl);
     }
 
@@ -258,8 +270,17 @@ public class MirrorHooker {
             MainModule.log("ForegroundInfo.mForegroundDisplayId exists, skip Android 13 compat hook.");
             return;
         } catch (Throwable ignored) {
-            // Android 13 缺失该字段，继续安装兼容 Hook
+            // Android 13 缺失该字段，按开关惰性挂载兼容 Hook
         }
+
+        MainModule.runOrObserve(
+                "Mirror.foregroundCompat",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
+                () -> installForegroundInfoCompatHooks(module, cl)
+        );
+    }
+
+    private static void installForegroundInfoCompatHooks(XposedModule module, ClassLoader cl) {
 
         // 新版 18.03+: J3.g$b.onForegroundInfoChanged
         try {
