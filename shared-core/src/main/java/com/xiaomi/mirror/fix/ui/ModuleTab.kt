@@ -64,6 +64,7 @@ fun ModuleTab(
     launcherVisible: Boolean,
     featureStates: Map<String, Boolean>,
     frameworkSummary: String,
+    isInitializing: Boolean,
     scopeManagementSupported: Boolean,
     grantedScopes: Set<String>,
     appearance: UiAppearanceConfig,
@@ -158,7 +159,7 @@ fun ModuleTab(
         }
         val needsNlsAlert = solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted
         val needsFeatureScopeAlert = isActivated && scopeManagementSupported && missingFeatureScopes.isNotEmpty()
-        if (!isActivated || needsNlsAlert || needsFeatureScopeAlert) {
+        if (!isInitializing && (!isActivated || needsNlsAlert || needsFeatureScopeAlert)) {
             item(key = "module_alert") {
                 val canRequestCore = !isActivated && scopeManagementSupported && missingCoreScopes.isNotEmpty()
                 val alertTitle = when {

@@ -28,6 +28,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
     private static final String TAG = "MiMirrorFix-LibXposedApp";
 
     private volatile XposedService xposedService;
+    private volatile boolean serviceBindSettled = false;
     private SharedPreferences localPrefs;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
@@ -67,6 +68,11 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
             }
 
             @Override
+            public boolean isBindingPending() {
+                return xposedService == null && !serviceBindSettled;
+            }
+
+            @Override
             public Set<String> getGrantedScopes() {
                 return readScopes(xposedService);
             }
@@ -80,13 +86,22 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
         try {
             XposedServiceHelper.registerListener(this);
         } catch (Throwable t) {
+            serviceBindSettled = true;
             Log.w(TAG, "registerListener failed: " + t.getMessage());
         }
+        // XposedService 为异步绑定；若短时间内未回调说明模块未在框架启用，结束绑定过渡态以展示引导
+        mainHandler.postDelayed(() -> {
+            if (!serviceBindSettled) {
+                serviceBindSettled = true;
+                FeatureConfig.notifyUiStateChanged();
+            }
+        }, 600L);
     }
 
     @Override
     public void onServiceBind(XposedService service) {
         xposedService = service;
+        serviceBindSettled = true;
         syncAllToRemote(service);
         mainHandler.post(FeatureConfig::notifyUiStateChanged);
     }
@@ -95,6 +110,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
     public void onServiceDied(XposedService service) {
         if (xposedService == service) {
             xposedService = null;
+            serviceBindSettled = true;
             mainHandler.post(FeatureConfig::notifyUiStateChanged);
         }
     }

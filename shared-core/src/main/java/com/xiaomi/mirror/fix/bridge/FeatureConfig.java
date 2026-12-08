@@ -110,6 +110,10 @@ public final class FeatureConfig {
             return false;
         }
 
+        default boolean isBindingPending() {
+            return false;
+        }
+
         default Set<String> getGrantedScopes() {
             return Collections.emptySet();
         }
@@ -251,6 +255,16 @@ public final class FeatureConfig {
         if (s == null) return false;
         try {
             return s.supportsScopeManagement();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isUiServiceBindingPending() {
+        UiStore s = sUiStore;
+        if (s == null) return false;
+        try {
+            return s.isBindingPending();
         } catch (Throwable ignored) {
             return false;
         }

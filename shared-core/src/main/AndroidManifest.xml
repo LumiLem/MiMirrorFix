@@ -15,7 +15,7 @@
         android:enableOnBackInvokedCallback="true">
         <activity
             android:name="com.xiaomi.mirror.fix.ui.MainActivity"
-            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode|density|fontScale|locale|layoutDirection"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation|uiMode|colorMode|density|fontScale|fontWeightAdjustment|locale|layoutDirection"
             android:exported="true"
             android:launchMode="singleTask"
             android:theme="@style/Theme.MiMirrorFix"

@@ -2,6 +2,7 @@ package com.xiaomi.mirror.fix.ui
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -29,6 +30,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -95,8 +97,20 @@ import top.yukonga.miuix.kmp.utils.springAnimateToPage
 
 class MainActivity : ComponentActivity() {
 
-    private var resumeTick by mutableStateOf(0)
+    private var resumeTick by mutableIntStateOf(0)
+    private var pendingTab by mutableIntStateOf(0)
+    private var pendingTabTick by mutableIntStateOf(0)
     private var hasPaused = false
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val requestedTab = intent.getIntExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, -1)
+        if (requestedTab in 0..2) {
+            pendingTab = requestedTab
+            pendingTabTick += 1
+        }
+    }
 
     override fun onPause() {
         super.onPause()
@@ -114,7 +128,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val initialTab = intent?.getIntExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, 0) ?: 0
+        val initialTab = (intent?.getIntExtra(BridgeProtocol.ACTION_EXTRA_INITIAL_TAB, 0) ?: 0).coerceIn(0, 2)
+        pendingTab = initialTab
         val client = BridgeClient(applicationContext)
         val prefs = getSharedPreferences("mimirror_ui_prefs", Context.MODE_PRIVATE)
         val legacyModeName = prefs.getString("color_scheme_mode", null)
@@ -186,7 +201,9 @@ class MainActivity : ComponentActivity() {
                 ControlCenterApp(
                     client = client,
                     modulePackageName = packageName,
-                    initialTab = initialTab.coerceIn(0, 2),
+                    initialTab = initialTab,
+                    pendingTab = pendingTab,
+                    pendingTabTick = pendingTabTick,
                     resumeTick = resumeTick,
                     appearance = appearance,
                     onUpdateAppearance = { updated ->
@@ -229,6 +246,8 @@ private fun ControlCenterApp(
     client: BridgeClient,
     modulePackageName: String,
     initialTab: Int,
+    pendingTab: Int,
+    pendingTabTick: Int,
     resumeTick: Int,
     appearance: UiAppearanceConfig,
     onUpdateAppearance: (UiAppearanceConfig) -> Unit,
@@ -245,6 +264,7 @@ private fun ControlCenterApp(
     val metrics = rememberWindowMetrics()
 
     var isRefreshing by remember { mutableStateOf(false) }
+    var initialProbeDone by remember { mutableStateOf(false) }
     var milinkStatus by remember { mutableStateOf(MilinkStatusSnapshot()) }
     var nativeNotifyState by remember { mutableStateOf(NativeNotifyState()) }
     var remoteAppCatalogs by remember { mutableStateOf<Map<String, RemoteAppCatalogSnapshot>>(emptyMap()) }
@@ -264,6 +284,7 @@ private fun ControlCenterApp(
     }
     var frameworkSummary by remember { mutableStateOf(FeatureConfig.getUiFrameworkSummary()) }
     var scopeManagementSupported by remember { mutableStateOf(FeatureConfig.supportsUiScopeManagement()) }
+    var serviceBindingPending by remember { mutableStateOf(FeatureConfig.isUiServiceBindingPending()) }
     var grantedScopes by remember { mutableStateOf(FeatureConfig.getUiGrantedScopes()) }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
@@ -274,6 +295,7 @@ private fun ControlCenterApp(
     fun syncUiStoreState() {
         frameworkSummary = FeatureConfig.getUiFrameworkSummary()
         scopeManagementSupported = FeatureConfig.supportsUiScopeManagement()
+        serviceBindingPending = FeatureConfig.isUiServiceBindingPending()
         grantedScopes = FeatureConfig.getUiGrantedScopes()
     }
 
@@ -315,6 +337,7 @@ private fun ControlCenterApp(
                 }
             } finally {
                 syncUiStoreState()
+                initialProbeDone = true
                 isRefreshing = false
             }
         }
@@ -510,6 +533,13 @@ private fun ControlCenterApp(
                     pagerState.springAnimateToPage(idx)
                 }
             }
+        }
+    }
+
+    LaunchedEffect(pendingTabTick) {
+        if (pendingTabTick > 0) {
+            selectTab(pendingTab)
+            refreshAll()
         }
     }
 
@@ -988,6 +1018,7 @@ private fun ControlCenterApp(
                     launcherVisible = launcherVisible,
                     featureStates = featureStates,
                     frameworkSummary = frameworkSummary,
+                    isInitializing = serviceBindingPending || !initialProbeDone,
                     scopeManagementSupported = scopeManagementSupported,
                     grantedScopes = grantedScopes,
                     appearance = appearance,
