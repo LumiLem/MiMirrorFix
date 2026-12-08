@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.ui
 
+import android.os.Build
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
+import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
@@ -95,6 +97,22 @@ fun ModuleTab(
         nativeNotifyState.receiveSubscriptions.count { it.apps.isNotEmpty() }
     }
     val nativeSendCount = nativeNotifyState.sendSubscriptions.size
+    val isPadDevice = remember(nativeNotifyState.isTablet) {
+        MilinkNotificationHelper.isPadBuild() || nativeNotifyState.isTablet
+    }
+    val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
+    val padNativeUnlocked = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)
+    val lowVersionMirrorFixEnabled = listOf(
+        FeatureConfig.KEY_FIX_LOCK_PASSWORD,
+        FeatureConfig.KEY_FIX_TRANSITION_READY,
+        FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT,
+        FeatureConfig.KEY_FIX_FOREGROUND_COMPAT
+    ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
+    val systemServerFixEnabled = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)
+    val isLowVersionCompat = FeatureConfig.isLowVersionCompatSdk()
 
     val renderOverviewFixesAndScopes: LazyListScope.() -> Unit = {
         item(key = "module_bento") {
@@ -117,24 +135,38 @@ fun ModuleTab(
             }
         }
 
-        if (!isActivated || (solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted)) {
+        val missingCoreScopes = buildList {
+            if (milinkInstalled && BridgeProtocol.MILINK_PACKAGE !in grantedScopes) {
+                add(BridgeProtocol.MILINK_PACKAGE to "设备互联")
+            }
+            if (solutionMode != NotificationSolutionMode.NATIVE_ONLY &&
+                vaInstalled && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
+            ) {
+                add(BridgeProtocol.VOICEASSIST_PACKAGE to "超级小爱")
+            }
+        }
+        val missingFeatureScopes = buildList {
+            if (systemUiEnhanced && BridgeProtocol.SYSTEMUI_PACKAGE !in grantedScopes) {
+                add(BridgeProtocol.SYSTEMUI_PACKAGE to "系统界面")
+            }
+            if (isPadDevice && mirrorInstalled &&
+                (padNativeUnlocked || solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY) &&
+                BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
+            ) {
+                add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
+            }
+        }
+        val needsNlsAlert = solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted
+        val needsFeatureScopeAlert = isActivated && scopeManagementSupported && missingFeatureScopes.isNotEmpty()
+        if (!isActivated || needsNlsAlert || needsFeatureScopeAlert) {
             item(key = "module_alert") {
-                val missingCoreScopes = buildList {
-                    if (milinkInstalled && BridgeProtocol.MILINK_PACKAGE !in grantedScopes) {
-                        add(BridgeProtocol.MILINK_PACKAGE to "设备互联")
-                    }
-                    if (solutionMode != NotificationSolutionMode.NATIVE_ONLY &&
-                        vaInstalled && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
-                    ) {
-                        add(BridgeProtocol.VOICEASSIST_PACKAGE to "超级小爱")
-                    }
-                }
                 val canRequestCore = !isActivated && scopeManagementSupported && missingCoreScopes.isNotEmpty()
                 val alertTitle = when {
                     canRequestCore -> "尚未勾选所需作用域"
                     !isActivated && scopeManagementSupported -> "作用域已勾选 · 待重启生效"
                     !isActivated -> "暂未检测到应用连接"
-                    else -> "超级小爱通知权限未开启"
+                    needsNlsAlert -> "超级小爱通知权限未开启"
+                    else -> "已启用功能缺少对应作用域"
                 }
                 val alertBody = when {
                     canRequestCore ->
@@ -143,13 +175,16 @@ fun ModuleTab(
                         "核心作用域已勾选，请在下方作用域列表点击对应应用「强行停止」重启，或点击此处刷新。"
                     !isActivated ->
                         "请在 LSPosed 按需勾选下方对应作用域，并点击应用详情「强行停止」重启使其生效。"
-                    else ->
+                    needsNlsAlert ->
                         "开启超级小爱的通知使用权后，才能实时转发通知。点击前往「跨设备通知」授权。"
+                    else ->
+                        "当前已开启功能需要「${missingFeatureScopes.joinToString("、") { it.second }}」作用域，点击向 LSPosed 申请。"
                 }
                 val alertClick: () -> Unit = when {
                     canRequestCore -> ({ onRequestScope(missingCoreScopes.map { it.first }) })
-                    isActivated -> ({ onSwitchTab(0) })
-                    else -> onRefreshAll
+                    !isActivated -> onRefreshAll
+                    needsNlsAlert -> ({ onSwitchTab(0) })
+                    else -> ({ onRequestScope(missingFeatureScopes.map { it.first }) })
                 }
                 Card(
                     modifier = Modifier
@@ -185,7 +220,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（低版本兼容 · 默认关闭）", modifier = Modifier.animateItem()) }
+        val coreFixesTitle = if (isLowVersionCompat) {
+            "跨屏协同修复（Android ${Build.VERSION.RELEASE} 已默认开启）"
+        } else {
+            "跨屏协同修复（低版本兼容 · 默认关闭）"
+        }
+        item(key = "core_fixes_title") { SmallTitle(text = coreFixesTitle, modifier = Modifier.animateItem()) }
 
         item(key = "core_fixes_card") {
             Card(
@@ -217,7 +257,11 @@ fun ModuleTab(
                 )
                 SwitchPreference(
                     title = "Android 13 前台窗口兼容",
-                    summary = "兼容旧系统切换跨屏窗口时的字段缺失（Android 14+ 自动跳过）",
+                    summary = if (FeatureConfig.isAndroid13OrLower()) {
+                        "Android 13 已默认开启，兼容切换跨屏窗口时的字段缺失"
+                    } else {
+                        "兼容旧系统切换跨屏窗口时的字段缺失（Android 14+ 自动跳过）"
+                    },
                     checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, it) }
@@ -283,10 +327,13 @@ fun ModuleTab(
 
                 val mirrorGranted = scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE in grantedScopes
                 val mirrorMissing = scopeManagementSupported && mirrorInstalled && !mirrorGranted
+                val padNeedsMirror = isPadDevice && (padNativeUnlocked || solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY)
                 ArrowPreference(
                     title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
                     summary = when {
                         !mirrorInstalled -> "未安装（非必选）\n仅低版本跨屏修复或平板通知调起镜像时使用"
+                        mirrorMissing && padNeedsMirror -> "未勾选 · 平板原生通知调起镜像需要此作用域，点击向 LSPosed 申请\n同时用于低版本跨屏兼容修复"
+                        mirrorMissing && lowVersionMirrorFixEnabled -> "未勾选 · 已开启跨屏修复，点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
                         mirrorMissing -> "未勾选（按需）· 点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
                         mirrorStatus.alive -> "${if (mirrorGranted) "已勾选 · " else ""}已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
                         mirrorGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责低版本跨屏修复，及平板通知点击调起镜像"
@@ -306,7 +353,11 @@ fun ModuleTab(
                 if (androidMissing) {
                     ArrowPreference(
                         title = "android (系统框架 · 按需勾选)",
-                        summary = "未勾选（仅低版本兼容用）· 点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行",
+                        summary = if (systemServerFixEnabled) {
+                            "未勾选 · 已开启系统窗口迁移修复，点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行（需重启设备生效）"
+                        } else {
+                            "未勾选（仅低版本兼容用）· 点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                        },
                         onClick = { onRequestScope(listOf("android")) }
                     )
                 } else {
@@ -320,8 +371,6 @@ fun ModuleTab(
                     )
                 }
 
-                val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
-                    ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
                 val systemUiGranted = scopeManagementSupported && BridgeProtocol.SYSTEMUI_PACKAGE in grantedScopes
                 val systemUiMissing = scopeManagementSupported && !systemUiGranted
                 ArrowPreference(

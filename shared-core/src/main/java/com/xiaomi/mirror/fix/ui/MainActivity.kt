@@ -340,6 +340,10 @@ private fun ControlCenterApp(
         else -> pkg
     }
 
+    val isPadDevice = remember(nativeNotifyState.isTablet) {
+        MilinkNotificationHelper.isPadBuild() || nativeNotifyState.isTablet
+    }
+
     fun requestScopes(packages: List<String>, onApproved: () -> Unit = {}) {
         val targets = packages.filter { it.isNotBlank() }.distinct()
         if (targets.isEmpty()) {
@@ -360,7 +364,16 @@ private fun ControlCenterApp(
             syncUiStoreState()
             if (ok) {
                 val names = missing.joinToString("、") { scopeDisplayName(it) }
-                showStatus("已授权「$names」作用域，重启对应应用后生效")
+                val hasAndroid = "android" in missing
+                val hasSystemUi = BridgeProtocol.SYSTEMUI_PACKAGE in missing
+                val hasApps = missing.any { it != "android" && it != BridgeProtocol.SYSTEMUI_PACKAGE }
+                val effectHint = when {
+                    hasAndroid && !hasApps && !hasSystemUi -> "重启设备后生效"
+                    hasAndroid -> "重启对应应用（系统框架需重启设备）后生效"
+                    hasSystemUi && !hasApps -> "重启系统界面后生效"
+                    else -> "重启对应应用后生效"
+                }
+                showStatus("已授权「$names」作用域，$effectHint")
                 onApproved()
             } else {
                 showStatus(error?.ifBlank { null } ?: "未授权所需作用域，操作未生效", longDuration = true)
@@ -531,30 +544,29 @@ private fun ControlCenterApp(
                     outerPadding = contentOuterPadding,
                     vaStatus = vaStatus,
                     milinkStatus = milinkStatus,
+                    mirrorStatus = mirrorStatus,
                     nativeNotifyState = nativeNotifyState,
                     remoteAppCatalogs = remoteAppCatalogs,
                     devices = remoteDevices,
                     rules = forwardRules,
                     installedApps = installedApps,
                     solutionMode = solutionMode,
+                    mirrorInstalled = mirrorInstalled,
                     scopeManagementSupported = scopeManagementSupported,
                     grantedScopes = grantedScopes,
                     onRequestScope = { pkgs -> requestScopes(pkgs) },
                     onChangeSolutionMode = { mode ->
                         onChangeSolutionMode(mode)
                         if (scopeManagementSupported) {
-                            val needed = when (mode) {
-                                NotificationSolutionMode.NATIVE_ONLY -> listOf(BridgeProtocol.MILINK_PACKAGE)
-                                NotificationSolutionMode.VOICEASSIST_ONLY -> listOf(BridgeProtocol.VOICEASSIST_PACKAGE)
-                                NotificationSolutionMode.BOTH_ALL -> listOf(
-                                    BridgeProtocol.MILINK_PACKAGE,
-                                    BridgeProtocol.VOICEASSIST_PACKAGE
-                                )
-                            }.filter {
-                                (it == BridgeProtocol.MILINK_PACKAGE && milinkInstalled ||
-                                    it == BridgeProtocol.VOICEASSIST_PACKAGE && vaInstalled) &&
-                                    it !in grantedScopes
-                            }
+                            val needed = buildList {
+                                if (mode != NotificationSolutionMode.VOICEASSIST_ONLY) {
+                                    if (milinkInstalled) add(BridgeProtocol.MILINK_PACKAGE)
+                                    if (isPadDevice && mirrorInstalled) add(BridgeProtocol.MIRROR_PACKAGE)
+                                }
+                                if (mode != NotificationSolutionMode.NATIVE_ONLY && vaInstalled) {
+                                    add(BridgeProtocol.VOICEASSIST_PACKAGE)
+                                }
+                            }.filter { it !in grantedScopes }
                             if (needed.isNotEmpty()) {
                                 requestScopes(needed)
                             }
@@ -573,14 +585,58 @@ private fun ControlCenterApp(
                     focusSystemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED),
                     onToggleFocusSystemUiEnhanced = { enabled ->
-                        toggleFeature(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED, enabled)
+                        toggleFeature(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED, enabled) {
+                            val syncEnabled = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
+                                ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND)
+                            if (enabled && !syncEnabled) {
+                                toggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, true)
+                            }
+                        }
                     },
                     unlockPadNativeNotify = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY),
                     onToggleUnlockPadNativeNotify = { enabled ->
-                        toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, enabled) {
-                            scope.launch {
-                                nativeNotifyState = client.fetchNativeNotifyState()
+                        if (enabled && isPadDevice && mirrorInstalled && scopeManagementSupported) {
+                            val requested = buildList {
+                                if (milinkInstalled && BridgeProtocol.MILINK_PACKAGE !in grantedScopes) {
+                                    add(BridgeProtocol.MILINK_PACKAGE)
+                                }
+                                if (BridgeProtocol.MIRROR_PACKAGE !in grantedScopes) {
+                                    add(BridgeProtocol.MIRROR_PACKAGE)
+                                }
+                            }
+                            if (requested.isNotEmpty()) {
+                                FeatureConfig.requestUiScope(requested) { ok, _, error ->
+                                    syncUiStoreState()
+                                    val milinkOk = BridgeProtocol.MILINK_PACKAGE in grantedScopes
+                                    if (milinkOk) {
+                                        FeatureConfig.uiPutBoolean(appContext, FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true)
+                                        featureStates = featureStates + (FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY to true)
+                                        val mirrorOk = BridgeProtocol.MIRROR_PACKAGE in grantedScopes
+                                        showStatus(
+                                            if (mirrorOk) "已授权所需作用域并开启，重启「设备互联」与「跨屏协同」后生效"
+                                            else "已开启平板原生通知；未授权「跨屏协同」时点击通知将无法调起镜像",
+                                            longDuration = !mirrorOk
+                                        )
+                                        scope.launch {
+                                            nativeNotifyState = client.fetchNativeNotifyState()
+                                        }
+                                    } else if (!ok) {
+                                        showStatus(error?.ifBlank { null } ?: "未授权「设备互联」作用域，无法开启", longDuration = true)
+                                    }
+                                }
+                            } else {
+                                toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, true) {
+                                    scope.launch {
+                                        nativeNotifyState = client.fetchNativeNotifyState()
+                                    }
+                                }
+                            }
+                        } else {
+                            toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, enabled) {
+                                scope.launch {
+                                    nativeNotifyState = client.fetchNativeNotifyState()
+                                }
                             }
                         }
                     },

@@ -20,6 +20,7 @@ import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
 import com.xiaomi.mirror.fix.ui.InstalledAppInfo
 import com.xiaomi.mirror.fix.ui.MilinkStatusSnapshot
+import com.xiaomi.mirror.fix.ui.MirrorStatus
 import com.xiaomi.mirror.fix.ui.NativeNotifyDeviceInfo
 import com.xiaomi.mirror.fix.ui.NativeNotifyState
 import com.xiaomi.mirror.fix.ui.NativeSubscriptionEntry
@@ -42,12 +43,14 @@ fun NotificationsTab(
     outerPadding: PaddingValues,
     vaStatus: VoiceAssistStatus,
     milinkStatus: MilinkStatusSnapshot,
+    mirrorStatus: MirrorStatus,
     nativeNotifyState: NativeNotifyState,
     remoteAppCatalogs: Map<String, RemoteAppCatalogSnapshot>,
     devices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
     solutionMode: NotificationSolutionMode,
+    mirrorInstalled: Boolean,
     scopeManagementSupported: Boolean,
     grantedScopes: Set<String>,
     onRequestScope: (List<String>) -> Unit,
@@ -208,12 +211,17 @@ fun NotificationsTab(
 
     val milinkScopeMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
     val vaScopeMissing = scopeManagementSupported && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
+    val mirrorScopeMissingForPad = isTablet && mirrorInstalled &&
+        scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
 
     val renderNativeCore: LazyListScope.() -> Unit = {
         nativeNotifyCoreItems(
             isTablet = isTablet,
             nativeNotifyState = nativeNotifyState,
             milinkScopeMissing = milinkScopeMissing,
+            mirrorInstalled = mirrorInstalled,
+            mirrorAlive = mirrorStatus.alive,
+            mirrorScopeMissingForPad = mirrorScopeMissingForPad,
             legacyNotifySwitch = legacyNotifySwitch,
             unlockPadNativeNotify = unlockPadNativeNotify,
             nativeBypassLockScreen = nativeBypassLockScreen,
@@ -225,6 +233,7 @@ fun NotificationsTab(
             onToggleNativeBidirectional = onToggleNativeBidirectional,
             onToggleLegacyShareNotification = onToggleLegacyShareNotification,
             onRequestMilinkScope = { onRequestScope(listOf(BridgeProtocol.MILINK_PACKAGE)) },
+            onRequestMirrorScope = { onRequestScope(listOf(BridgeProtocol.MIRROR_PACKAGE)) },
             onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
         )
     }

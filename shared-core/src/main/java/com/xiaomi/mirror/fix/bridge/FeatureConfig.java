@@ -2,6 +2,7 @@ package com.xiaomi.mirror.fix.bridge;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Build;
 
 import java.util.Collections;
 import java.util.List;
@@ -57,11 +58,31 @@ public final class FeatureConfig {
             KEY_FOCUS_SYSTEMUI_ENHANCED
     };
 
+    public static boolean isLowVersionCompatSdk() {
+        return Build.VERSION.SDK_INT <= 35;
+    }
+
+    public static boolean isAndroid13OrLower() {
+        return Build.VERSION.SDK_INT <= 33;
+    }
+
     public static boolean getDefaultValue(String key) {
-        return KEY_FIX_MILINK_DELETE_DEVICE.equals(key)
+        if (KEY_FIX_MILINK_DELETE_DEVICE.equals(key)
                 || KEY_INJECT_MILINK_SETTINGS.equals(key)
                 || KEY_NATIVE_NOTIFY_ALL_APPS.equals(key)
-                || KEY_FORWARD_FOCUS_ISLAND.equals(key);
+                || KEY_FORWARD_FOCUS_ISLAND.equals(key)) {
+            return true;
+        }
+        if (KEY_FIX_FOREGROUND_COMPAT.equals(key)) {
+            return isAndroid13OrLower();
+        }
+        if (KEY_FIX_LOCK_PASSWORD.equals(key)
+                || KEY_FIX_TRANSITION_READY.equals(key)
+                || KEY_FIX_SUBSCREEN_SUPPORT.equals(key)
+                || KEY_FIX_SYSTEM_SERVER_TASK.equals(key)) {
+            return isLowVersionCompatSdk();
+        }
+        return false;
     }
 
     public interface ScopeRequestCallback {

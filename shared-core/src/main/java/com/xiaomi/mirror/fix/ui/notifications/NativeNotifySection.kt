@@ -32,6 +32,9 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     isTablet: Boolean,
     nativeNotifyState: NativeNotifyState,
     milinkScopeMissing: Boolean,
+    mirrorInstalled: Boolean,
+    mirrorAlive: Boolean,
+    mirrorScopeMissingForPad: Boolean,
     legacyNotifySwitch: ConnectivitySwitchState?,
     unlockPadNativeNotify: Boolean,
     nativeBypassLockScreen: Boolean,
@@ -43,6 +46,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     onToggleNativeBidirectional: (Boolean) -> Unit,
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onRequestMilinkScope: () -> Unit,
+    onRequestMirrorScope: () -> Unit,
     onOpenNativeNotificationSettings: () -> Unit
 ) {
     item(key = "native_core_title") { SmallTitle(text = "小米原生通知", modifier = Modifier.animateItem()) }
@@ -79,14 +83,28 @@ internal fun LazyListScope.nativeNotifyCoreItems(
             if (isTablet) {
                 SwitchPreference(
                     title = "解锁平板原生跨设备通知",
-                    summary = if (unlockPadNativeNotify) {
-                        "已解锁平板设置入口、设备搜索与订阅；点击通知调起手机镜像还需在 LSPosed 勾选「跨屏协同」"
-                    } else {
-                        "默认关闭；开启后可解锁平板原生设置与订阅，如需点击通知调起镜像还需勾选「跨屏协同」"
+                    summary = when {
+                        unlockPadNativeNotify && mirrorScopeMissingForPad ->
+                            "已解锁原生通知与订阅；点击通知调起镜像还需申请「跨屏协同」作用域"
+                        unlockPadNativeNotify && mirrorInstalled && !mirrorAlive ->
+                            "已解锁原生通知；重启「跨屏协同」后支持点击通知调起手机镜像"
+                        unlockPadNativeNotify ->
+                            "已解锁平板原生通知、设备搜索订阅，并支持点击通知调起手机镜像"
+                        mirrorScopeMissingForPad ->
+                            "默认关闭；开启后将同时申请「跨屏协同」作用域以支持点击通知调起镜像"
+                        else ->
+                            "默认关闭；开启后可解锁平板原生设置与订阅，并支持点击通知调起手机镜像"
                     },
                     checked = unlockPadNativeNotify,
                     onCheckedChange = onToggleUnlockPadNativeNotify
                 )
+                if (unlockPadNativeNotify && mirrorScopeMissingForPad) {
+                    ArrowPreference(
+                        title = "申请「跨屏协同」作用域",
+                        summary = "授权后在平板点击跨设备通知即可直接拉起手机镜像小窗",
+                        onClick = onRequestMirrorScope
+                    )
+                }
             }
 
             SwitchPreference(

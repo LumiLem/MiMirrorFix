@@ -59,12 +59,7 @@ internal fun FocusIslandPreferences(
                 "默认关闭（标准模式）：无需勾选系统界面，来源图标显示在左侧头像位。开启后需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启，可将图标还原到右侧原生槽位并兼容更多模板。"
         },
         checked = focusSystemUiEnhanced,
-        onCheckedChange = { enabled ->
-            if (enabled && !syncFocusIsland) {
-                onToggleSyncFocusIsland(true)
-            }
-            onToggleFocusSystemUiEnhanced(enabled)
-        }
+        onCheckedChange = onToggleFocusSystemUiEnhanced
     )
 }
 
