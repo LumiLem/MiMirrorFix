@@ -3,6 +3,11 @@ package com.xiaomi.mirror.fix.bridge;
 import android.content.Context;
 import android.content.SharedPreferences;
 
+import java.util.Collections;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.CopyOnWriteArraySet;
+
 /**
  * 跨进程统一特性开关配置表：
  * - 宿主进程侧通过 {@link Reader} 读取（LibXposed 使用 RemotePreferences，传统 Xposed 使用 XSharedPreferences）；
@@ -59,6 +64,14 @@ public final class FeatureConfig {
                 || KEY_FORWARD_FOCUS_ISLAND.equals(key);
     }
 
+    public interface ScopeRequestCallback {
+        void onResult(boolean ok, List<String> approvedScopes, String error);
+    }
+
+    public interface UiStateListener {
+        void onUiStoreStateChanged();
+    }
+
     public interface Reader {
         boolean getBoolean(String key, boolean defaultValue);
     }
@@ -71,10 +84,25 @@ public final class FeatureConfig {
         boolean isSyncReady();
 
         String getFrameworkSummary();
+
+        default boolean supportsScopeManagement() {
+            return false;
+        }
+
+        default Set<String> getGrantedScopes() {
+            return Collections.emptySet();
+        }
+
+        default void requestScope(List<String> packages, ScopeRequestCallback callback) {
+            if (callback != null) {
+                callback.onResult(false, Collections.emptyList(), "当前环境不支持应用内申请作用域");
+            }
+        }
     }
 
     private static volatile Reader sReader;
     private static volatile UiStore sUiStore;
+    private static final CopyOnWriteArraySet<UiStateListener> sUiStateListeners = new CopyOnWriteArraySet<>();
 
     private FeatureConfig() {
     }
@@ -100,6 +128,55 @@ public final class FeatureConfig {
 
     public static void setUiStore(UiStore store) {
         sUiStore = store;
+        notifyUiStateChanged();
+    }
+
+    public static void addUiStateListener(UiStateListener listener) {
+        if (listener != null) {
+            sUiStateListeners.add(listener);
+        }
+    }
+
+    public static void removeUiStateListener(UiStateListener listener) {
+        if (listener != null) {
+            sUiStateListeners.remove(listener);
+        }
+    }
+
+    public static void notifyUiStateChanged() {
+        for (UiStateListener listener : sUiStateListeners) {
+            try {
+                listener.onUiStoreStateChanged();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public static String getRequiredScopeForFeature(String key) {
+        if (key == null) return null;
+        switch (key) {
+            case KEY_FIX_LOCK_PASSWORD:
+            case KEY_FIX_TRANSITION_READY:
+            case KEY_FIX_SUBSCREEN_SUPPORT:
+            case KEY_FIX_FOREGROUND_COMPAT:
+                return BridgeProtocol.MIRROR_PACKAGE;
+            case KEY_FIX_SYSTEM_SERVER_TASK:
+                return "android";
+            case KEY_FIX_MILINK_DELETE_DEVICE:
+            case KEY_INJECT_MILINK_SETTINGS:
+            case KEY_UNLOCK_PAD_NATIVE_NOTIFY:
+            case KEY_NATIVE_NOTIFY_BIDIRECTIONAL:
+            case KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN:
+            case KEY_NATIVE_NOTIFY_ALL_APPS:
+                return BridgeProtocol.MILINK_PACKAGE;
+            case KEY_BYPASS_VA_LOCKSCREEN:
+            case KEY_FORWARD_FOCUS_ISLAND:
+                return BridgeProtocol.VOICEASSIST_PACKAGE;
+            case KEY_FOCUS_SYSTEMUI_ENHANCED:
+                return BridgeProtocol.SYSTEMUI_PACKAGE;
+            default:
+                return null;
+        }
     }
 
     public static boolean uiGetBoolean(Context context, String key, boolean defaultValue) {
@@ -146,5 +223,43 @@ public final class FeatureConfig {
     public static String getUiFrameworkSummary() {
         UiStore s = sUiStore;
         return s != null ? s.getFrameworkSummary() : "";
+    }
+
+    public static boolean supportsUiScopeManagement() {
+        UiStore s = sUiStore;
+        if (s == null) return false;
+        try {
+            return s.supportsScopeManagement();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static Set<String> getUiGrantedScopes() {
+        UiStore s = sUiStore;
+        if (s == null) return Collections.emptySet();
+        try {
+            Set<String> scopes = s.getGrantedScopes();
+            return scopes != null ? scopes : Collections.emptySet();
+        } catch (Throwable ignored) {
+            return Collections.emptySet();
+        }
+    }
+
+    public static void requestUiScope(List<String> packages, ScopeRequestCallback callback) {
+        UiStore s = sUiStore;
+        if (s == null) {
+            if (callback != null) {
+                callback.onResult(false, Collections.emptyList(), "模块服务未初始化");
+            }
+            return;
+        }
+        try {
+            s.requestScope(packages, callback);
+        } catch (Throwable t) {
+            if (callback != null) {
+                callback.onResult(false, Collections.emptyList(), t.getMessage());
+            }
+        }
     }
 }

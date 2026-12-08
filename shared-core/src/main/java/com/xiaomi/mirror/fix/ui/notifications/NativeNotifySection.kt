@@ -31,6 +31,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun LazyListScope.nativeNotifyCoreItems(
     isTablet: Boolean,
     nativeNotifyState: NativeNotifyState,
+    milinkScopeMissing: Boolean,
     legacyNotifySwitch: ConnectivitySwitchState?,
     unlockPadNativeNotify: Boolean,
     nativeBypassLockScreen: Boolean,
@@ -41,6 +42,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     onToggleNativeAllApps: (Boolean) -> Unit,
     onToggleNativeBidirectional: (Boolean) -> Unit,
     onToggleLegacyShareNotification: (Boolean) -> Unit,
+    onRequestMilinkScope: () -> Unit,
     onOpenNativeNotificationSettings: () -> Unit
 ) {
     item(key = "native_core_title") { SmallTitle(text = "小米原生通知", modifier = Modifier.animateItem()) }
@@ -58,13 +60,20 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                     append("互联${if (nativeNotifyState.connectionServiceEnabled) "已开" else "已关"} · ")
                     append("隐私${if (nativeNotifyState.privacyEnabled) "已开" else "未开"}")
                 }
+            } else if (milinkScopeMissing) {
+                "未在 LSPosed 勾选设备互联 (com.milink.service)，点击向 LSPosed 申请作用域"
             } else {
                 nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 并重启"
             }
 
             BasicComponent(
-                title = if (nativeNotifyState.alive) "原生通知通道已就绪" else "原生通知通道未连接",
-                summary = nativeBridgeSummary
+                title = when {
+                    nativeNotifyState.alive -> "原生通知通道已就绪"
+                    milinkScopeMissing -> "原生通知通道未连接 · 未勾选作用域"
+                    else -> "原生通知通道未连接"
+                },
+                summary = nativeBridgeSummary,
+                onClick = if (milinkScopeMissing && !nativeNotifyState.alive) onRequestMilinkScope else null
             )
 
             if (isTablet) {

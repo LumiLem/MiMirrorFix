@@ -72,6 +72,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
     isTabletView: Boolean,
     solutionMode: NotificationSolutionMode,
     vaStatus: VoiceAssistStatus,
+    vaScopeMissing: Boolean,
     rules: List<ForwardRuleInfo>,
     bypassLockScreen: Boolean,
     syncFocusIsland: Boolean,
@@ -81,6 +82,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
     onToggleBypassLockScreen: (Boolean) -> Unit,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
+    onRequestVaScope: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit
 ) {
@@ -99,8 +101,17 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     .padding(horizontal = 12.dp)
             ) {
                 BasicComponent(
-                    title = if (vaStatus.alive) "超级小爱已连接" else "超级小爱未连接",
-                    summary = "转发规则通常在手机端设置，平板保持连接即可还原超级岛样式"
+                    title = when {
+                        vaStatus.alive -> "超级小爱已连接"
+                        vaScopeMissing -> "超级小爱未连接 · 未勾选作用域"
+                        else -> "超级小爱未连接"
+                    },
+                    summary = if (vaScopeMissing && !vaStatus.alive) {
+                        "未在 LSPosed 勾选超级小爱，点击向 LSPosed 申请作用域"
+                    } else {
+                        "转发规则通常在手机端设置，平板保持连接即可还原超级岛样式"
+                    },
+                    onClick = if (vaScopeMissing && !vaStatus.alive) onRequestVaScope else null
                 )
                 FocusIslandPreferences(
                     syncFocusIsland = syncFocusIsland,
@@ -141,13 +152,20 @@ internal fun LazyListScope.voiceAssistCoreItems(
                         append("\n本机: ${vaStatus.localDeviceName}")
                     }
                 }
+            } else if (vaScopeMissing) {
+                "未在 LSPosed 勾选超级小爱 (com.miui.voiceassist)，点击向 LSPosed 申请作用域"
             } else {
                 vaStatus.error ?: "请在 LSPosed 勾选超级小爱 (com.miui.voiceassist) 并重启"
             }
 
             BasicComponent(
-                title = if (vaStatus.alive) "超级小爱已连接" else "超级小爱未连接",
-                summary = bridgeSummary
+                title = when {
+                    vaStatus.alive -> "超级小爱已连接"
+                    vaScopeMissing -> "超级小爱未连接 · 未勾选作用域"
+                    else -> "超级小爱未连接"
+                },
+                summary = bridgeSummary,
+                onClick = if (vaScopeMissing && !vaStatus.alive) onRequestVaScope else null
             )
 
             if (vaStatus.alive && !vaStatus.nlsGranted) {
@@ -196,11 +214,13 @@ internal fun LazyListScope.voiceAssistDeviceItems(
     isTabletView: Boolean,
     solutionMode: NotificationSolutionMode,
     vaStatus: VoiceAssistStatus,
+    vaScopeMissing: Boolean,
     remoteDevices: List<RemoteDeviceInfo>,
     rules: List<ForwardRuleInfo>,
     appLabelMap: Map<String, String>,
     deviceMap: Map<String, RemoteDeviceInfo>,
     showTabletVaRulesExpanded: Boolean,
+    onRequestVaScope: () -> Unit,
     onRefresh: () -> Unit,
     onShowManualTargetDialog: () -> Unit,
     onEditDevice: (RemoteDeviceInfo) -> Unit
@@ -242,10 +262,13 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 insideMargin = PaddingValues(16.dp)
             ) {
                 Text(
-                    text = if (!vaStatus.alive) {
-                        "请在 LSPosed 勾选「超级小爱」并重启该应用，然后点击重新检测。"
-                    } else {
-                        "超级小爱设备通道正在初始化，可先唤醒一次超级小爱后点击重新检测，或手动添加设备。"
+                    text = when {
+                        !vaStatus.alive && vaScopeMissing ->
+                            "尚未在 LSPosed 勾选「超级小爱 (com.miui.voiceassist)」，点击下方按钮即可向 LSPosed 发起作用域申请。"
+                        !vaStatus.alive ->
+                            "请在 LSPosed 勾选「超级小爱」并重启该应用，然后点击重新检测。"
+                        else ->
+                            "超级小爱设备通道正在初始化，可先唤醒一次超级小爱后点击重新检测，或手动添加设备。"
                     },
                     fontSize = 14.sp,
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary
@@ -253,8 +276,8 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(
-                        text = "重新检测",
-                        onClick = onRefresh,
+                        text = if (!vaStatus.alive && vaScopeMissing) "申请作用域" else "重新检测",
+                        onClick = if (!vaStatus.alive && vaScopeMissing) onRequestVaScope else onRefresh,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         modifier = Modifier.weight(1f)
                     )

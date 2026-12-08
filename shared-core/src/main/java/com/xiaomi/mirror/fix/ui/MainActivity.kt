@@ -26,6 +26,7 @@ import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -262,18 +263,35 @@ private fun ControlCenterApp(
         )
     }
     var frameworkSummary by remember { mutableStateOf(FeatureConfig.getUiFrameworkSummary()) }
+    var scopeManagementSupported by remember { mutableStateOf(FeatureConfig.supportsUiScopeManagement()) }
+    var grantedScopes by remember { mutableStateOf(FeatureConfig.getUiGrantedScopes()) }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
     val vaInstalled = remember { client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE) }
     val milinkInstalled = remember { client.isPackageInstalled(BridgeProtocol.MILINK_PACKAGE) }
     val mirrorInstalled = remember { client.isPackageInstalled(BridgeProtocol.MIRROR_PACKAGE) }
 
+    fun syncUiStoreState() {
+        frameworkSummary = FeatureConfig.getUiFrameworkSummary()
+        scopeManagementSupported = FeatureConfig.supportsUiScopeManagement()
+        grantedScopes = FeatureConfig.getUiGrantedScopes()
+    }
+
+    DisposableEffect(Unit) {
+        val listener = FeatureConfig.UiStateListener {
+            syncUiStoreState()
+        }
+        FeatureConfig.addUiStateListener(listener)
+        syncUiStoreState()
+        onDispose { FeatureConfig.removeUiStateListener(listener) }
+    }
+
     fun refreshAll() {
         if (isRefreshing) return
         scope.launch {
             isRefreshing = true
             try {
-                frameworkSummary = FeatureConfig.getUiFrameworkSummary()
+                syncUiStoreState()
                 mirrorStatus = client.fetchMirrorStatus()
                 milinkStatus = client.fetchMilinkSnapshot()
                 val fetchedNative = client.fetchNativeNotifyState()
@@ -296,15 +314,10 @@ private fun ControlCenterApp(
                     installedApps = client.loadInstalledApps()
                 }
             } finally {
-                frameworkSummary = FeatureConfig.getUiFrameworkSummary()
+                syncUiStoreState()
                 isRefreshing = false
             }
         }
-    }
-
-    fun toggleFeature(key: String, enabled: Boolean) {
-        FeatureConfig.uiPutBoolean(appContext, key, enabled)
-        featureStates = featureStates + (key to enabled)
     }
 
     fun showStatus(message: String, longDuration: Boolean = false) {
@@ -316,6 +329,69 @@ private fun ControlCenterApp(
                 duration = if (longDuration) SnackbarDuration.Custom(5500L) else SnackbarDuration.Custom(3000L)
             )
         }
+    }
+
+    fun scopeDisplayName(pkg: String): String = when (pkg) {
+        BridgeProtocol.MILINK_PACKAGE -> "设备互联"
+        BridgeProtocol.VOICEASSIST_PACKAGE -> "超级小爱"
+        BridgeProtocol.MIRROR_PACKAGE -> "跨屏协同"
+        BridgeProtocol.SYSTEMUI_PACKAGE -> "系统界面"
+        "android" -> "系统框架"
+        else -> pkg
+    }
+
+    fun requestScopes(packages: List<String>, onApproved: () -> Unit = {}) {
+        val targets = packages.filter { it.isNotBlank() }.distinct()
+        if (targets.isEmpty()) {
+            onApproved()
+            return
+        }
+        if (!scopeManagementSupported) {
+            val names = targets.joinToString("、") { scopeDisplayName(it) }
+            showStatus("请确认已在 LSPosed 中启用模块并勾选「$names」", longDuration = true)
+            return
+        }
+        val missing = targets.filterNot { it in grantedScopes }
+        if (missing.isEmpty()) {
+            onApproved()
+            return
+        }
+        FeatureConfig.requestUiScope(missing) { ok, _, error ->
+            syncUiStoreState()
+            if (ok) {
+                val names = missing.joinToString("、") { scopeDisplayName(it) }
+                showStatus("已授权「$names」作用域，重启对应应用后生效")
+                onApproved()
+            } else {
+                showStatus(error?.ifBlank { null } ?: "未授权所需作用域，操作未生效", longDuration = true)
+            }
+        }
+    }
+
+    fun toggleFeature(key: String, enabled: Boolean, onApplied: () -> Unit = {}) {
+        val requiredPkg = if (enabled) FeatureConfig.getRequiredScopeForFeature(key) else null
+        if (requiredPkg != null && scopeManagementSupported && requiredPkg !in grantedScopes) {
+            requestScopes(listOf(requiredPkg)) {
+                FeatureConfig.uiPutBoolean(appContext, key, true)
+                featureStates = featureStates + (key to true)
+                onApplied()
+            }
+            return
+        }
+        FeatureConfig.uiPutBoolean(appContext, key, enabled)
+        featureStates = featureStates + (key to enabled)
+        if (enabled && requiredPkg != null && !scopeManagementSupported) {
+            val runtimeOffline = when (requiredPkg) {
+                BridgeProtocol.MILINK_PACKAGE -> !milinkStatus.alive
+                BridgeProtocol.VOICEASSIST_PACKAGE -> !vaStatus.alive
+                BridgeProtocol.MIRROR_PACKAGE -> !mirrorStatus.alive
+                else -> false
+            }
+            if (runtimeOffline) {
+                showStatus("已保存开关；请确认已在 LSPosed 勾选「${scopeDisplayName(requiredPkg)}」并重启生效", longDuration = true)
+            }
+        }
+        onApplied()
     }
 
     LaunchedEffect(Unit) {
@@ -461,7 +537,29 @@ private fun ControlCenterApp(
                     rules = forwardRules,
                     installedApps = installedApps,
                     solutionMode = solutionMode,
-                    onChangeSolutionMode = onChangeSolutionMode,
+                    scopeManagementSupported = scopeManagementSupported,
+                    grantedScopes = grantedScopes,
+                    onRequestScope = { pkgs -> requestScopes(pkgs) },
+                    onChangeSolutionMode = { mode ->
+                        onChangeSolutionMode(mode)
+                        if (scopeManagementSupported) {
+                            val needed = when (mode) {
+                                NotificationSolutionMode.NATIVE_ONLY -> listOf(BridgeProtocol.MILINK_PACKAGE)
+                                NotificationSolutionMode.VOICEASSIST_ONLY -> listOf(BridgeProtocol.VOICEASSIST_PACKAGE)
+                                NotificationSolutionMode.BOTH_ALL -> listOf(
+                                    BridgeProtocol.MILINK_PACKAGE,
+                                    BridgeProtocol.VOICEASSIST_PACKAGE
+                                )
+                            }.filter {
+                                (it == BridgeProtocol.MILINK_PACKAGE && milinkInstalled ||
+                                    it == BridgeProtocol.VOICEASSIST_PACKAGE && vaInstalled) &&
+                                    it !in grantedScopes
+                            }
+                            if (needed.isNotEmpty()) {
+                                requestScopes(needed)
+                            }
+                        }
+                    },
                     bypassLockScreen = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
                     onToggleBypassLockScreen = { enabled ->
@@ -480,9 +578,10 @@ private fun ControlCenterApp(
                     unlockPadNativeNotify = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY),
                     onToggleUnlockPadNativeNotify = { enabled ->
-                        toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, enabled)
-                        scope.launch {
-                            nativeNotifyState = client.fetchNativeNotifyState()
+                        toggleFeature(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY, enabled) {
+                            scope.launch {
+                                nativeNotifyState = client.fetchNativeNotifyState()
+                            }
                         }
                     },
                     nativeBypassLockScreen = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN]
@@ -498,12 +597,13 @@ private fun ControlCenterApp(
                     nativeBidirectional = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL),
                     onToggleNativeBidirectional = { enabled ->
-                        toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, enabled)
-                        scope.launch {
-                            if (enabled) {
-                                client.callMilinkNotif("start_native_notify_discovery")
+                        toggleFeature(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, enabled) {
+                            scope.launch {
+                                if (enabled) {
+                                    client.callMilinkNotif("start_native_notify_discovery")
+                                }
+                                nativeNotifyState = client.fetchNativeNotifyState()
                             }
-                            nativeNotifyState = client.fetchNativeNotifyState()
                         }
                     },
                     onTogglePadReceiveState = { enabled ->
@@ -689,10 +789,13 @@ private fun ControlCenterApp(
                     milinkStatus = milinkStatus,
                     milinkDeleteEnabled = featureStates[FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE),
+                    scopeManagementSupported = scopeManagementSupported,
+                    grantedScopes = grantedScopes,
                     onToggleMilinkDelete = { enabled ->
                         toggleFeature(FeatureConfig.KEY_FIX_MILINK_DELETE_DEVICE, enabled)
                     },
                     onRefresh = { refreshAll() },
+                    onRequestScope = { pkgs -> requestScopes(pkgs) },
                     onToggleConnectivity = { key, newVal, forceSecure ->
                         scope.launch {
                             val payload = JSONObject()
@@ -829,6 +932,8 @@ private fun ControlCenterApp(
                     launcherVisible = launcherVisible,
                     featureStates = featureStates,
                     frameworkSummary = frameworkSummary,
+                    scopeManagementSupported = scopeManagementSupported,
+                    grantedScopes = grantedScopes,
                     appearance = appearance,
                     onUpdateAppearance = onUpdateAppearance,
                     onToggleFeature = { key, enabled -> toggleFeature(key, enabled) },
@@ -842,6 +947,7 @@ private fun ControlCenterApp(
                     },
                     onSwitchTab = { tab -> selectTab(tab) },
                     onRefreshAll = { refreshAll() },
+                    onRequestScope = { pkgs -> requestScopes(pkgs) },
                     onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
             }

@@ -62,12 +62,15 @@ fun ModuleTab(
     launcherVisible: Boolean,
     featureStates: Map<String, Boolean>,
     frameworkSummary: String,
+    scopeManagementSupported: Boolean,
+    grantedScopes: Set<String>,
     appearance: UiAppearanceConfig,
     onUpdateAppearance: (UiAppearanceConfig) -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
     onToggleLauncherIcon: (Boolean) -> Unit,
     onSwitchTab: (Int) -> Unit,
     onRefreshAll: () -> Unit,
+    onRequestScope: (List<String>) -> Unit,
     onOpenAppDetails: (String) -> Unit
 ) {
     val isDark = LocalAppDarkMode.current
@@ -116,15 +119,37 @@ fun ModuleTab(
 
         if (!isActivated || (solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted)) {
             item(key = "module_alert") {
-                val alertTitle = if (!isActivated) {
-                    "暂未检测到应用连接"
-                } else {
-                    "超级小爱通知权限未开启"
+                val missingCoreScopes = buildList {
+                    if (milinkInstalled && BridgeProtocol.MILINK_PACKAGE !in grantedScopes) {
+                        add(BridgeProtocol.MILINK_PACKAGE to "设备互联")
+                    }
+                    if (solutionMode != NotificationSolutionMode.NATIVE_ONLY &&
+                        vaInstalled && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
+                    ) {
+                        add(BridgeProtocol.VOICEASSIST_PACKAGE to "超级小爱")
+                    }
                 }
-                val alertBody = if (!isActivated) {
-                    "请在 LSPosed 按需勾选下方对应作用域，并点击应用详情「强行停止」重启使其生效。"
-                } else {
-                    "开启超级小爱的通知使用权后，才能实时转发通知。点击前往「跨设备通知」授权。"
+                val canRequestCore = !isActivated && scopeManagementSupported && missingCoreScopes.isNotEmpty()
+                val alertTitle = when {
+                    canRequestCore -> "尚未勾选所需作用域"
+                    !isActivated && scopeManagementSupported -> "作用域已勾选 · 待重启生效"
+                    !isActivated -> "暂未检测到应用连接"
+                    else -> "超级小爱通知权限未开启"
+                }
+                val alertBody = when {
+                    canRequestCore ->
+                        "当前未勾选「${missingCoreScopes.joinToString("、") { it.second }}」作用域，点击向 LSPosed 一键申请。"
+                    !isActivated && scopeManagementSupported ->
+                        "核心作用域已勾选，请在下方作用域列表点击对应应用「强行停止」重启，或点击此处刷新。"
+                    !isActivated ->
+                        "请在 LSPosed 按需勾选下方对应作用域，并点击应用详情「强行停止」重启使其生效。"
+                    else ->
+                        "开启超级小爱的通知使用权后，才能实时转发通知。点击前往「跨设备通知」授权。"
+                }
+                val alertClick: () -> Unit = when {
+                    canRequestCore -> ({ onRequestScope(missingCoreScopes.map { it.first }) })
+                    isActivated -> ({ onSwitchTab(0) })
+                    else -> onRefreshAll
                 }
                 Card(
                     modifier = Modifier
@@ -136,7 +161,7 @@ fun ModuleTab(
                         contentColor = MiuixTheme.colorScheme.onErrorContainer
                     ),
                     pressFeedbackType = PressFeedbackType.Tilt,
-                    onClick = if (isActivated) ({ onSwitchTab(0) }) else onRefreshAll
+                    onClick = alertClick
                 ) {
                     Column(
                         modifier = Modifier
@@ -207,7 +232,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "scopes_title") { SmallTitle(text = "作用域状态（按需勾选，点击应用可重启）", modifier = Modifier.animateItem()) }
+        item(key = "scopes_title") { SmallTitle(text = "作用域状态（按需勾选，点击可申请或重启）", modifier = Modifier.animateItem()) }
 
         item(key = "scopes_card") {
             Card(
@@ -216,45 +241,111 @@ fun ModuleTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
+                val milinkGranted = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE in grantedScopes
+                val milinkMissing = scopeManagementSupported && milinkInstalled && !milinkGranted
                 ArrowPreference(
                     title = "${BridgeProtocol.MILINK_PACKAGE} (设备互联)",
                     summary = when {
                         !milinkInstalled -> "未安装\n负责原生跨设备通知与设备互联管理"
-                        milinkStatus.alive -> "已连接 (PID ${milinkStatus.pid}) · 点击重启\n负责原生跨设备通知与设备互联管理"
+                        milinkMissing -> "未勾选作用域 · 点击向 LSPosed 申请\n负责原生跨设备通知与设备互联管理"
+                        milinkStatus.alive -> "${if (milinkGranted) "已勾选 · " else ""}已连接 (PID ${milinkStatus.pid}) · 点击重启\n负责原生跨设备通知与设备互联管理"
+                        milinkGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责原生跨设备通知与设备互联管理"
                         else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责原生跨设备通知与设备互联管理"
                     },
-                    onClick = { onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE) }
+                    onClick = {
+                        if (milinkMissing) {
+                            onRequestScope(listOf(BridgeProtocol.MILINK_PACKAGE))
+                        } else {
+                            onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE)
+                        }
+                    }
                 )
+
+                val vaGranted = scopeManagementSupported && BridgeProtocol.VOICEASSIST_PACKAGE in grantedScopes
+                val vaMissing = scopeManagementSupported && vaInstalled && !vaGranted
                 ArrowPreference(
                     title = "${BridgeProtocol.VOICEASSIST_PACKAGE} (超级小爱)",
                     summary = when {
                         !vaInstalled -> "未安装\n不影响原生通知与设备互联管理"
-                        vaStatus.alive -> "已连接 (PID ${vaStatus.pid}) · 点击重启\n负责超级小爱转发规则管理与焦点样式同步"
+                        vaMissing -> "未勾选作用域 · 点击向 LSPosed 申请\n负责超级小爱转发规则管理与焦点样式同步"
+                        vaStatus.alive -> "${if (vaGranted) "已勾选 · " else ""}已连接 (PID ${vaStatus.pid}) · 点击重启\n负责超级小爱转发规则管理与焦点样式同步"
+                        vaGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责超级小爱转发规则管理与超级岛样式同步"
                         else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责超级小爱转发规则管理与超级岛样式同步"
                     },
-                    onClick = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
+                    onClick = {
+                        if (vaMissing) {
+                            onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE))
+                        } else {
+                            onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE)
+                        }
+                    }
                 )
+
+                val mirrorGranted = scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE in grantedScopes
+                val mirrorMissing = scopeManagementSupported && mirrorInstalled && !mirrorGranted
                 ArrowPreference(
                     title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
                     summary = when {
                         !mirrorInstalled -> "未安装（非必选）\n仅低版本跨屏修复或平板通知调起镜像时使用"
-                        mirrorStatus.alive -> "已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
+                        mirrorMissing -> "未勾选（按需）· 点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
+                        mirrorStatus.alive -> "${if (mirrorGranted) "已勾选 · " else ""}已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
+                        mirrorGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责低版本跨屏修复，及平板通知点击调起镜像"
                         else -> "非必选 · 按需在 LSPosed 勾选后重启\n用于低版本跨屏修复，或平板原生通知调起镜像"
                     },
-                    onClick = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
+                    onClick = {
+                        if (mirrorMissing) {
+                            onRequestScope(listOf(BridgeProtocol.MIRROR_PACKAGE))
+                        } else {
+                            onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE)
+                        }
+                    }
                 )
-                BasicComponent(
-                    title = "android (系统框架 · 按需勾选)",
-                    summary = "非必选（仅低版本兼容用）\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
-                )
+
+                val androidGranted = scopeManagementSupported && "android" in grantedScopes
+                val androidMissing = scopeManagementSupported && !androidGranted
+                if (androidMissing) {
+                    ArrowPreference(
+                        title = "android (系统框架 · 按需勾选)",
+                        summary = "未勾选（仅低版本兼容用）· 点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行",
+                        onClick = { onRequestScope(listOf("android")) }
+                    )
+                } else {
+                    BasicComponent(
+                        title = "android (系统框架 · 按需勾选)",
+                        summary = if (androidGranted) {
+                            "已勾选 · 修改跨屏迁移开关后建议重启系统生效\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                        } else {
+                            "非必选（仅低版本兼容用）\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                        }
+                    )
+                }
+
                 val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
                     ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
-                BasicComponent(
+                val systemUiGranted = scopeManagementSupported && BridgeProtocol.SYSTEMUI_PACKAGE in grantedScopes
+                val systemUiMissing = scopeManagementSupported && !systemUiGranted
+                ArrowPreference(
                     title = "${BridgeProtocol.SYSTEMUI_PACKAGE} (系统界面 · 可选增强)",
-                    summary = if (systemUiEnhanced) {
-                        "已开启增强模式\n请在 LSPosed 勾选并重启系统界面，以还原焦点右侧图标"
-                    } else {
-                        "默认无需勾选（可选增强）\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                    summary = when {
+                        systemUiMissing && systemUiEnhanced ->
+                            "未勾选作用域 · 已开启增强模式，点击向 LSPosed 申请"
+                        systemUiMissing ->
+                            "未勾选（可选增强）· 点击可预先向 LSPosed 申请\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                        systemUiGranted && systemUiEnhanced ->
+                            "已勾选 · 已开启增强模式 · 点击重启系统界面"
+                        systemUiGranted ->
+                            "已勾选 · 默认增强关闭 · 点击可打开系统界面详情"
+                        systemUiEnhanced ->
+                            "已开启增强模式 · 请在 LSPosed 勾选并点击重启系统界面"
+                        else ->
+                            "默认无需勾选（可选增强）\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                    },
+                    onClick = {
+                        if (systemUiMissing) {
+                            onRequestScope(listOf(BridgeProtocol.SYSTEMUI_PACKAGE))
+                        } else {
+                            onOpenAppDetails(BridgeProtocol.SYSTEMUI_PACKAGE)
+                        }
                     }
                 )
             }

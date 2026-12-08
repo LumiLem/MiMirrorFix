@@ -3,8 +3,13 @@ package com.xiaomi.mirror.fix.traditional;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+
+import java.util.Collections;
+import java.util.List;
 
 /**
  * 传统 Xposed API 82 UI 进程配置宿主管家：
@@ -17,6 +22,7 @@ public class TraditionalConfigApp extends Application {
 
     private volatile SharedPreferences activePrefs;
     private volatile boolean worldReadableAvailable;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     public void onCreate() {
@@ -50,6 +56,17 @@ public class TraditionalConfigApp extends Application {
                 return worldReadableAvailable
                         ? "Traditional Xposed API 82 (New XSharedPreferences 已就绪)"
                         : "Traditional Xposed API 82 (未开启世界可读，请在 LSPosed 启用模块后重启本应用)";
+            }
+
+            @Override
+            public void requestScope(List<String> packages, FeatureConfig.ScopeRequestCallback callback) {
+                if (callback != null) {
+                    mainHandler.post(() -> callback.onResult(
+                            false,
+                            Collections.emptyList(),
+                            "传统 Xposed (API 82) 不支持应用内申请作用域，请在 LSPosed 管理器中手动勾选"
+                    ));
+                }
             }
         });
     }

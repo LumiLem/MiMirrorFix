@@ -3,9 +3,17 @@ package com.xiaomi.mirror.fix.libxposed;
 import android.app.Application;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
 
 import io.github.libxposed.service.XposedService;
 import io.github.libxposed.service.XposedServiceHelper;
@@ -21,6 +29,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
 
     private volatile XposedService xposedService;
     private SharedPreferences localPrefs;
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
 
     @Override
     public void onCreate() {
@@ -51,6 +60,21 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
                 return svc.getFrameworkName() + " " + svc.getFrameworkVersion()
                         + " (API " + svc.getApiVersion() + ")";
             }
+
+            @Override
+            public boolean supportsScopeManagement() {
+                return xposedService != null;
+            }
+
+            @Override
+            public Set<String> getGrantedScopes() {
+                return readScopes(xposedService);
+            }
+
+            @Override
+            public void requestScope(List<String> packages, FeatureConfig.ScopeRequestCallback callback) {
+                LibXposedConfigApp.this.requestScope(packages, callback);
+            }
         });
 
         try {
@@ -64,13 +88,89 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
     public void onServiceBind(XposedService service) {
         xposedService = service;
         syncAllToRemote(service);
+        mainHandler.post(FeatureConfig::notifyUiStateChanged);
     }
 
     @Override
     public void onServiceDied(XposedService service) {
         if (xposedService == service) {
             xposedService = null;
+            mainHandler.post(FeatureConfig::notifyUiStateChanged);
         }
+    }
+
+    private Set<String> readScopes(XposedService svc) {
+        if (svc == null) return Collections.emptySet();
+        try {
+            List<String> scope = svc.getScope();
+            if (scope == null || scope.isEmpty()) return Collections.emptySet();
+            return Collections.unmodifiableSet(new LinkedHashSet<>(scope));
+        } catch (Throwable t) {
+            Log.w(TAG, "getScope failed: " + t.getMessage());
+            return Collections.emptySet();
+        }
+    }
+
+    private void requestScope(List<String> packages, FeatureConfig.ScopeRequestCallback callback) {
+        XposedService svc = xposedService;
+        if (svc == null) {
+            postScopeResult(callback, false, Collections.emptyList(), "未绑定 XposedService，请先在 LSPosed 中启用本模块");
+            return;
+        }
+        Set<String> granted = readScopes(svc);
+        List<String> missing = new ArrayList<>();
+        if (packages != null) {
+            for (String raw : packages) {
+                if (raw == null) continue;
+                String pkg = raw.trim();
+                if (!pkg.isEmpty() && !granted.contains(pkg) && !missing.contains(pkg)) {
+                    missing.add(pkg);
+                }
+            }
+        }
+        if (missing.isEmpty()) {
+            postScopeResult(callback, true, new ArrayList<>(granted), null);
+            return;
+        }
+        try {
+            svc.requestScope(missing, new XposedService.OnScopeEventListener() {
+                @Override
+                public void onScopeRequestApproved(List<String> approved) {
+                    List<String> list = new ArrayList<>();
+                    if (approved != null) {
+                        for (String item : approved) {
+                            if (item != null && !item.trim().isEmpty()) {
+                                list.add(item);
+                            }
+                        }
+                    }
+                    syncAllToRemote(svc);
+                    mainHandler.post(FeatureConfig::notifyUiStateChanged);
+                    postScopeResult(callback, true, list, null);
+                }
+
+                @Override
+                public void onScopeRequestFailed(String message) {
+                    String err = (message != null && !message.trim().isEmpty())
+                            ? message
+                            : "LSPosed 作用域申请未通过";
+                    postScopeResult(callback, false, Collections.emptyList(), err);
+                }
+            });
+        } catch (Throwable t) {
+            Log.w(TAG, "requestScope failed: " + t.getMessage());
+            postScopeResult(callback, false, Collections.emptyList(), t.getMessage());
+        }
+    }
+
+    private void postScopeResult(
+            FeatureConfig.ScopeRequestCallback callback,
+            boolean ok,
+            List<String> approved,
+            String error
+    ) {
+        if (callback == null) return;
+        mainHandler.post(() -> callback.onResult(ok, approved, error));
     }
 
     private void syncSingleKey(String key, boolean value) {

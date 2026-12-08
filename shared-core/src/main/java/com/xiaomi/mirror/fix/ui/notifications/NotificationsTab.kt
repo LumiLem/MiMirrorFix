@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
 import com.xiaomi.mirror.fix.ui.InstalledAppInfo
@@ -47,6 +48,9 @@ fun NotificationsTab(
     rules: List<ForwardRuleInfo>,
     installedApps: List<InstalledAppInfo>,
     solutionMode: NotificationSolutionMode,
+    scopeManagementSupported: Boolean,
+    grantedScopes: Set<String>,
+    onRequestScope: (List<String>) -> Unit,
     onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
     bypassLockScreen: Boolean,
     onToggleBypassLockScreen: (Boolean) -> Unit,
@@ -202,10 +206,14 @@ fun NotificationsTab(
         }
     }
 
+    val milinkScopeMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
+    val vaScopeMissing = scopeManagementSupported && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
+
     val renderNativeCore: LazyListScope.() -> Unit = {
         nativeNotifyCoreItems(
             isTablet = isTablet,
             nativeNotifyState = nativeNotifyState,
+            milinkScopeMissing = milinkScopeMissing,
             legacyNotifySwitch = legacyNotifySwitch,
             unlockPadNativeNotify = unlockPadNativeNotify,
             nativeBypassLockScreen = nativeBypassLockScreen,
@@ -216,6 +224,7 @@ fun NotificationsTab(
             onToggleNativeAllApps = onToggleNativeAllApps,
             onToggleNativeBidirectional = onToggleNativeBidirectional,
             onToggleLegacyShareNotification = onToggleLegacyShareNotification,
+            onRequestMilinkScope = { onRequestScope(listOf(BridgeProtocol.MILINK_PACKAGE)) },
             onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
         )
     }
@@ -241,6 +250,7 @@ fun NotificationsTab(
             isTabletView = isTablet,
             solutionMode = solutionMode,
             vaStatus = vaStatus,
+            vaScopeMissing = vaScopeMissing,
             rules = rules,
             bypassLockScreen = bypassLockScreen,
             syncFocusIsland = syncFocusIsland,
@@ -250,6 +260,7 @@ fun NotificationsTab(
             onToggleBypassLockScreen = onToggleBypassLockScreen,
             onToggleSyncFocusIsland = onToggleSyncFocusIsland,
             onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
+            onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onGrantNls = onGrantNls,
             onOpenNlsSettings = onOpenNlsSettings
         )
@@ -260,11 +271,13 @@ fun NotificationsTab(
             isTabletView = isTablet,
             solutionMode = solutionMode,
             vaStatus = vaStatus,
+            vaScopeMissing = vaScopeMissing,
             remoteDevices = remoteDevices,
             rules = rules,
             appLabelMap = appLabelMap,
             deviceMap = deviceMap,
             showTabletVaRulesExpanded = showTabletVaRulesExpanded,
+            onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onRefresh = onRefresh,
             onShowManualTargetDialog = { showManualTargetDialog = true },
             onEditDevice = { editingDevice = it }

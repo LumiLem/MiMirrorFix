@@ -21,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.DeviceListItemRow
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
@@ -51,8 +52,11 @@ fun InterconnectTab(
     outerPadding: PaddingValues,
     milinkStatus: MilinkStatusSnapshot,
     milinkDeleteEnabled: Boolean,
+    scopeManagementSupported: Boolean,
+    grantedScopes: Set<String>,
     onToggleMilinkDelete: (Boolean) -> Unit,
     onRefresh: () -> Unit,
+    onRequestScope: (List<String>) -> Unit,
     onToggleConnectivity: (key: String, newValue: Boolean, forceSecure: Boolean) -> Unit,
     onToggleCast: (key: String, newValue: Boolean) -> Unit,
     onSetDesktopPosition: (position: String) -> Unit,
@@ -83,14 +87,30 @@ fun InterconnectTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
+                val milinkMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
                 BasicComponent(
-                    title = if (milinkStatus.alive) "设备互联已连接" else "设备互联未连接",
-                    summary = if (milinkStatus.alive) {
-                        "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
-                    } else {
-                        milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 后重启该应用"
+                    title = when {
+                        milinkStatus.alive -> "设备互联已连接"
+                        milinkMissing -> "设备互联未连接 · 未勾选作用域"
+                        else -> "设备互联未连接"
                     },
-                    onClick = onRefresh
+                    summary = when {
+                        milinkStatus.alive ->
+                            "运行正常 (PID ${milinkStatus.pid}) · Android API ${milinkStatus.sdkInt}"
+                        milinkMissing ->
+                            "未在 LSPosed 勾选设备互联 (${BridgeProtocol.MILINK_PACKAGE})，点击向 LSPosed 申请作用域"
+                        scopeManagementSupported ->
+                            "作用域已勾选，请强行停止重启「设备互联」或点击此处重试"
+                        else ->
+                            milinkStatus.error ?: "请在 LSPosed 勾选设备互联 (${BridgeProtocol.MILINK_PACKAGE}) 后重启该应用"
+                    },
+                    onClick = {
+                        if (milinkMissing) {
+                            onRequestScope(listOf(BridgeProtocol.MILINK_PACKAGE))
+                        } else {
+                            onRefresh()
+                        }
+                    }
                 )
                 SwitchPreference(
                     title = "受限开关强制生效",
