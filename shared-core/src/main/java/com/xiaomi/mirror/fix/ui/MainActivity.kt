@@ -347,7 +347,7 @@ private fun ControlCenterApp(
         navItems.map { GlassNavigationItem(icon = it.icon, label = it.label) }
     }
 
-    val useGlassRail = metrics.isWideScreen && appearance.barStyle != NavigationBarStyle.CLASSIC
+    val useGlassRail = metrics.isWideScreen && appearance.barStyle == NavigationBarStyle.OS4_GLASS
     val railExpanded = savedRailExpanded ?: metrics.expandRail
     val currentRailExpanded by rememberUpdatedState(railExpanded)
     val glassRailState = rememberGlassNavigationRailState(initialExpanded = railExpanded)

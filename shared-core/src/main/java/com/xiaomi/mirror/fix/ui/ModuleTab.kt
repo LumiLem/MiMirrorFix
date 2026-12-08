@@ -57,6 +57,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
+import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
@@ -75,7 +76,6 @@ import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.ColorPalette
-import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Slider
 import top.yukonga.miuix.kmp.basic.SliderDefaults
@@ -222,6 +222,7 @@ fun ModuleTab(
                 }
                 Card(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp),
                     colors = CardDefaults.defaultColors(
@@ -253,11 +254,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（低版本兼容 · 默认关闭）") }
+        item(key = "core_fixes_title") { SmallTitle(text = "跨屏协同修复（低版本兼容 · 默认关闭）", modifier = Modifier.animateItem()) }
 
         item(key = "core_fixes_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -299,11 +301,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "scopes_title") { SmallTitle(text = "作用域状态（按需勾选，点击应用可重启）") }
+        item(key = "scopes_title") { SmallTitle(text = "作用域状态（按需勾选，点击应用可重启）", modifier = Modifier.animateItem()) }
 
         item(key = "scopes_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -316,7 +319,6 @@ fun ModuleTab(
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "${BridgeProtocol.VOICEASSIST_PACKAGE} (超级小爱)",
                     summary = when {
@@ -326,7 +328,6 @@ fun ModuleTab(
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
                     summary = when {
@@ -336,12 +337,10 @@ fun ModuleTab(
                     },
                     onClick = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 BasicComponent(
                     title = "android (系统框架 · 按需勾选)",
                     summary = "非必选（仅低版本兼容用）\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
                 )
-                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 val systemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
                     ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
                 BasicComponent(
@@ -357,11 +356,12 @@ fun ModuleTab(
     }
 
     val renderAppearanceEntryAndAbout: LazyListScope.() -> Unit = {
-        item(key = "theme_preview_title") { SmallTitle(text = "主题与色彩") }
+        item(key = "theme_preview_title") { SmallTitle(text = "主题与色彩", modifier = Modifier.animateItem()) }
 
         item(key = "theme_preview_row") {
             Row(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 4.dp)
                     .selectableGroup(),
@@ -389,6 +389,7 @@ fun ModuleTab(
         item(key = "theme_mode_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -493,11 +494,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "interface_interaction_title") { SmallTitle(text = "材质与交互") }
+        item(key = "interface_interaction_title") { SmallTitle(text = "材质与交互", modifier = Modifier.animateItem()) }
 
         item(key = "interface_interaction_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -593,11 +595,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "entry_title") { SmallTitle(text = "入口与管理") }
+        item(key = "entry_title") { SmallTitle(text = "入口与管理", modifier = Modifier.animateItem()) }
 
         item(key = "entry_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -622,11 +625,12 @@ fun ModuleTab(
             }
         }
 
-        item(key = "about_title") { SmallTitle(text = "关于") }
+        item(key = "about_title") { SmallTitle(text = "关于", modifier = Modifier.animateItem()) }
 
         item(key = "about_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -863,14 +867,9 @@ private fun ModuleStatusBentoGrid(
     onClickRules: () -> Unit,
     onClickSwitches: () -> Unit
 ) {
-    val bannerBg = when {
-        isActivated && !isDark -> Color(0xFFDFFAE4)
-        isActivated -> Color(0xFF1B3A24)
-        !isDark -> Color(0xFFFFE5E3)
-        else -> Color(0xFF3E1C1A)
-    }
-    val accentColor = if (isActivated) Color(0xFF36D167) else Color(0xFFFF5A52)
-    val titleColor = if (!isDark) Color(0xFF101010) else Color(0xFFF5F5F5)
+    val bannerBg = AppStatusColors.bannerContainer(isActivated = isActivated, isDark = isDark)
+    val accentColor = AppStatusColors.bannerAccent(isActivated = isActivated)
+    val titleColor = MiuixTheme.colorScheme.onSurface
 
     Row(
         modifier = Modifier

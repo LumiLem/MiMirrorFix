@@ -150,10 +150,11 @@ fun NotificationsTab(
     val nativeActiveCount = nativeNotifyState.receiveSubscriptions.count { it.apps.isNotEmpty() }
 
     val renderSolutionCard: LazyListScope.() -> Unit = {
-        item(key = "solution_title") { SmallTitle(text = "方案选择") }
+        item(key = "solution_title") { SmallTitle(text = "方案选择", modifier = Modifier.animateItem()) }
         item(key = "solution_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {

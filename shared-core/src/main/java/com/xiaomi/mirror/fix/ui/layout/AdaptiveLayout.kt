@@ -8,12 +8,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.captionBar
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -53,6 +56,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
+import com.xiaomi.mirror.fix.ui.theme.LocalPlatformDensity
 import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
 import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
@@ -102,7 +106,7 @@ data class WindowMetrics(
 @Composable
 fun rememberWindowMetrics(): WindowMetrics {
     val windowInfo = LocalWindowInfo.current
-    val density = LocalDensity.current
+    val density = LocalPlatformDensity.current ?: LocalDensity.current
     return remember(windowInfo, density) {
         computedStateOf {
             val size = windowInfo.containerSize
@@ -547,6 +551,7 @@ fun AdaptiveTabScaffold(
                 backdrop = backdrop
             )
         },
+        popupHost = {},
         contentWindowInsets = WindowInsets(0)
     ) { innerPadding ->
         val contentPadding = pageContentPadding(
@@ -555,17 +560,37 @@ fun AdaptiveTabScaffold(
             extraTop = 8.dp,
             extraBottom = 18.dp
         )
-        Box(
+        BoxWithConstraints(
             modifier = Modifier
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
         ) {
+            val listContentPadding = remember(contentPadding, maxWidth) {
+                object : PaddingValues {
+                    private fun extraHorizontal(layoutDirection: LayoutDirection): Dp {
+                        val baseStart = contentPadding.calculateStartPadding(layoutDirection)
+                        val baseEnd = contentPadding.calculateEndPadding(layoutDirection)
+                        val availableWidth = (maxWidth - baseStart - baseEnd).coerceAtLeast(0.dp)
+                        return if (availableWidth > 900.dp) (availableWidth - 900.dp) / 2f else 0.dp
+                    }
+
+                    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
+                        contentPadding.calculateLeftPadding(layoutDirection) + extraHorizontal(layoutDirection)
+
+                    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
+                        contentPadding.calculateRightPadding(layoutDirection) + extraHorizontal(layoutDirection)
+
+                    override fun calculateTopPadding(): Dp = contentPadding.calculateTopPadding()
+
+                    override fun calculateBottomPadding(): Dp = contentPadding.calculateBottomPadding()
+                }
+            }
             LazyColumn(
                 state = listState,
                 modifier = Modifier
                     .pageScrollModifiers(topBarScrollBehavior)
                     .imePadding(),
-                contentPadding = contentPadding,
+                contentPadding = listContentPadding,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 overscrollEffect = null,
                 content = content

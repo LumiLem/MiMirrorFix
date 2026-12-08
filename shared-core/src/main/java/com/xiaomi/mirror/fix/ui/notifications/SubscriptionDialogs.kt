@@ -2,6 +2,8 @@ package com.xiaomi.mirror.fix.ui.notifications
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -162,7 +164,8 @@ internal fun RuleEditorDialog(
                         .fillMaxWidth()
                         .weight(1f, fill = false)
                         .overScrollVertical(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    overscrollEffect = null
                 ) {
                     item {
                         Text(
@@ -292,7 +295,7 @@ internal fun RuleEditorDialog(
                                 text = validationError ?: "规则摘要: ${customRuleText.trim().ifBlank { autoPreviewDesc }}",
                                 fontSize = 12.sp,
                                 color = if (validationError != null) {
-                                    MiuixTheme.colorScheme.onErrorContainer
+                                    MiuixTheme.colorScheme.error
                                 } else {
                                     MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                                 }
@@ -419,12 +422,13 @@ private fun RegexRuleField(
             Text(
                 text = "格式有误: $error",
                 fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onErrorContainer
+                color = MiuixTheme.colorScheme.error
             )
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppMultiPickerDialog(
     show: Boolean,
@@ -565,16 +569,17 @@ internal fun AppMultiPickerDialog(
                     onCheckedChange = { includeLocalApps = it }
                 )
             }
-            Row(
+            FlowRow(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TextButton(
                     text = "清空",
                     onClick = { currentSelected = emptySet() },
-                    modifier = Modifier.weight(1f)
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 )
                 TextButton(
                     text = "+常用IM",
@@ -584,7 +589,7 @@ internal fun AppMultiPickerDialog(
                         val imInstalled = PresetAppCatalog.defaultImPackages.keys.filter { it in available }
                         currentSelected = currentSelected + if (imInstalled.isNotEmpty()) imInstalled else PresetAppCatalog.defaultImPackages.keys
                     },
-                    modifier = Modifier.weight(1f)
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 )
                 TextButton(
                     text = "+常用焦点",
@@ -594,14 +599,14 @@ internal fun AppMultiPickerDialog(
                         val islandInstalled = PresetAppCatalog.defaultIslandPackages.keys.filter { it in available }
                         currentSelected = currentSelected + if (islandInstalled.isNotEmpty()) islandInstalled else PresetAppCatalog.defaultIslandPackages.keys
                     },
-                    modifier = Modifier.weight(1f)
+                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 )
                 if (isRemoteMode && onRefreshRemote != null) {
                     TextButton(
                         text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
                         enabled = remoteCatalog?.loading != true,
                         onClick = onRefreshRemote,
-                        modifier = Modifier.weight(1f)
+                        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                     )
                 }
             }
@@ -609,7 +614,8 @@ internal fun AppMultiPickerDialog(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
-                    .overScrollVertical()
+                    .overScrollVertical(),
+                overscrollEffect = null
             ) {
                 items(filtered, key = { it.packageName }) { app ->
                     val checked = app.packageName in currentSelected
@@ -618,6 +624,7 @@ internal fun AppMultiPickerDialog(
                         title = "${app.label}$sysTag",
                         summary = app.packageName,
                         checked = checked,
+                        modifier = Modifier.animateItem(),
                         insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
                         onCheckedChange = { isChecked ->
                             currentSelected = if (isChecked) {
@@ -1034,7 +1041,8 @@ internal fun NativeSendTargetDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
-                        .overScrollVertical()
+                        .overScrollVertical(),
+                    overscrollEffect = null
                 ) {
                     items(activeEntry.apps) { pkg ->
                         val label = appLabelMap[pkg]

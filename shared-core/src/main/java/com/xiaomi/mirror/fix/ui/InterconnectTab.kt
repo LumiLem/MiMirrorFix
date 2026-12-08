@@ -113,10 +113,11 @@ fun InterconnectTab(
         }
 
         grouped.forEach { (category, itemsList) ->
-            item(key = "conn_title_$category") { SmallTitle(text = category) }
+            item(key = "conn_title_$category") { SmallTitle(text = category, modifier = Modifier.animateItem()) }
             item(key = "conn_card_$category") {
                 Card(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
                 ) {
@@ -137,11 +138,12 @@ fun InterconnectTab(
     }
 
     val renderRightCastAndDevices: LazyListScope.() -> Unit = {
-        item(key = "cast_title") { SmallTitle(text = "投屏与妙享桌面") }
+        item(key = "cast_title") { SmallTitle(text = "投屏与妙享桌面", modifier = Modifier.animateItem()) }
 
         item(key = "cast_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -169,33 +171,36 @@ fun InterconnectTab(
             }
         }
 
-        item(key = "desktop_devices_title") { SmallTitle(text = "妙享桌面设备 (${milinkStatus.desktopDevices.size} 台)") }
+        item(key = "desktop_devices_title") { SmallTitle(text = "妙享桌面设备 (${milinkStatus.desktopDevices.size} 台)", modifier = Modifier.animateItem()) }
 
         item(key = "desktop_devices_card") {
             MilinkDeviceSectionCard(
                 feature = "share_launcher",
                 devices = milinkStatus.desktopDevices,
                 emptyText = "暂无设备记录（连接平板或电脑后点击状态卡片可刷新）",
+                modifier = Modifier.animateItem(),
                 onSelectDevice = { dev -> inspectingDevice = "share_launcher" to dev }
             )
         }
 
-        item(key = "unlock_devices_title") { SmallTitle(text = "无感解锁设备 (${milinkStatus.unlockDevices.size} 台)") }
+        item(key = "unlock_devices_title") { SmallTitle(text = "无感解锁设备 (${milinkStatus.unlockDevices.size} 台)", modifier = Modifier.animateItem()) }
 
         item(key = "unlock_devices_card") {
             MilinkDeviceSectionCard(
                 feature = "share_unlock",
                 devices = milinkStatus.unlockDevices,
                 emptyText = "暂无无感解锁设备记录",
+                modifier = Modifier.animateItem(),
                 onSelectDevice = { dev -> inspectingDevice = "share_unlock" to dev }
             )
         }
 
-        item(key = "debug_title") { SmallTitle(text = "开发者诊断") }
+        item(key = "debug_title") { SmallTitle(text = "开发者诊断", modifier = Modifier.animateItem()) }
 
         item(key = "debug_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -288,10 +293,11 @@ private fun MilinkDeviceSectionCard(
     feature: String,
     devices: List<MilinkDeviceEntry>,
     emptyText: String,
+    modifier: Modifier = Modifier,
     onSelectDevice: (MilinkDeviceEntry) -> Unit
 ) {
     Card(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
     ) {

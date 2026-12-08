@@ -43,11 +43,12 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onOpenNativeNotificationSettings: () -> Unit
 ) {
-    item(key = "native_core_title") { SmallTitle(text = "小米原生通知") }
+    item(key = "native_core_title") { SmallTitle(text = "小米原生通知", modifier = Modifier.animateItem()) }
 
     item(key = "native_core_card") {
         Card(
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
@@ -151,11 +152,12 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
     onEditNativeTarget: (Pair<String, String>) -> Unit,
     onEditSendTarget: (NativeSubscriptionEntry) -> Unit
 ) {
-    item(key = "native_receive_title") { SmallTitle(text = "接收其他设备的通知") }
+    item(key = "native_receive_title") { SmallTitle(text = "接收其他设备的通知", modifier = Modifier.animateItem()) }
 
     item(key = "native_receive_card") {
         Card(
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
@@ -259,11 +261,12 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
         }
     }
 
-    item(key = "native_send_title") { SmallTitle(text = "向其他设备发送通知") }
+    item(key = "native_send_title") { SmallTitle(text = "向其他设备发送通知", modifier = Modifier.animateItem()) }
 
     item(key = "native_send_card") {
         Card(
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {

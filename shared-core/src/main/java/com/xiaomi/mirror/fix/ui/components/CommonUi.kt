@@ -87,6 +87,65 @@ internal fun DeviceListItemRow(
     }
 }
 
+internal object AppStatusColors {
+    private val SuccessContainerLight = Color(0xFFDFFAE4)
+    private val SuccessContainerDark = Color(0xFF1B3A24)
+    private val SuccessContentLight = Color(0xFF1A7F37)
+    private val SuccessContentDark = Color(0xFF6FE393)
+    private val SuccessAccent = Color(0xFF36D167)
+
+    private val WarningContainerLight = Color(0xFFFFF1D6)
+    private val WarningContainerDark = Color(0xFF3E2E14)
+    private val WarningContentLight = Color(0xFF9A5B00)
+    private val WarningContentDark = Color(0xFFFFCA6E)
+
+    private val PrimaryBadgeContainerLight = Color(0xFFE5EFFF)
+    private val PrimaryBadgeContainerDark = Color(0xFF1D314F)
+
+    private val BannerDangerContainerLight = Color(0xFFFFE5E3)
+    private val BannerDangerContainerDark = Color(0xFF3E1C1A)
+    private val BannerDangerAccent = Color(0xFFFF5A52)
+
+    @Composable
+    fun bannerContainer(isActivated: Boolean, isDark: Boolean): Color = when {
+        isActivated && !isDark -> SuccessContainerLight
+        isActivated -> SuccessContainerDark
+        !isDark -> BannerDangerContainerLight
+        else -> BannerDangerContainerDark
+    }
+
+    fun bannerAccent(isActivated: Boolean): Color =
+        if (isActivated) SuccessAccent else BannerDangerAccent
+
+    @Composable
+    fun badgeColors(
+        tone: BadgeTone,
+        isDark: Boolean,
+        monetEnabled: Boolean
+    ): Pair<Color, Color> = when (tone) {
+        BadgeTone.SUCCESS -> if (!isDark) {
+            SuccessContainerLight to SuccessContentLight
+        } else {
+            SuccessContainerDark to SuccessContentDark
+        }
+        BadgeTone.PRIMARY -> if (monetEnabled) {
+            MiuixTheme.colorScheme.secondaryContainer to MiuixTheme.colorScheme.primary
+        } else if (!isDark) {
+            PrimaryBadgeContainerLight to MiuixTheme.colorScheme.primary
+        } else {
+            PrimaryBadgeContainerDark to MiuixTheme.colorScheme.primary
+        }
+        BadgeTone.WARNING -> if (!isDark) {
+            WarningContainerLight to WarningContentLight
+        } else {
+            WarningContainerDark to WarningContentDark
+        }
+        BadgeTone.NEUTRAL -> {
+            MiuixTheme.colorScheme.secondaryContainer to MiuixTheme.colorScheme.onSurfaceVariantSummary
+        }
+    }
+}
+
 @Composable
 internal fun StatusBadge(
     text: String,
@@ -94,30 +153,7 @@ internal fun StatusBadge(
 ) {
     val isDark = LocalAppDarkMode.current
     val monetEnabled = LocalAppMonetEnabled.current
-    val (bg, fg) = when (tone) {
-        BadgeTone.SUCCESS -> if (!isDark) {
-            Color(0xFFDFFAE4) to Color(0xFF1A7F37)
-        } else {
-            Color(0xFF1B3A24) to Color(0xFF6FE393)
-        }
-        BadgeTone.PRIMARY -> if (monetEnabled) {
-            MiuixTheme.colorScheme.secondaryContainer to MiuixTheme.colorScheme.primary
-        } else if (!isDark) {
-            Color(0xFFE5EFFF) to MiuixTheme.colorScheme.primary
-        } else {
-            Color(0xFF1D314F) to MiuixTheme.colorScheme.primary
-        }
-        BadgeTone.WARNING -> if (!isDark) {
-            Color(0xFFFFF1D6) to Color(0xFF9A5B00)
-        } else {
-            Color(0xFF3E2E14) to Color(0xFFFFCA6E)
-        }
-        BadgeTone.NEUTRAL -> if (!isDark) {
-            Color(0xFFECEEF1) to MiuixTheme.colorScheme.onSurfaceVariantSummary
-        } else {
-            Color(0xFF2B2E33) to MiuixTheme.colorScheme.onSurfaceVariantSummary
-        }
-    }
+    val (bg, fg) = AppStatusColors.badgeColors(tone = tone, isDark = isDark, monetEnabled = monetEnabled)
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(7.dp))

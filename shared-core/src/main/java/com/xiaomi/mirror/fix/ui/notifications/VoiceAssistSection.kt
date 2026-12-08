@@ -90,10 +90,11 @@ internal fun LazyListScope.voiceAssistCoreItems(
         rules.isEmpty()
 
     if (compactOnTablet) {
-        item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 焦点样式接收") }
+        item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 焦点样式接收", modifier = Modifier.animateItem()) }
         item(key = "va_tablet_compact_card") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -123,11 +124,12 @@ internal fun LazyListScope.voiceAssistCoreItems(
     } else {
         "超级小爱转发"
     }
-    item(key = "va_core_title") { SmallTitle(text = headerTitle) }
+    item(key = "va_core_title") { SmallTitle(text = headerTitle, modifier = Modifier.animateItem()) }
 
     item(key = "va_core_card") {
         Card(
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
@@ -210,16 +212,17 @@ internal fun LazyListScope.voiceAssistDeviceItems(
 
     if (compactOnTablet) {
         if (solutionMode == NotificationSolutionMode.VOICEASSIST_ONLY) {
-            item(key = "va_compact_right_hint") { SmallTitle(text = "使用说明") }
+            item(key = "va_compact_right_hint") { SmallTitle(text = "使用说明", modifier = Modifier.animateItem()) }
             item(key = "va_compact_right_card") {
                 Card(
                     modifier = Modifier
+                        .animateItem()
                         .fillMaxWidth()
                         .padding(horizontal = 12.dp)
                 ) {
                     BasicComponent(
                         title = "平板当前为接收模式",
-                        summary = "请在手机端为本平板配置转发规则；收到焦点通知后，本端会自动按左侧选择的模式还原超级岛样式。"
+                        summary = "请在手机端为本平板配置转发规则；收到焦点通知后，本端会自动按已选模式还原超级岛样式。"
                     )
                 }
             }
@@ -227,12 +230,13 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         return
     }
 
-    item(key = "va_targets_title") { SmallTitle(text = "接收设备（点击配置规则）") }
+    item(key = "va_targets_title") { SmallTitle(text = "接收设备（点击配置规则）", modifier = Modifier.animateItem()) }
 
     if (!vaStatus.alive || (!vaStatus.hasDeviceService && remoteDevices.isEmpty())) {
         item(key = "va_targets_unready") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 insideMargin = PaddingValues(16.dp)
@@ -244,7 +248,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         "超级小爱设备通道正在初始化，可先唤醒一次超级小爱后点击重新检测，或手动添加设备。"
                     },
                     fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -266,6 +270,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         item(key = "va_targets_empty") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 insideMargin = PaddingValues(16.dp)
@@ -273,7 +278,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 Text(
                     text = "暂未发现同一小米账号下的可用设备，请确认两台设备已连接 Wi-Fi 或处于蓝牙可发现范围。",
                     fontSize = 14.sp,
-                    color = MiuixTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                 )
                 Spacer(modifier = Modifier.height(12.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -295,6 +300,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         item(key = "va_targets_list") {
             Card(
                 modifier = Modifier
+                    .animateItem()
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
@@ -341,11 +347,12 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         }
     }
 
-    item(key = "va_rules_title") { SmallTitle(text = "转发规则 (${rules.size})") }
+    item(key = "va_rules_title") { SmallTitle(text = "转发规则 (${rules.size})", modifier = Modifier.animateItem()) }
 
     item(key = "va_rules_card") {
         Card(
             modifier = Modifier
+                .animateItem()
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
