@@ -133,7 +133,6 @@ internal fun UpdateDialogHost(
                     ) {
                         GlassDialogButton(
                             onClick = onDismiss,
-                            role = GlassDialogButtonRole.Default,
                             modifier = Modifier.weight(1f)
                         ) {
                             Text("稍后再说", style = MiuixTheme.textStyles.button)
@@ -159,7 +158,6 @@ internal fun UpdateDialogHost(
                                 onDismiss()
                                 onOpenUrl(info.releasePageUrl)
                             },
-                            role = GlassDialogButtonRole.Default,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text("查看 GitHub Releases 页面", style = MiuixTheme.textStyles.button)
@@ -186,7 +184,6 @@ internal fun UpdateDialogHost(
         ) {
             GlassDialogButton(
                 onClick = onDismiss,
-                role = GlassDialogButtonRole.Default,
                 modifier = Modifier.weight(1f)
             ) {
                 Text("关闭", style = MiuixTheme.textStyles.button)
