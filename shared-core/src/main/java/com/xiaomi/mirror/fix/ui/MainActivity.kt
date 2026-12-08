@@ -4,6 +4,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -71,6 +72,11 @@ import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
 import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
 import com.xiaomi.mirror.fix.ui.theme.normalizeDensityScale
 import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
+import com.xiaomi.mirror.fix.ui.update.AppUpdateChecker
+import com.xiaomi.mirror.fix.ui.update.UpdateChannel
+import com.xiaomi.mirror.fix.ui.update.UpdateCheckResult
+import com.xiaomi.mirror.fix.ui.update.UpdateDialogHost
+import com.xiaomi.mirror.fix.ui.update.UpdateDialogState
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import top.yukonga.miuix.kmp.basic.NavigationItem
@@ -169,6 +175,12 @@ class MainActivity : ComponentActivity() {
             densityScale = normalizeDensityScale(prefs.getFloat("ui_density_scale", DEFAULT_DENSITY_SCALE))
         )
         val isPadDevice = MilinkNotificationHelper.isPadBuild()
+        val localAppVersion = AppUpdateChecker.resolveLocalVersion(applicationContext)
+        val initialUpdateChannel = UpdateChannel.fromKey(
+            prefs.getString("update_channel", null),
+            localAppVersion.isBeta
+        )
+        val initialAutoCheckUpdate = prefs.getBoolean("update_auto_check", true)
         val initialSolutionMode = NotificationSolutionMode.fromKey(
             prefs.getString("notification_solution_mode", null),
             isPadDevice
@@ -178,6 +190,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             var appearance by remember { mutableStateOf(initialAppearance) }
             var solutionMode by remember { mutableStateOf(initialSolutionMode) }
+            var updateChannel by remember { mutableStateOf(initialUpdateChannel) }
+            var autoCheckUpdate by remember { mutableStateOf(initialAutoCheckUpdate) }
             var savedRailExpanded by remember {
                 mutableStateOf(
                     if (prefs.contains("ui_rail_expanded")) {
@@ -236,6 +250,16 @@ class MainActivity : ComponentActivity() {
                         solutionMode = mode
                         prefs.edit().putString("notification_solution_mode", mode.key).apply()
                         syncSolutionModeToConfig(applicationContext, mode)
+                    },
+                    updateChannel = updateChannel,
+                    onChangeUpdateChannel = { channel ->
+                        updateChannel = channel
+                        prefs.edit().putString("update_channel", channel.key).apply()
+                    },
+                    autoCheckUpdate = autoCheckUpdate,
+                    onToggleAutoCheckUpdate = { enabled ->
+                        autoCheckUpdate = enabled
+                        prefs.edit().putBoolean("update_auto_check", enabled).apply()
                     }
                 )
             }
@@ -269,12 +293,17 @@ private fun ControlCenterApp(
     savedRailExpanded: Boolean?,
     onUpdateRailExpanded: (Boolean) -> Unit,
     solutionMode: NotificationSolutionMode,
-    onChangeSolutionMode: (NotificationSolutionMode) -> Unit
+    onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
+    updateChannel: UpdateChannel,
+    onChangeUpdateChannel: (UpdateChannel) -> Unit,
+    autoCheckUpdate: Boolean,
+    onToggleAutoCheckUpdate: (Boolean) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val localContext = LocalContext.current
     val appContext = localContext.applicationContext
     val activity = localContext as? Activity
+    val uiPrefs = remember { appContext.getSharedPreferences("mimirror_ui_prefs", Context.MODE_PRIVATE) }
     val pagerState = rememberPagerState(initialPage = initialTab, pageCount = { 3 })
     val metrics = rememberWindowMetrics()
 
@@ -301,6 +330,10 @@ private fun ControlCenterApp(
     var scopeManagementSupported by remember { mutableStateOf(FeatureConfig.supportsUiScopeManagement()) }
     var serviceBindingPending by remember { mutableStateOf(FeatureConfig.isUiServiceBindingPending()) }
     var grantedScopes by remember { mutableStateOf(FeatureConfig.getUiGrantedScopes()) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var updateStatusSummary by remember { mutableStateOf("检查 GitHub Releases 最新版本（匹配当前架构）") }
+    var updateDialogState by remember { mutableStateOf<UpdateDialogState?>(null) }
+    var latestAvailableUpdate by remember { mutableStateOf<UpdateDialogState.Available?>(null) }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
     val vaInstalled = remember { client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE) }
@@ -366,6 +399,63 @@ private fun ControlCenterApp(
                 withDismissAction = true,
                 duration = if (longDuration) SnackbarDuration.Custom(5500L) else SnackbarDuration.Custom(3000L)
             )
+        }
+    }
+
+    fun openExternalUrl(rawUrl: String) {
+        try {
+            val uri = Uri.parse(rawUrl)
+            val scheme = uri.scheme?.lowercase()
+            if (scheme != "https" && scheme != "http") {
+                showStatus("不支持的链接格式", longDuration = true)
+                return
+            }
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            (activity ?: appContext).startActivity(intent)
+        } catch (t: Throwable) {
+            showStatus("无法打开浏览器: ${t.message ?: "请检查系统浏览器设置"}", longDuration = true)
+        }
+    }
+
+    fun checkForUpdate(manual: Boolean, channelOverride: UpdateChannel = updateChannel) {
+        if (isCheckingUpdate) return
+        if (manual) {
+            latestAvailableUpdate?.let {
+                updateDialogState = it
+                return
+            }
+        }
+        scope.launch {
+            isCheckingUpdate = true
+            try {
+                when (val result = AppUpdateChecker.checkForUpdate(appContext, channelOverride)) {
+                    is UpdateCheckResult.Available -> {
+                        val available = UpdateDialogState.Available(result.currentVersionLabel, result.update)
+                        latestAvailableUpdate = available
+                        updateStatusSummary = "发现新版本 ${result.update.displayVersion} · 点击下载"
+                        updateDialogState = available
+                    }
+                    is UpdateCheckResult.UpToDate -> {
+                        latestAvailableUpdate = null
+                        val latestHint = result.latestCheckedVersion?.let { "（最新 $it）" } ?: ""
+                        updateStatusSummary = "已是最新版本$latestHint"
+                        if (manual) {
+                            showStatus("当前已是最新版本$latestHint")
+                        }
+                    }
+                    is UpdateCheckResult.Error -> {
+                        if (manual) {
+                            updateStatusSummary = "上次检查失败 · 点击重试"
+                            updateDialogState = UpdateDialogState.Error(result.message)
+                        }
+                    }
+                }
+                uiPrefs.edit().putLong("update_last_auto_check_ms", System.currentTimeMillis()).apply()
+            } finally {
+                isCheckingUpdate = false
+            }
         }
     }
 
@@ -447,6 +537,12 @@ private fun ControlCenterApp(
 
     LaunchedEffect(Unit) {
         refreshAll()
+        if (autoCheckUpdate) {
+            val lastCheckMs = uiPrefs.getLong("update_last_auto_check_ms", 0L)
+            if (System.currentTimeMillis() - lastCheckMs >= 12L * 60L * 60L * 1000L) {
+                checkForUpdate(manual = false)
+            }
+        }
     }
     LaunchedEffect(resumeTick) {
         if (resumeTick > 0) {
@@ -1039,7 +1135,25 @@ private fun ControlCenterApp(
                     scopeManagementSupported = scopeManagementSupported,
                     grantedScopes = grantedScopes,
                     appearance = appearance,
+                    updateChannel = updateChannel,
+                    autoCheckUpdate = autoCheckUpdate,
+                    isCheckingUpdate = isCheckingUpdate,
+                    updateStatusSummary = updateStatusSummary,
                     onUpdateAppearance = onUpdateAppearance,
+                    onChangeUpdateChannel = { newChannel ->
+                        onChangeUpdateChannel(newChannel)
+                        latestAvailableUpdate = null
+                        updateStatusSummary = "已切换为「${newChannel.label}」· 点击检查"
+                        checkForUpdate(manual = true, channelOverride = newChannel)
+                    },
+                    onToggleAutoCheckUpdate = { enabled ->
+                        onToggleAutoCheckUpdate(enabled)
+                    },
+                    onCheckUpdate = {
+                        latestAvailableUpdate = null
+                        checkForUpdate(manual = true)
+                    },
+                    onOpenReleasesPage = { openExternalUrl(AppUpdateChecker.RELEASES_PAGE_URL) },
                     onToggleFeature = { key, enabled -> toggleFeature(key, enabled) },
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
@@ -1167,5 +1281,10 @@ private fun ControlCenterApp(
                 }
             }
         }
+        UpdateDialogHost(
+            state = updateDialogState,
+            onDismiss = { updateDialogState = null },
+            onOpenUrl = { url -> openExternalUrl(url) }
+        )
     }
 }

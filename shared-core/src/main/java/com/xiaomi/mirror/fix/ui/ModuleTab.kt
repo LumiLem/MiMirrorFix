@@ -27,6 +27,7 @@ import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
 import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
 import com.xiaomi.mirror.fix.ui.theme.AppearanceDialogs
@@ -34,6 +35,7 @@ import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
 import com.xiaomi.mirror.fix.ui.theme.appearanceSettingsItems
 import com.xiaomi.mirror.fix.ui.theme.rememberAppearanceDialogsState
+import com.xiaomi.mirror.fix.ui.update.UpdateChannel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -68,7 +70,15 @@ fun ModuleTab(
     scopeManagementSupported: Boolean,
     grantedScopes: Set<String>,
     appearance: UiAppearanceConfig,
+    updateChannel: UpdateChannel,
+    autoCheckUpdate: Boolean,
+    isCheckingUpdate: Boolean,
+    updateStatusSummary: String,
     onUpdateAppearance: (UiAppearanceConfig) -> Unit,
+    onChangeUpdateChannel: (UpdateChannel) -> Unit,
+    onToggleAutoCheckUpdate: (Boolean) -> Unit,
+    onCheckUpdate: () -> Unit,
+    onOpenReleasesPage: () -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
     onToggleLauncherIcon: (Boolean) -> Unit,
     onSwitchTab: (Int) -> Unit,
@@ -451,6 +461,36 @@ fun ModuleTab(
                         }
                         append("包名: $modulePackageName")
                     }
+                )
+                ArrowPreference(
+                    title = "检查更新",
+                    summary = if (isCheckingUpdate) {
+                        "正在连接 GitHub Releases 检查更新..."
+                    } else {
+                        updateStatusSummary
+                    },
+                    enabled = !isCheckingUpdate,
+                    onClick = onCheckUpdate
+                )
+                AdaptiveDropdownPreference(
+                    title = "更新通道",
+                    summary = updateChannel.summary,
+                    items = remember { UpdateChannel.entries.map { it.label } },
+                    selectedIndex = UpdateChannel.entries.indexOf(updateChannel).coerceAtLeast(0),
+                    onSelectedIndexChange = { idx ->
+                        UpdateChannel.entries.getOrNull(idx)?.let(onChangeUpdateChannel)
+                    }
+                )
+                SwitchPreference(
+                    title = "启动时自动检查更新",
+                    summary = "仅在打开设置界面时按需检查一次（12 小时冷却），绝不在系统进程联网",
+                    checked = autoCheckUpdate,
+                    onCheckedChange = onToggleAutoCheckUpdate
+                )
+                ArrowPreference(
+                    title = "GitHub 开源仓库 (Releases)",
+                    summary = "github.com/LumiLem/MiMirrorFix",
+                    onClick = onOpenReleasesPage
                 )
             }
         }
