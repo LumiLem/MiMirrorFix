@@ -36,7 +36,7 @@ jobs:
 
     steps:
       - name: Checkout Repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
 
@@ -65,6 +65,17 @@ jobs:
             else
               VERSION_SUFFIX=""
               IS_PRERELEASE="false"
+              PREV_TAG="$(git describe --tags --match 'v*' --abbrev=0 "${GITHUB_REF_NAME}^" 2>/dev/null || true)"
+              if [[ -n "${PREV_TAG}" ]]; then
+                PREV_CODE="$(git show "${PREV_TAG}:gradle.properties" 2>/dev/null | grep -E '^VERSION_CODE=' | head -n1 | cut -d'=' -f2- | tr -d '[:space:]' || true)"
+                if [[ -z "${PREV_CODE}" ]]; then
+                  PREV_CODE="$(git show "${PREV_TAG}:module-libxposed/build.gradle" 2>/dev/null | grep -E 'versionCode[[:space:]]+[0-9]+' | head -n1 | grep -oE '[0-9]+' || true)"
+                fi
+                if [[ "${PREV_CODE}" =~ ^[0-9]+$ && "${PROP_VERSION_CODE}" -le "${PREV_CODE}" ]]; then
+                  echo "::error::正式版 Tag ${GITHUB_REF_NAME} 的 VERSION_CODE=${PROP_VERSION_CODE} 未大于上一版 ${PREV_TAG} (${PREV_CODE})，请先递增 gradle.properties 中的 VERSION_CODE。"
+                  exit 1
+                fi
+              fi
             fi
           elif [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" && "${{ inputs.release_type }}" == "release" ]]; then
             CHANNEL="release"
@@ -87,13 +98,13 @@ jobs:
           echo "is_prerelease=${IS_PRERELEASE}" >> "$GITHUB_OUTPUT"
 
       - name: Set up JDK 21
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v6
         with:
           java-version: '21'
           distribution: 'temurin'
 
       - name: Setup Gradle 9.9.0 & Cache
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
         with:
           gradle-version: '9.9.0'
 
@@ -121,25 +132,43 @@ jobs:
       - name: Prepare Artifacts & Checksums
         run: |
           LABEL="${{ steps.meta.outputs.label }}"
-          mkdir -p dist
+          mkdir -p dist mapping
           cp module-libxposed/build/outputs/apk/release/*.apk "dist/MiMirrorFix-${LABEL}-libxposed.apk"
           cp module-traditional/build/outputs/apk/release/*.apk "dist/MiMirrorFix-${LABEL}-traditional.apk"
           (cd dist && sha256sum *.apk > SHA256SUMS.txt)
+          cp module-libxposed/build/outputs/mapping/release/mapping.txt "mapping/MiMirrorFix-${LABEL}-libxposed-mapping.txt"
+          cp module-traditional/build/outputs/mapping/release/mapping.txt "mapping/MiMirrorFix-${LABEL}-traditional-mapping.txt"
 
       - name: Upload Beta Artifacts
         if: steps.meta.outputs.channel == 'beta'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MiMirrorFix-${{ steps.meta.outputs.label }}
           path: dist/*
           retention-days: 14
 
+      - name: Upload Beta R8 Mappings
+        if: steps.meta.outputs.channel == 'beta'
+        uses: actions/upload-artifact@v7
+        with:
+          name: MiMirrorFix-${{ steps.meta.outputs.label }}-mapping
+          path: mapping/*
+          retention-days: 14
+
       - name: Upload Release Artifacts
         if: steps.meta.outputs.channel == 'release'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: MiMirrorFix-${{ steps.meta.outputs.label }}
           path: dist/*
+          retention-days: 90
+
+      - name: Upload Release R8 Mappings
+        if: steps.meta.outputs.channel == 'release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: MiMirrorFix-${{ steps.meta.outputs.label }}-mapping
+          path: mapping/*
           retention-days: 90
 
       - name: Generate Beta Changelog
@@ -172,7 +201,7 @@ jobs:
 
       - name: Update Rolling Beta Pre-release
         if: github.event_name == 'push' && steps.meta.outputs.channel == 'beta'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: dev-latest
           name: "测试版最新构建 (${{ steps.meta.outputs.label }})"
@@ -184,7 +213,7 @@ jobs:
 
       - name: Publish Formal Release
         if: steps.meta.outputs.channel == 'release'
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: "小米跨设备通知增强 ${{ steps.meta.outputs.label }}"
           draft: false
