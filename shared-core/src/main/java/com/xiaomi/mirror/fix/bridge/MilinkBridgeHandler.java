@@ -467,10 +467,28 @@ public final class MilinkBridgeHandler {
                 feature,
                 extras
         );
+        boolean success = true;
+        String errorMsg = "";
+        if (res != null) {
+            if (res.containsKey("success")) {
+                success = res.getBoolean("success", true);
+            } else if (res.containsKey("result")) {
+                success = res.getBoolean("result", true);
+            } else if (res.containsKey("code")) {
+                int code = res.getInt("code", 0);
+                if (code != 0) success = false;
+            }
+            if (!success) {
+                errorMsg = res.getString("message", res.getString("error", ""));
+            }
+        }
         JSONObject obj = new JSONObject();
-        obj.put("success", true);
+        obj.put("success", success);
         obj.put("feature", feature);
         obj.put("deviceId", deviceId);
+        if (!errorMsg.isEmpty()) {
+            obj.put("message", errorMsg);
+        }
         if (res != null) {
             obj.put("bundle", res.toString());
         }

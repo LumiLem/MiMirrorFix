@@ -1156,10 +1156,11 @@ private fun ControlCenterApp(
                                 .put("feature", feature)
                                 .put("deviceId", deviceId)
                             val res = client.callMilink("delete_allowed_device", payload)
+                            val ok = res.ok && res.data.optBoolean("success", true)
                             showStatus(
-                                if (res.ok) "已移除设备 $deviceId"
-                                else "移除失败: ${res.error}",
-                                longDuration = !res.ok
+                                if (ok) "已移除设备 $deviceId"
+                                else "移除失败: ${res.data.optString("message", res.error)}",
+                                longDuration = !ok
                             )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
@@ -1170,6 +1171,9 @@ private fun ControlCenterApp(
                             val msg = client.openMilinkSettingsPage(activity, milinkMissing)
                             if (msg != null) showStatus(msg, longDuration = true)
                         }
+                    },
+                    onOpenMilinkAppDetails = {
+                        client.openAppDetailsSettings(BridgeProtocol.MILINK_PACKAGE)
                     }
                 )
 
