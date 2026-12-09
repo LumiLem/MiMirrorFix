@@ -12,9 +12,9 @@ import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.NotificationReminders
 import top.yukonga.miuix.kmp.icon.symbol.PadDevice
 import top.yukonga.miuix.kmp.icon.symbol.Phone
-import top.yukonga.miuix.kmp.icon.symbol.Recent
 import top.yukonga.miuix.kmp.icon.symbol.Refresh as SymbolRefresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Waiting
 import top.yukonga.miuix.kmp.icon.symbol.XiaomiOneFingerLink
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
 import top.yukonga.miuix.kmp.symbol.VariableSymbol
@@ -44,5 +44,5 @@ object AppSymbols {
     val Back: ImageVector get() = vectorOf(MiuixIcons.Symbol.Back)
     val ChevronBackward: ImageVector get() = vectorOf(MiuixIcons.Symbol.ChevronBackward)
     val Refresh: ImageVector get() = vectorOf(MiuixIcons.Symbol.SymbolRefresh)
-    val History: ImageVector get() = vectorOf(MiuixIcons.Symbol.Recent)
+    val History: ImageVector get() = vectorOf(MiuixIcons.Symbol.Waiting)
 }
