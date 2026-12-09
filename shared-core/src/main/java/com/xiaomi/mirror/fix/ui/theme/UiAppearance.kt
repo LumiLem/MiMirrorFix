@@ -27,6 +27,7 @@ const val MIN_DENSITY_SCALE = 0.8f
 const val MAX_DENSITY_SCALE = 1.1f
 const val DEFAULT_DENSITY_SCALE = 1.0f
 const val DEFAULT_CUSTOM_SEED_ARGB = 0xFF3482FFL
+const val KEY_PREDICTIVE_BACK_ENABLED = "ui_predictive_back_enabled"
 
 fun normalizeDensityScale(value: Float): Float =
     if (value.isFinite()) value.coerceIn(MIN_DENSITY_SCALE, MAX_DENSITY_SCALE) else DEFAULT_DENSITY_SCALE
@@ -64,13 +65,26 @@ enum class ThemeAccentPreset(
 }
 
 enum class NavigationBarStyle(val key: String, val label: String, val desc: String) {
-    OS4_GLASS("os4", "HyperOS 4 玻璃胶囊 (默认)", "悬浮玻璃底栏 + 渐进模糊顶栏"),
-    OS3_FLOATING("os3", "HyperOS 3 悬浮胶囊", "悬浮胶囊底栏 + 模糊顶栏"),
-    CLASSIC("classic", "经典底栏", "全宽贴底导航栏");
+    OS4_GLASS("os4", "Glass (OS4 玻璃胶囊)", "悬浮玻璃胶囊底栏 + 渐进模糊顶栏"),
+    ORIGINAL("classic", "Original (普通底栏)", "贴底全宽标准导航栏 + 模糊顶栏"),
+    IOS_LIKE("ios_like", "iOS-like (液态玻璃)", "可拖拽高光液态玻璃悬浮底栏");
 
     companion object {
-        fun fromKey(key: String?): NavigationBarStyle =
-            entries.find { it.key == key } ?: OS4_GLASS
+        fun fromKey(key: String?): NavigationBarStyle = when (key) {
+            "classic", "original" -> ORIGINAL
+            "ios_like", "liquid_glass" -> IOS_LIKE
+            else -> OS4_GLASS
+        }
+    }
+}
+
+enum class NavigationTransitionStyle(val key: String, val label: String, val desc: String) {
+    MIUIX("miuix", "Miuix 默认", "HyperOS 风格侧滑覆盖与渐变遮罩"),
+    AOSP("aosp", "AOSP 原生", "系统级缩放卡片预览与经典滑入动画");
+
+    companion object {
+        fun fromKey(key: String?): NavigationTransitionStyle =
+            entries.find { it.key == key } ?: MIUIX
     }
 }
 
@@ -110,6 +124,7 @@ data class UiAppearanceConfig(
     val scrollEndHapticEnabled: Boolean = true,
     val pageUserScrollEnabled: Boolean = true,
     val predictiveBackEnabled: Boolean = true,
+    val navigationTransitionStyle: NavigationTransitionStyle = NavigationTransitionStyle.MIUIX,
     val swipeDismissEnabled: Boolean = true,
     val pagerInterceptionMode: PagerInterceptionMode = PagerInterceptionMode.CrossAxis,
     val densityScale: Float = DEFAULT_DENSITY_SCALE

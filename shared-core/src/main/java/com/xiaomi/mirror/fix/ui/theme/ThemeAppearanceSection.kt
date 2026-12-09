@@ -1,6 +1,5 @@
 package com.xiaomi.mirror.fix.ui.theme
 
-import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -161,6 +160,8 @@ internal fun LazyListScope.appearanceSettingsItems(
     val selectedPaletteIdx = PaletteStyleOption.entries.indexOf(appearance.paletteStyle).coerceAtLeast(0)
     val barStyleItems = NavigationBarStyle.entries.map { it.label }
     val selectedBarStyleIdx = NavigationBarStyle.entries.indexOf(appearance.barStyle).coerceAtLeast(0)
+    val transitionStyleItems = NavigationTransitionStyle.entries.map { it.label }
+    val selectedTransitionStyleIdx = NavigationTransitionStyle.entries.indexOf(appearance.navigationTransitionStyle).coerceAtLeast(0)
     val gestureItems = GestureModeOptions.map { it.second }
     val selectedGestureIdx = GestureModeOptions.indexOfFirst { it.first == appearance.pagerInterceptionMode }.coerceAtLeast(0)
 
@@ -307,9 +308,21 @@ internal fun LazyListScope.appearanceSettingsItems(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
+            val barStyleTitle = if (isWideScreen) "侧边栏与顶栏风格" else "底栏风格"
+            val barStyleSummary = when {
+                isWideScreen && appearance.barStyle == NavigationBarStyle.OS4_GLASS && appearance.glassEffectsEnabled ->
+                    "宽屏使用 HyperOS 4 玻璃侧边栏 + 渐进模糊顶栏"
+                isWideScreen && appearance.barStyle == NavigationBarStyle.OS4_GLASS ->
+                    "已关闭毛玻璃效果，宽屏已回退为经典侧边栏"
+                isWideScreen ->
+                    "宽屏使用经典左侧边栏；「${appearance.barStyle.label}」底栏仅在窄屏生效"
+                appearance.barStyle == NavigationBarStyle.IOS_LIKE && (!shaderSupported || !appearance.glassEffectsEnabled) ->
+                    "未启用实时毛玻璃或系统不支持着色器，已退回纯色滑动胶囊"
+                else -> appearance.barStyle.desc
+            }
             AdaptiveDropdownPreference(
-                title = "导航栏风格",
-                summary = appearance.barStyle.desc,
+                title = barStyleTitle,
+                summary = barStyleSummary,
                 items = barStyleItems,
                 selectedIndex = selectedBarStyleIdx,
                 onSelectedIndexChange = { idx ->
@@ -434,16 +447,31 @@ internal fun LazyListScope.appearanceSettingsItems(
                 checked = appearance.swipeDismissEnabled,
                 onCheckedChange = { onUpdateAppearance(appearance.copy(swipeDismissEnabled = it)) }
             )
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                SwitchPreference(
-                    title = "预测性返回动画",
-                    summary = if (appearance.predictiveBackEnabled) {
-                        "开启系统边缘侧滑返回预览与跟手动画（切换后重载界面生效）"
-                    } else {
-                        "已关闭系统预测性返回预览（切换后重载界面生效）"
-                    },
-                    checked = appearance.predictiveBackEnabled,
-                    onCheckedChange = { onUpdateAppearance(appearance.copy(predictiveBackEnabled = it)) }
+            SwitchPreference(
+                title = "预测性返回手势",
+                summary = if (appearance.predictiveBackEnabled) {
+                    "启用系统边缘侧滑返回 1:1 实时预览动画"
+                } else {
+                    "已关闭预测性返回实时预览，即时生效无需重启"
+                },
+                checked = appearance.predictiveBackEnabled,
+                onCheckedChange = { onUpdateAppearance(appearance.copy(predictiveBackEnabled = it)) }
+            )
+            AnimatedVisibility(
+                visible = appearance.predictiveBackEnabled,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+            ) {
+                AdaptiveDropdownPreference(
+                    title = "页面过渡风格",
+                    summary = appearance.navigationTransitionStyle.desc,
+                    items = transitionStyleItems,
+                    selectedIndex = selectedTransitionStyleIdx,
+                    onSelectedIndexChange = { idx ->
+                        NavigationTransitionStyle.entries.getOrNull(idx)?.let { style ->
+                            onUpdateAppearance(appearance.copy(navigationTransitionStyle = style))
+                        }
+                    }
                 )
             }
         }

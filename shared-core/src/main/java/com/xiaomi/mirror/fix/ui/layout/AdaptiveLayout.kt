@@ -40,7 +40,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -67,15 +66,13 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
+import com.xiaomi.mirror.fix.ui.components.liquid.IosLiquidGlassNavigationBar
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.LocalPlatformDensity
 import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
 import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
 import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
-import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
-import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
@@ -102,9 +99,6 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassTopAppBar
 import top.yukonga.miuix.kmp.interfaces.ExperimentalScrollBarApi
-import top.yukonga.miuix.kmp.material.EdgeStroke
-import top.yukonga.miuix.kmp.material.EdgeStrokes
-import top.yukonga.miuix.kmp.material.edgeStroke
 import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.overScrollVertical
@@ -409,10 +403,6 @@ fun AdaptiveBottomNavigation(
     val appearance = LocalUiAppearance.current
     val blurActive = appearance.glassEffectsEnabled && backdrop != null && isRuntimeShaderSupported()
     val isDark = isInDarkTheme()
-    val floatingShape = remember { RoundedCornerShape(FloatingToolbarDefaults.CornerRadius) }
-    val floatingStroke: EdgeStroke = remember(isDark) {
-        if (isDark) EdgeStrokes.MiddleDark else EdgeStrokes.MiddleLight
-    }
 
     when (appearance.barStyle) {
         NavigationBarStyle.OS4_GLASS -> {
@@ -434,36 +424,7 @@ fun AdaptiveBottomNavigation(
                 )
             }
         }
-        NavigationBarStyle.OS3_FLOATING -> {
-            val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surfaceContainer
-            FloatingNavigationBar(
-                modifier = if (blurActive && backdrop != null) {
-                    Modifier
-                        .textureBlur(
-                            backdrop = backdrop,
-                            shape = floatingShape,
-                            blurRadius = 25f,
-                            colors = BlurDefaults.blurColors(
-                                blendColors = listOf(BlendColorEntry(color = MiuixTheme.colorScheme.surfaceContainer.copy(alpha = 0.65f)))
-                            )
-                        )
-                        .edgeStroke(shape = floatingShape, stroke = floatingStroke)
-                } else {
-                    Modifier
-                },
-                color = barColor
-            ) {
-                items.forEachIndexed { index, item ->
-                    FloatingNavigationBarItem(
-                        selected = selectedIndex == index,
-                        onClick = { onSelect(index) },
-                        icon = item.icon,
-                        label = item.label
-                    )
-                }
-            }
-        }
-        NavigationBarStyle.CLASSIC -> {
+        NavigationBarStyle.ORIGINAL -> {
             val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
             Box(
                 modifier = Modifier
@@ -499,6 +460,17 @@ fun AdaptiveBottomNavigation(
                     }
                 }
             }
+        }
+        NavigationBarStyle.IOS_LIKE -> {
+            IosLiquidGlassNavigationBar(
+                items = items,
+                selectedIndex = selectedIndex,
+                onItemClick = onSelect,
+                backdrop = if (appearance.glassEffectsEnabled) backdrop else null,
+                isBlurActive = blurActive,
+                isDark = isDark,
+                showLabels = true
+            )
         }
     }
 }

@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.background
@@ -65,16 +66,18 @@ import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
 import com.xiaomi.mirror.fix.ui.layout.isInMultiWindowMode
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
+import com.xiaomi.mirror.fix.ui.navigation.PredictiveNavDisplay
 import com.xiaomi.mirror.fix.ui.notifications.NotificationHistoryScreen
 import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
 import com.xiaomi.mirror.fix.ui.theme.AppearanceSettingsScreen
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_DENSITY_SCALE
+import com.xiaomi.mirror.fix.ui.theme.KEY_PREDICTIVE_BACK_ENABLED
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.MiMirrorFixTheme
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
+import com.xiaomi.mirror.fix.ui.theme.NavigationTransitionStyle
 import com.xiaomi.mirror.fix.ui.theme.PaletteStyleOption
-import com.xiaomi.mirror.fix.ui.theme.PredictiveBackHelper
 import com.xiaomi.mirror.fix.ui.theme.ThemeAccentPreset
 import com.xiaomi.mirror.fix.ui.theme.ThemeBaseMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
@@ -104,11 +107,8 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
 import top.yukonga.miuix.kmp.nav.core.NavBackStack
-import top.yukonga.miuix.kmp.nav.core.NavDisplay
-import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
 import top.yukonga.miuix.kmp.nav.core.NavKey
 import top.yukonga.miuix.kmp.nav.core.navBackStackOf
-import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
 import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -190,7 +190,8 @@ class MainActivity : ComponentActivity() {
             squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true),
             scrollEndHapticEnabled = prefs.getBoolean("ui_scroll_end_haptic", true),
             pageUserScrollEnabled = prefs.getBoolean("ui_page_user_scroll", true),
-            predictiveBackEnabled = prefs.getBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, true),
+            predictiveBackEnabled = prefs.getBoolean(KEY_PREDICTIVE_BACK_ENABLED, true),
+            navigationTransitionStyle = NavigationTransitionStyle.fromKey(prefs.getString("ui_nav_transition_style", null)),
             swipeDismissEnabled = prefs.getBoolean("ui_swipe_dismiss_enabled", true),
             pagerInterceptionMode = initialGestureMode,
             densityScale = normalizeDensityScale(prefs.getFloat("ui_density_scale", DEFAULT_DENSITY_SCALE))
@@ -243,7 +244,6 @@ class MainActivity : ComponentActivity() {
                     resumeTick = resumeTick,
                     appearance = appearance,
                     onUpdateAppearance = { updated ->
-                        val prevPredictive = appearance.predictiveBackEnabled
                         val normalized = updated.copy(densityScale = normalizeDensityScale(updated.densityScale))
                         appearance = normalized
                         prefs.edit()
@@ -260,15 +260,12 @@ class MainActivity : ComponentActivity() {
                             .putBoolean("ui_squircle_enabled", normalized.squircleEnabled)
                             .putBoolean("ui_scroll_end_haptic", normalized.scrollEndHapticEnabled)
                             .putBoolean("ui_page_user_scroll", normalized.pageUserScrollEnabled)
-                            .putBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, normalized.predictiveBackEnabled)
+                            .putBoolean(KEY_PREDICTIVE_BACK_ENABLED, normalized.predictiveBackEnabled)
+                            .putString("ui_nav_transition_style", normalized.navigationTransitionStyle.key)
                             .putBoolean("ui_swipe_dismiss_enabled", normalized.swipeDismissEnabled)
                             .putString("ui_pager_gesture_mode", normalized.pagerInterceptionMode.name)
                             .putFloat("ui_density_scale", normalized.densityScale)
                             .apply()
-                        if (normalized.predictiveBackEnabled != prevPredictive) {
-                            PredictiveBackHelper.applyPredictiveBack(applicationContext, normalized.predictiveBackEnabled)
-                            recreate()
-                        }
                     },
                     savedRailExpanded = savedRailExpanded,
                     onUpdateRailExpanded = { expanded ->
@@ -645,11 +642,14 @@ private fun ControlCenterApp(
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backState,
-        isBackEnabled = isPagerBackEnabled,
+        isBackEnabled = appearance.predictiveBackEnabled && isPagerBackEnabled,
         onBackCompleted = {
             scope.launch { pagerState.springAnimateToPage(0) }
         }
     )
+    BackHandler(enabled = !appearance.predictiveBackEnabled && isPagerBackEnabled) {
+        scope.launch { pagerState.springAnimateToPage(0) }
+    }
 
     val navItems = remember {
         listOf(
@@ -662,7 +662,9 @@ private fun ControlCenterApp(
         navItems.map { GlassNavigationItem(icon = it.icon, label = it.label) }
     }
 
-    val useGlassRail = metrics.isWideScreen && appearance.barStyle == NavigationBarStyle.OS4_GLASS
+    val useGlassRail = metrics.isWideScreen &&
+        appearance.glassEffectsEnabled &&
+        appearance.barStyle == NavigationBarStyle.OS4_GLASS
     val railExpanded = savedRailExpanded ?: metrics.expandRail
     val currentRailExpanded by rememberUpdatedState(railExpanded)
     val glassRailState = rememberGlassNavigationRailState(initialExpanded = railExpanded)
@@ -1348,18 +1350,21 @@ private fun ControlCenterApp(
                 NavSwipeDirection.None
             }
 
-            val navCornerRadius = if (isInMultiWindowMode()) 0.dp else rememberNavSystemCornerRadius()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (overlayBackdrop != null) Modifier.layerBackdrop(overlayBackdrop) else Modifier)
             ) {
-                NavDisplay(
+                PredictiveNavDisplay(
                     backStack = backStack,
-                    effects = NavDisplayEffects(cornerClipRadius = navCornerRadius),
+                    predictiveBackEnabled = appearance.predictiveBackEnabled,
+                    transitionStyle = appearance.navigationTransitionStyle,
+                    isWideScreen = metrics.isWideScreen,
+                    isInMultiWindow = isInMultiWindowMode(),
+                    isDark = isInDarkTheme(),
                     onBack = { popRoute() }
                 ) {
-                    entry<AppRoute.Main>(swipeDismiss = swipeDismiss) {
+                    entry<AppRoute.Main>(swipeDismiss = NavSwipeDirection.None) {
                         if (metrics.isWideScreen) {
                             Row(modifier = Modifier.fillMaxSize()) {
                                 if (!useGlassRail) {
