@@ -390,6 +390,7 @@ class BridgeClient(private val context: Context) {
         val desktopDeviceList = parseMilinkDeviceList(root.optJSONArray("desktopDeviceList"))
         val unlockRaw = root.optJSONObject("unlockDevices")?.optString("raw", "") ?: ""
         val unlockDeviceList = parseMilinkDeviceList(root.optJSONArray("unlockDeviceList"))
+        val otherFeatureList = parseOtherFeatureDevices(root.optJSONArray("otherFeatureDevices"))
 
         MilinkStatusSnapshot(
             alive = true,
@@ -403,9 +404,27 @@ class BridgeClient(private val context: Context) {
             desktopDevices = desktopDeviceList,
             unlockDevicesRaw = unlockRaw,
             unlockDevices = unlockDeviceList,
+            otherFeatureDevices = otherFeatureList,
             lyraUserSetCrossNotify = root.optInt("lyraUserSetCrossNotify", -1),
             needsRestart = stale
         )
+    }
+
+    private fun parseOtherFeatureDevices(arr: JSONArray?): List<MilinkFeatureDeviceEntry> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = mutableListOf<MilinkFeatureDeviceEntry>()
+        for (i in 0 until arr.length()) {
+            val group = arr.optJSONObject(i) ?: continue
+            val feature = group.optString("feature", "").trim()
+            if (feature.isEmpty()) continue
+            val label = connectivityMeta.find { it.first == feature }?.second
+                ?: milinkFeatureLabel(feature)
+            val devices = parseMilinkDeviceList(group.optJSONArray("devices"))
+            devices.forEach { dev ->
+                list.add(MilinkFeatureDeviceEntry(feature = feature, featureLabel = label, device = dev))
+            }
+        }
+        return list
     }
 
     private fun parseMilinkDeviceList(arr: JSONArray?): List<MilinkDeviceEntry> {

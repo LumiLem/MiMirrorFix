@@ -1123,16 +1123,28 @@ private fun ControlCenterApp(
                     },
                     onToggleFeatureDevice = { feature, deviceId, newEnabled ->
                         scope.launch {
-                            val action = if (feature == "share_unlock") "unlock_action" else "desktop_device_action"
-                            val payload = JSONObject()
-                                .put("op", "set")
-                                .put("device", deviceId)
-                                .put("value", newEnabled.toString())
-                            val res = client.callMilink(action, payload)
+                            val res = when (feature) {
+                                "share_launcher", "share_unlock" -> {
+                                    val action = if (feature == "share_unlock") "unlock_action" else "desktop_device_action"
+                                    val payload = JSONObject()
+                                        .put("op", "set")
+                                        .put("device", deviceId)
+                                        .put("value", newEnabled.toString())
+                                    client.callMilink(action, payload)
+                                }
+                                else -> {
+                                    val payload = JSONObject()
+                                        .put("feature", feature)
+                                        .put("deviceId", deviceId)
+                                        .put("enabled", newEnabled)
+                                    client.callMilink("set_allowed_device_status", payload)
+                                }
+                            }
+                            val ok = res.ok && res.data.optBoolean("success", true)
                             showStatus(
-                                if (res.ok) res.data.optString("raw", if (newEnabled) "已开启设备授权" else "已关闭设备授权")
-                                else "更新设备状态失败: ${res.error}",
-                                longDuration = !res.ok
+                                if (ok) res.data.optString("raw", if (newEnabled) "已开启设备授权" else "已关闭设备授权")
+                                else "更新设备状态失败: ${res.data.optString("message", res.error)}",
+                                longDuration = !ok
                             )
                             milinkStatus = client.fetchMilinkSnapshot()
                         }

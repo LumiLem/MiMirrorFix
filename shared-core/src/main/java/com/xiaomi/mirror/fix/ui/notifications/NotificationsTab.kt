@@ -377,11 +377,24 @@ fun NotificationsTab(
                 }
             )
 
+            val cachedPeerApps = remember(remoteAppCatalogs, mergedRemoteLabels) {
+                val byPkg = linkedMapOf<String, InstalledAppInfo>()
+                remoteAppCatalogs.values.forEach { snap ->
+                    snap.apps.forEach { app -> byPkg.putIfAbsent(app.packageName, app) }
+                }
+                mergedRemoteLabels.forEach { (pkg, label) ->
+                    if (label.isNotBlank() && !byPkg.containsKey(pkg)) {
+                        byPkg[pkg] = InstalledAppInfo(packageName = pkg, label = label, isSystem = false)
+                    }
+                }
+                byPkg.values.toList()
+            }
             IncomingBlockedAppsDialog(
                 show = showIncomingBlockDialog,
                 blockedPackages = vaStatus.blockedIncomingPackages,
                 recentIncomingApps = vaStatus.recentIncomingApps,
                 installedApps = installedApps,
+                peerRemoteApps = cachedPeerApps,
                 onDismiss = { showIncomingBlockDialog = false },
                 onSave = { pkgs ->
                     showIncomingBlockDialog = false

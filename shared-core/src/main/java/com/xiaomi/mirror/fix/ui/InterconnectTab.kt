@@ -246,6 +246,48 @@ fun InterconnectTab(
             )
         }
 
+        if (milinkStatus.otherFeatureDevices.isNotEmpty()) {
+            item(key = "other_feature_devices_title") {
+                DeviceListSectionHeader(
+                    title = "其他互联授权设备 (${milinkStatus.otherFeatureDevices.size} 条)",
+                    modifier = Modifier.animateItem(),
+                    onRefresh = onRefresh
+                )
+            }
+
+            item(key = "other_feature_devices_card") {
+                Card(
+                    modifier = Modifier
+                        .animateItem()
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    milinkStatus.otherFeatureDevices.forEachIndexed { index, item ->
+                        val dev = item.device
+                        val badges = listOf(
+                            item.featureLabel to BadgeTone.PRIMARY,
+                            dev.deviceTypeName to BadgeTone.NEUTRAL,
+                            if (dev.enabled) "已开启" to BadgeTone.SUCCESS else "已关闭" to BadgeTone.WARNING
+                        )
+                        val timeDesc = formatDeviceLastUsed(dev.lastUsedTime)
+                        val subtitle = buildString {
+                            append("ID: ${dev.deviceId}")
+                            if (timeDesc.isNotEmpty()) append("\n最近使用: $timeDesc")
+                        }
+                        DeviceListItemRow(
+                            title = dev.deviceName.ifBlank { dev.deviceId },
+                            badges = badges,
+                            subtitle = subtitle,
+                            onClick = { inspectingDevice = item.feature to dev }
+                        )
+                        if (index < milinkStatus.otherFeatureDevices.lastIndex) {
+                            HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                        }
+                    }
+                }
+            }
+        }
+
         item(key = "debug_title") { SmallTitle(text = "高级与调试", modifier = Modifier.animateItem()) }
 
         item(key = "debug_card") {
@@ -421,7 +463,8 @@ private fun FeatureDeviceActionDialog(
 
     val feature = active?.first ?: "share_launcher"
     val device = active?.second
-    val featureLabel = if (feature == "share_unlock") "无感解锁" else "妙享桌面"
+    val featureLabel = milinkFeatureLabel(feature)
+    val supportsLiveQuery = feature == "share_launcher" || feature == "share_unlock"
     var liveQueryResult by remember(device?.deviceId, feature) { mutableStateOf<String?>(null) }
     var confirmDelete by remember(device?.deviceId, feature) { mutableStateOf(false) }
 
@@ -470,18 +513,26 @@ private fun FeatureDeviceActionDialog(
                             style = MiuixTheme.textStyles.button
                         )
                     }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        GlassDialogButton(
-                            onClick = { onQuery(feature, device.deviceId) { result -> liveQueryResult = result } },
-                            modifier = Modifier.weight(1f)
-                        ) { Text("实时查询", style = MiuixTheme.textStyles.button) }
+                    if (supportsLiveQuery) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            GlassDialogButton(
+                                onClick = { onQuery(feature, device.deviceId) { result -> liveQueryResult = result } },
+                                modifier = Modifier.weight(1f)
+                            ) { Text("实时查询", style = MiuixTheme.textStyles.button) }
+                            GlassDialogButton(
+                                onClick = { confirmDelete = true },
+                                role = GlassDialogButtonRole.Destructive,
+                                modifier = Modifier.weight(1f)
+                            ) { Text("删除设备", style = MiuixTheme.textStyles.button) }
+                        }
+                    } else {
                         GlassDialogButton(
                             onClick = { confirmDelete = true },
                             role = GlassDialogButtonRole.Destructive,
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.fillMaxWidth()
                         ) { Text("删除设备", style = MiuixTheme.textStyles.button) }
                     }
                     GlassDialogButton(

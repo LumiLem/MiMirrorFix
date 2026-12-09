@@ -457,11 +457,13 @@ internal fun IncomingBlockedAppsDialog(
     blockedPackages: List<String>,
     recentIncomingApps: List<RecentIncomingAppInfo>,
     installedApps: List<InstalledAppInfo>,
+    peerRemoteApps: List<InstalledAppInfo> = emptyList(),
     onDismiss: () -> Unit,
     onSave: (List<String>) -> Unit
 ) {
-    val combinedApps = remember(recentIncomingApps, installedApps) {
-        val labelMap = PresetAppCatalog.buildAppLabelMap(installedApps)
+    val combinedApps = remember(recentIncomingApps, peerRemoteApps, installedApps) {
+        val remoteLabelMap = peerRemoteApps.associate { it.packageName to it.label }
+        val labelMap = PresetAppCatalog.buildAppLabelMap(installedApps, remoteLabelMap)
         val merged = linkedMapOf<String, InstalledAppInfo>()
         recentIncomingApps.forEach { recent ->
             val cleanPkg = recent.packageName.trim()
@@ -472,6 +474,13 @@ internal fun IncomingBlockedAppsDialog(
                     label = "$baseLabel [近期收到]",
                     isSystem = false
                 )
+            }
+        }
+        peerRemoteApps.forEach { peerApp ->
+            val cleanPkg = peerApp.packageName.trim()
+            if (cleanPkg.isNotEmpty() && !merged.containsKey(cleanPkg)) {
+                val baseLabel = peerApp.label.ifBlank { cleanPkg }
+                merged[cleanPkg] = peerApp.copy(label = "$baseLabel [对端设备]")
             }
         }
         PresetAppCatalog.buildFallbackCatalogApps().forEach { preset ->

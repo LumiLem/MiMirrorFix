@@ -33,14 +33,12 @@ public class VoiceAssistHooker {
         hookConstructors(module, cl, VoiceAssistBridgeHandler.CLS_MANAGE_TOOL,
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(module, cl);
+        hookDeviceServiceSync(module, cl);
         hookIncomingNotificationHandlers(module, cl);
         MainModule.runOrObserve(
                 "VoiceAssist.focusIslandSync",
                 FocusIslandSyncHelper::isEnabled,
-                () -> {
-                    hookForwardOnNotificationPosted(module, cl);
-                    hookDeviceServiceFocusSync(module, cl);
-                }
+                () -> hookForwardOnNotificationPosted(module, cl)
         );
     }
 
@@ -219,7 +217,7 @@ public class VoiceAssistHooker {
                         Object[] args = chain.getArgs().toArray();
                         int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(args);
                         if (extraIdx >= 0) {
-                            String updated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(
+                            String updated = VoiceAssistBridgeHandler.enrichOutgoingNotifForward(
                                     (String) args[extraIdx]
                             );
                             if (updated != null) {
@@ -235,7 +233,7 @@ public class VoiceAssistHooker {
         return sendCount;
     }
 
-    private static void hookDeviceServiceFocusSync(XposedModule module, ClassLoader cl) {
+    private static void hookDeviceServiceSync(XposedModule module, ClassLoader cl) {
         VoiceAssistBridgeHandler.setDeviceServiceHookRegistrar(cls -> {
             try {
                 hookDeviceServiceClass(module, cls);

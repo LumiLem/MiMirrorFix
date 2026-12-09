@@ -6,6 +6,8 @@ import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -28,6 +30,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -70,6 +73,7 @@ public final class VoiceAssistBridgeHandler {
     private static final String KEY_BLOCKED_INCOMING_PKGS = "blocked_incoming_pkgs_json";
     private static final String KEY_RECENT_INCOMING_APPS = "recent_incoming_apps_json";
     private static final int MAX_RECENT_INCOMING_APPS = 30;
+    private static final int MAX_LOCAL_LABEL_CACHE = 128;
 
     private static volatile String sCachedNativeDeviceName = "";
     private static final Object sPrefsLock = new Object();
@@ -77,6 +81,7 @@ public final class VoiceAssistBridgeHandler {
     private static final Set<String> sPausedRuleIds = new LinkedHashSet<>();
     private static final Set<String> sBlockedIncomingPackages = new LinkedHashSet<>();
     private static final Map<String, RecentIncomingApp> sRecentIncomingApps = new LinkedHashMap<>();
+    private static final Map<String, String> sLocalAppLabelCache = new LinkedHashMap<>(32, 0.75f, true);
 
     private static final class RecentIncomingApp {
         final String packageName;
@@ -285,6 +290,82 @@ public final class VoiceAssistBridgeHandler {
         }
     }
 
+    private static String resolveLocalPackageLabel(String pkg) {
+        if (pkg == null) return "";
+        String cleanPkg = pkg.trim();
+        if (cleanPkg.isEmpty()) return "";
+        synchronized (sLocalAppLabelCache) {
+            String cached = sLocalAppLabelCache.get(cleanPkg);
+            if (cached != null) return cached;
+        }
+        Context ctx = resolveBestContext();
+        if (ctx == null) return "";
+        String label = "";
+        try {
+            PackageManager pm = ctx.getPackageManager();
+            if (pm != null) {
+                ApplicationInfo ai = pm.getApplicationInfo(cleanPkg, 0);
+                CharSequence cs = pm.getApplicationLabel(ai);
+                if (cs != null) {
+                    String s = cs.toString().trim();
+                    if (!s.isEmpty() && !cleanPkg.equals(s)) {
+                        label = s;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        synchronized (sLocalAppLabelCache) {
+            if (sLocalAppLabelCache.size() >= MAX_LOCAL_LABEL_CACHE) {
+                Iterator<String> it = sLocalAppLabelCache.keySet().iterator();
+                if (it.hasNext()) {
+                    it.next();
+                    it.remove();
+                }
+            }
+            sLocalAppLabelCache.put(cleanPkg, label);
+        }
+        return label;
+    }
+
+    /**
+     * 发送端 Intercept：为 notif.forward 注入超级岛参数（如开启）及来源应用显示名，供接收端友好展示拒收清单。
+     */
+    public static String enrichOutgoingNotifForward(String deviceExtra) {
+        if (deviceExtra == null || !deviceExtra.contains("\"notif.forward\"")) {
+            return null;
+        }
+        String focusUpdated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(deviceExtra);
+        String candidate = focusUpdated != null ? focusUpdated : deviceExtra;
+        try {
+            JSONObject root = new JSONObject(candidate);
+            JSONObject envelope = root.optJSONObject("envelope");
+            if (envelope == null) return focusUpdated;
+            JSONObject params = envelope.optJSONObject("params");
+            if (params == null || !"notif.forward".equals(params.optString("rpccallMethod"))) {
+                return focusUpdated;
+            }
+            JSONObject rpcParams = params.optJSONObject("rpccallParams");
+            if (rpcParams == null) return focusUpdated;
+            JSONObject notifJson = rpcParams.optJSONObject("notification");
+            if (notifJson == null) return focusUpdated;
+
+            String pkg = notifJson.optString("packageName", "").trim();
+            if (!pkg.isEmpty()
+                    && notifJson.optString("mmfAppName", "").isEmpty()
+                    && notifJson.optString("appName", "").isEmpty()) {
+                String label = resolveLocalPackageLabel(pkg);
+                if (!label.isEmpty()) {
+                    notifJson.put("mmfAppName", label);
+                    return root.toString();
+                }
+            }
+            return focusUpdated;
+        } catch (Throwable ignored) {
+            return focusUpdated;
+        }
+    }
+
     public static boolean onIncomingRpcAndCheckBlocked(Object rpcCall) {
         if (rpcCall == null) return false;
         try {
@@ -297,7 +378,10 @@ public final class VoiceAssistBridgeHandler {
 
             String pkg = notifJson.optString("packageName", "").trim();
             if (pkg.isEmpty()) return false;
-            String appName = notifJson.optString("appName", "").trim();
+            String appName = notifJson.optString("mmfAppName", "").trim();
+            if (appName.isEmpty()) {
+                appName = notifJson.optString("appName", "").trim();
+            }
             recordRecentIncomingApp(pkg, appName);
 
             ensurePrefsLoaded(null);

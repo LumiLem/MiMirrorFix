@@ -65,6 +65,15 @@ public final class MilinkBridgeHandler {
             "connect_car"
     };
 
+    private static final String[] OTHER_DEVICE_FEATURES = new String[]{
+            "corp_network",
+            "corp_phone",
+            "share_camera",
+            "share_clipboard",
+            "share_file",
+            "relay_app"
+    };
+
     public static final String CLS_DESKTOP_DEVICE_MGR = "com.milink.service.osbot.handler.MilinkDesktopDeviceManager";
     public static final String CLS_UNLOCK_MGR = "com.milink.service.osbot.handler.MilinkUnlockManager";
 
@@ -109,6 +118,8 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(handleInvokeRaw(context, cl, payload).toString());
                 case "delete_allowed_device":
                     return BridgeProtocol.okBundle(handleDeleteAllowedDevice(context, payload).toString());
+                case "set_allowed_device_status":
+                    return BridgeProtocol.okBundle(handleSetAllowedDeviceStatus(context, payload).toString());
                 case "get_settings_pending_intent":
                     return handleGetSettingsPendingIntent(context);
                 case "get_native_notify_state":
@@ -287,6 +298,18 @@ public final class MilinkBridgeHandler {
             invokeQuiet(unlockMgr, "release");
         }
         root.put("unlockDeviceList", readFeatureDevicesJsonArray(context, cl, "share_unlock"));
+
+        JSONArray otherFeatureDevices = new JSONArray();
+        for (String feature : OTHER_DEVICE_FEATURES) {
+            JSONArray devs = readFeatureDevicesJsonArray(context, cl, feature);
+            if (devs.length() > 0) {
+                JSONObject group = new JSONObject();
+                group.put("feature", feature);
+                group.put("devices", devs);
+                otherFeatureDevices.put(group);
+            }
+        }
+        root.put("otherFeatureDevices", otherFeatureDevices);
 
         return root;
     }
@@ -467,6 +490,26 @@ public final class MilinkBridgeHandler {
                 feature,
                 extras
         );
+        return buildDeviceProviderResult(res, feature, deviceId);
+    }
+
+    private static JSONObject handleSetAllowedDeviceStatus(Context context, JSONObject payload) throws Exception {
+        String deviceId = payload.getString("deviceId");
+        String feature = payload.getString("feature");
+        boolean enabled = payload.optBoolean("enabled", false);
+        Bundle extras = new Bundle();
+        extras.putString("deviceId", deviceId);
+        extras.putInt("status", enabled ? 1 : 0);
+        Bundle res = context.getContentResolver().call(
+                Uri.parse("content://com.milink.settingsprovider/deviceInfo"),
+                "updateDevicestatus",
+                feature,
+                extras
+        );
+        return buildDeviceProviderResult(res, feature, deviceId);
+    }
+
+    private static JSONObject buildDeviceProviderResult(Bundle res, String feature, String deviceId) throws Exception {
         boolean success = true;
         String errorMsg = "";
         if (res != null) {
@@ -601,7 +644,7 @@ public final class MilinkBridgeHandler {
 
         try {
             String raw = Settings.Secure.getString(context.getContentResolver(), featureName);
-            if (raw == null || raw.trim().isEmpty()) {
+            if (raw == null || !raw.trim().startsWith("{")) {
                 return result;
             }
             JSONObject root = new JSONObject(raw);

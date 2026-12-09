@@ -16,7 +16,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -39,6 +42,7 @@ import com.xiaomi.mirror.fix.ui.update.UpdateChannel
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
+import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
@@ -124,6 +128,8 @@ fun ModuleTab(
     val systemServerFixEnabled = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK)
     val isLowVersionCompat = FeatureConfig.isLowVersionCompatSdk()
+    val anyCompatFixEnabled = lowVersionMirrorFixEnabled || systemServerFixEnabled
+    var showCompatFixesExpanded by remember { mutableStateOf(false) }
 
     val renderOverviewFixesAndScopes: LazyListScope.() -> Unit = {
         item(key = "module_bento") {
@@ -249,7 +255,7 @@ fun ModuleTab(
         val coreFixesTitle = if (isLowVersionCompat) {
             "跨屏协同修复（Android ${Build.VERSION.RELEASE} 已默认开启）"
         } else {
-            "跨屏协同修复（低版本兼容 · 默认关闭）"
+            "低版本跨屏协同修复"
         }
         item(key = "core_fixes_title") { SmallTitle(text = coreFixesTitle, modifier = Modifier.animateItem()) }
 
@@ -260,45 +266,58 @@ fun ModuleTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                SwitchPreference(
-                    title = "屏蔽「请先设置锁屏密码」误报",
-                    summary = "关闭误判的锁屏密码提醒弹窗，兼容新版与旧版跨屏协同",
-                    checked = featureStates[FeatureConfig.KEY_FIX_LOCK_PASSWORD]
-                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
-                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_LOCK_PASSWORD, it) }
-                )
-                SwitchPreference(
-                    title = "修复旧版系统连接一直转圈",
-                    summary = "解决旧版系统开启跨屏协同后卡在准备状态无法连接的问题",
-                    checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY]
-                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_TRANSITION_READY),
-                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_TRANSITION_READY, it) }
-                )
-                SwitchPreference(
-                    title = "解除小窗镜像应用限制",
-                    summary = "允许所有应用从小窗直接投屏到电脑或平板继续使用",
-                    checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT]
-                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
-                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
-                )
-                SwitchPreference(
-                    title = "Android 13 前台窗口兼容",
-                    summary = if (FeatureConfig.isAndroid13OrLower()) {
-                        "Android 13 已默认开启，兼容切换跨屏窗口时的字段缺失"
-                    } else {
-                        "兼容旧系统切换跨屏窗口时的字段缺失（Android 14+ 自动跳过）"
-                    },
-                    checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT]
-                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
-                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, it) }
-                )
-                SwitchPreference(
-                    title = "系统跨屏窗口迁移与权限解锁",
-                    summary = "允许应用窗口无缝迁移至跨屏虚拟屏，修改后即时或重启生效",
-                    checked = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
-                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK),
-                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, it) }
-                )
+                if (!isLowVersionCompat && !anyCompatFixEnabled) {
+                    SwitchPreference(
+                        title = "展开低版本兼容修复（Android 13–15）",
+                        summary = "当前系统无需启用，默认全部关闭；如有旧版兼容问题可展开调整",
+                        checked = showCompatFixesExpanded,
+                        onCheckedChange = { showCompatFixesExpanded = it }
+                    )
+                    if (showCompatFixesExpanded) {
+                        HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                    }
+                }
+                if (isLowVersionCompat || anyCompatFixEnabled || showCompatFixesExpanded) {
+                    SwitchPreference(
+                        title = "屏蔽「请先设置锁屏密码」误报",
+                        summary = "关闭误判的锁屏密码提醒弹窗，兼容新版与旧版跨屏协同",
+                        checked = featureStates[FeatureConfig.KEY_FIX_LOCK_PASSWORD]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_LOCK_PASSWORD, it) }
+                    )
+                    SwitchPreference(
+                        title = "修复旧版系统连接一直转圈",
+                        summary = "解决旧版系统开启跨屏协同后卡在准备状态无法连接的问题",
+                        checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_TRANSITION_READY),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_TRANSITION_READY, it) }
+                    )
+                    SwitchPreference(
+                        title = "解除小窗镜像应用限制",
+                        summary = "允许所有应用从小窗直接投屏到电脑或平板继续使用",
+                        checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
+                    )
+                    SwitchPreference(
+                        title = "Android 13 前台窗口兼容",
+                        summary = if (FeatureConfig.isAndroid13OrLower()) {
+                            "Android 13 已默认开启，兼容切换跨屏窗口时的字段缺失"
+                        } else {
+                            "兼容旧系统切换跨屏窗口时的字段缺失（Android 14+ 自动跳过）"
+                        },
+                        checked = featureStates[FeatureConfig.KEY_FIX_FOREGROUND_COMPAT]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT, it) }
+                    )
+                    SwitchPreference(
+                        title = "系统跨屏窗口迁移与权限解锁",
+                        summary = "允许应用窗口无缝迁移至跨屏虚拟屏，修改后即时或重启生效",
+                        checked = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
+                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK),
+                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK, it) }
+                    )
+                }
             }
         }
 

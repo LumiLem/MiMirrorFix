@@ -37,6 +37,25 @@ data class MilinkDeviceEntry(
     val extra: String = ""
 )
 
+data class MilinkFeatureDeviceEntry(
+    val feature: String,
+    val featureLabel: String,
+    val device: MilinkDeviceEntry
+)
+
+fun milinkFeatureLabel(feature: String): String = when (feature) {
+    "share_launcher" -> "妙享桌面"
+    "share_unlock" -> "无感解锁"
+    "corp_network" -> "通信共享"
+    "corp_phone" -> "通话共享"
+    "share_camera" -> "跨设备相机"
+    "share_clipboard" -> "跨设备剪贴板"
+    "share_file" -> "跨设备文件"
+    "relay_app" -> "应用接力"
+    "share_notification" -> "跨设备通知"
+    else -> feature
+}
+
 data class MilinkStatusSnapshot(
     val alive: Boolean = false,
     val pid: Int = 0,
@@ -50,6 +69,7 @@ data class MilinkStatusSnapshot(
     val desktopDevices: List<MilinkDeviceEntry> = emptyList(),
     val unlockDevicesRaw: String = "",
     val unlockDevices: List<MilinkDeviceEntry> = emptyList(),
+    val otherFeatureDevices: List<MilinkFeatureDeviceEntry> = emptyList(),
     val lyraUserSetCrossNotify: Int = -1,
     val needsRestart: Boolean = false
 )

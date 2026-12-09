@@ -83,6 +83,55 @@ internal fun FocusIslandPreferences(
     )
 }
 
+@Composable
+private fun IncomingBlockedAppsPreference(
+    isTabletView: Boolean,
+    vaStatus: VoiceAssistStatus,
+    vaScopeMissing: Boolean,
+    appLabelMap: Map<String, String>,
+    onEditIncomingBlockedApps: () -> Unit,
+    onRequestVaScope: () -> Unit,
+    onOpenVaAppDetails: () -> Unit
+) {
+    val blockedCount = vaStatus.blockedIncomingPackages.size
+    val showEntry = isTabletView ||
+        vaStatus.recentIncomingApps.isNotEmpty() ||
+        blockedCount > 0
+    if (!showEntry) return
+
+    val blockedPreview = PresetAppCatalog.formatAppListShort(
+        vaStatus.blockedIncomingPackages,
+        appLabelMap,
+        limit = 3
+    )
+    val summary = when {
+        !vaStatus.alive && vaScopeMissing ->
+            "需先在 LSPosed 勾选本机「超级小爱」作用域，点击申请"
+        !vaStatus.alive ->
+            "需先在 LSPosed 勾选并重启本机「超级小爱」"
+        vaStatus.needsRestart ->
+            "超级小爱需要重启后才能修改或生效"
+        blockedCount == 0 && isTabletView ->
+            "未屏蔽 · 点击选择不想在本机提醒的手机应用"
+        blockedCount == 0 ->
+            "未屏蔽（仅针对其他设备发给本机的通知，与发送排除规则无关）"
+        isTabletView ->
+            "已屏蔽 $blockedCount 个：$blockedPreview"
+        else ->
+            "仅对其他设备发给本机的通知生效 · 已屏蔽 $blockedCount 个：$blockedPreview"
+    }
+    val clickAction = when {
+        !vaStatus.alive && vaScopeMissing -> onRequestVaScope
+        !vaStatus.alive || vaStatus.needsRestart -> onOpenVaAppDetails
+        else -> onEditIncomingBlockedApps
+    }
+    ArrowPreference(
+        title = "本机拒收的应用",
+        summary = summary,
+        onClick = clickAction
+    )
+}
+
 internal fun LazyListScope.voiceAssistCoreItems(
     isTabletView: Boolean,
     solutionMode: NotificationSolutionMode,
@@ -110,17 +159,6 @@ internal fun LazyListScope.voiceAssistCoreItems(
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
         !showTabletVaRulesExpanded &&
         rules.isEmpty()
-
-    val blockedCount = vaStatus.blockedIncomingPackages.size
-    val blockedSummary = if (blockedCount == 0) {
-        "未屏蔽 · 点击选择不希望在本机弹窗的跨端通知"
-    } else {
-        "已屏蔽 $blockedCount 个：" + PresetAppCatalog.formatAppListShort(
-            vaStatus.blockedIncomingPackages,
-            appLabelMap,
-            limit = 3
-        )
-    }
 
     if (compactOnTablet) {
         item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 焦点样式接收", modifier = Modifier.animateItem()) }
@@ -159,13 +197,15 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                     disabledSummary = "已关闭：按普通通知样式显示"
                 )
-                if (vaStatus.alive) {
-                    ArrowPreference(
-                        title = "本机拒收的应用",
-                        summary = blockedSummary,
-                        onClick = onEditIncomingBlockedApps
-                    )
-                }
+                IncomingBlockedAppsPreference(
+                    isTabletView = true,
+                    vaStatus = vaStatus,
+                    vaScopeMissing = vaScopeMissing,
+                    appLabelMap = appLabelMap,
+                    onEditIncomingBlockedApps = onEditIncomingBlockedApps,
+                    onRequestVaScope = onRequestVaScope,
+                    onOpenVaAppDetails = onOpenVaAppDetails
+                )
                 ArrowPreference(
                     title = "展开平板反向转发设置",
                     summary = "仅需要将平板通知转发回手机时使用",
@@ -267,13 +307,15 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                 disabledSummary = "已关闭：仅验证码等默认类型支持样式同步"
             )
-            if (vaStatus.alive) {
-                ArrowPreference(
-                    title = "本机拒收的应用",
-                    summary = blockedSummary,
-                    onClick = onEditIncomingBlockedApps
-                )
-            }
+            IncomingBlockedAppsPreference(
+                isTabletView = isTabletView,
+                vaStatus = vaStatus,
+                vaScopeMissing = vaScopeMissing,
+                appLabelMap = appLabelMap,
+                onEditIncomingBlockedApps = onEditIncomingBlockedApps,
+                onRequestVaScope = onRequestVaScope,
+                onOpenVaAppDetails = onOpenVaAppDetails
+            )
 
             VoiceAssistSystemNotificationEntry(
                 solutionMode = solutionMode,

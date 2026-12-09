@@ -180,7 +180,7 @@ public class VoiceAssistHook {
                 protected void beforeHookedMethod(MethodHookParam param) {
                     int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(param.args);
                     if (extraIdx >= 0) {
-                        String updated = FocusIslandSyncHelper.injectOutgoingFocusIfPresent(
+                        String updated = VoiceAssistBridgeHandler.enrichOutgoingNotifForward(
                                 (String) param.args[extraIdx]
                         );
                         if (updated != null) {
