@@ -50,7 +50,8 @@ data class MilinkStatusSnapshot(
     val desktopDevices: List<MilinkDeviceEntry> = emptyList(),
     val unlockDevicesRaw: String = "",
     val unlockDevices: List<MilinkDeviceEntry> = emptyList(),
-    val lyraUserSetCrossNotify: Int = -1
+    val lyraUserSetCrossNotify: Int = -1,
+    val needsRestart: Boolean = false
 )
 
 data class VoiceAssistStatus(
@@ -64,14 +65,16 @@ data class VoiceAssistStatus(
     val nlsGranted: Boolean = false,
     val localDeviceId: String = "",
     val localDeviceName: String = "",
-    val error: String? = null
+    val error: String? = null,
+    val needsRestart: Boolean = false
 )
 
 data class MirrorStatus(
     val alive: Boolean = false,
     val pid: Int = 0,
     val sdkInt: Int = 0,
-    val error: String? = null
+    val error: String? = null,
+    val needsRestart: Boolean = false
 )
 
 data class RemoteDeviceInfo(
@@ -85,6 +88,44 @@ data class RemoteDeviceInfo(
     val continuityReachable: Boolean,
     val permissionGranted: Boolean
 )
+
+enum class VoiceAssistDeviceForm {
+    PHONE,
+    PAD,
+    PC_OR_MAC,
+    UNKNOWN
+}
+
+fun resolveVoiceAssistDeviceForm(deviceId: String): VoiceAssistDeviceForm {
+    val norm = deviceId.trim().lowercase()
+    return when {
+        norm.startsWith("v1:0:") || norm.startsWith("phone_") -> VoiceAssistDeviceForm.PHONE
+        norm.startsWith("v1:1:") || norm.startsWith("pad_") -> VoiceAssistDeviceForm.PAD
+        norm.startsWith("v1:3:") || norm.startsWith("mac_") ||
+            norm.startsWith("v1:4:") || norm.startsWith("pc_") -> VoiceAssistDeviceForm.PC_OR_MAC
+        else -> VoiceAssistDeviceForm.UNKNOWN
+    }
+}
+
+/**
+ * 对应 超级小爱 Ldm/n;.isContinuityOnly: 只有双方均为手机时启用 Continuity+MiTalk 云端兜底，
+ * 涉及平板或电脑/Mac 时仅允许近场直连。
+ */
+fun isDualPhoneVoiceAssistPair(
+    localDeviceId: String,
+    isLocalTablet: Boolean,
+    peerDeviceId: String
+): Boolean {
+    val localForm = resolveVoiceAssistDeviceForm(localDeviceId).let { form ->
+        if (form == VoiceAssistDeviceForm.UNKNOWN) {
+            if (isLocalTablet) VoiceAssistDeviceForm.PAD else VoiceAssistDeviceForm.PHONE
+        } else {
+            form
+        }
+    }
+    return localForm == VoiceAssistDeviceForm.PHONE &&
+        resolveVoiceAssistDeviceForm(peerDeviceId) == VoiceAssistDeviceForm.PHONE
+}
 
 data class ConditionModel(
     val field: String,
@@ -590,6 +631,8 @@ data class NativeNotifyDeviceInfo(
     val deviceType: Int,
     val deviceTypeName: String,
     val isOnline: Boolean,
+    val nearbyOnline: Boolean = isOnline,
+    val cloudOnline: Boolean = false,
     val subscribeStatus: Int = 0,
     val source: String = ""
 )

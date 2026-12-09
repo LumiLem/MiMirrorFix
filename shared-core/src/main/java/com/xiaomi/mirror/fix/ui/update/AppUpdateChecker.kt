@@ -20,12 +20,12 @@ enum class UpdateChannel(
     STABLE(
         key = "stable",
         label = "仅正式版",
-        summary = "仅提醒稳定的 v* 正式发布版本"
+        summary = "仅接收稳定发布的正式版更新"
     ),
     BETA(
         key = "beta",
         label = "正式版 + 测试版",
-        summary = "同时检查 dev-latest 测试版更新"
+        summary = "同时接收测试版更新，适合抢先体验"
     );
 
     companion object {
@@ -141,12 +141,12 @@ object AppUpdateChecker {
                 val code = conn.responseCode
                 if (code == 403 || code == 429) {
                     return@withContext UpdateCheckResult.Error(
-                        "GitHub API 访问频率受限 (HTTP $code)，请稍后再试或直接前往 Releases 页面查看。"
+                        "请求过于频繁，请稍后再试或前往发布页下载。"
                     )
                 }
                 if (code != HttpURLConnection.HTTP_OK) {
                     return@withContext UpdateCheckResult.Error(
-                        "检查更新失败 (HTTP $code)，请稍后重试或前往 Releases 页面查看。"
+                        "暂无法获取更新信息（$code），请稍后重试。"
                     )
                 }
                 val body = conn.inputStream.bufferedReader().use { it.readText() }
@@ -156,13 +156,11 @@ object AppUpdateChecker {
                 conn.disconnect()
             }
         } catch (_: SocketTimeoutException) {
-            UpdateCheckResult.Error("连接 GitHub 超时，请检查当前网络环境或直接前往 Releases 页面。")
-        } catch (e: IOException) {
-            UpdateCheckResult.Error(
-                "网络请求失败: ${e.message ?: "无法连接到 GitHub"}"
-            )
-        } catch (t: Throwable) {
-            UpdateCheckResult.Error("解析版本信息失败: ${t.message ?: "未知错误"}")
+            UpdateCheckResult.Error("检查更新超时，请检查网络或代理设置后重试。")
+        } catch (_: IOException) {
+            UpdateCheckResult.Error("网络连接失败，请检查网络设置后重试。")
+        } catch (_: Throwable) {
+            UpdateCheckResult.Error("获取更新信息失败，请稍后重试。")
         }
     }
 

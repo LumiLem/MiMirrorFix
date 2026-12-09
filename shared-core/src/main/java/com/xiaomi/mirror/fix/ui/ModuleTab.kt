@@ -157,7 +157,7 @@ fun ModuleTab(
             }
         }
         val missingFeatureScopes = buildList {
-            if (systemUiEnhanced && BridgeProtocol.SYSTEMUI_PACKAGE !in grantedScopes) {
+            if (isPadDevice && systemUiEnhanced && BridgeProtocol.SYSTEMUI_PACKAGE !in grantedScopes) {
                 add(BridgeProtocol.SYSTEMUI_PACKAGE to "系统界面")
             }
             if (isPadDevice && mirrorInstalled &&
@@ -167,15 +167,27 @@ fun ModuleTab(
                 add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
             }
         }
+        val stalePackages = buildList {
+            if (milinkStatus.alive && milinkStatus.needsRestart) {
+                add(BridgeProtocol.MILINK_PACKAGE to "设备互联")
+            }
+            if (vaStatus.alive && vaStatus.needsRestart) {
+                add(BridgeProtocol.VOICEASSIST_PACKAGE to "超级小爱")
+            }
+            if (mirrorStatus.alive && mirrorStatus.needsRestart) {
+                add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
+            }
+        }
         val needsNlsAlert = solutionMode != NotificationSolutionMode.NATIVE_ONLY && vaStatus.alive && !vaStatus.nlsGranted
         val needsFeatureScopeAlert = isActivated && scopeManagementSupported && missingFeatureScopes.isNotEmpty()
-        if (!isInitializing && (!isActivated || needsNlsAlert || needsFeatureScopeAlert)) {
+        if (!isInitializing && (!isActivated || stalePackages.isNotEmpty() || needsNlsAlert || needsFeatureScopeAlert)) {
             item(key = "module_alert") {
                 val canRequestCore = !isActivated && scopeManagementSupported && missingCoreScopes.isNotEmpty()
                 val alertTitle = when {
                     canRequestCore -> "尚未勾选所需作用域"
                     !isActivated && scopeManagementSupported -> "作用域已勾选 · 待重启生效"
                     !isActivated -> "暂未检测到应用连接"
+                    stalePackages.isNotEmpty() -> "部分应用需要重启生效"
                     needsNlsAlert -> "超级小爱通知权限未开启"
                     else -> "已启用功能缺少对应作用域"
                 }
@@ -186,6 +198,8 @@ fun ModuleTab(
                         "核心作用域已勾选，请在下方作用域列表点击对应应用「强行停止」重启，或点击此处刷新。"
                     !isActivated ->
                         "请在 LSPosed 按需勾选下方对应作用域，并点击应用详情「强行停止」重启使其生效。"
+                    stalePackages.isNotEmpty() ->
+                        "模块刚更新，「${stalePackages.joinToString("、") { it.second }}」仍在运行旧版本，点击前往强行停止重启。"
                     needsNlsAlert ->
                         "开启超级小爱的通知使用权后，才能实时转发通知。点击前往「跨设备通知」授权。"
                     else ->
@@ -194,6 +208,7 @@ fun ModuleTab(
                 val alertClick: () -> Unit = when {
                     canRequestCore -> ({ onRequestScope(missingCoreScopes.map { it.first }) })
                     !isActivated -> onRefreshAll
+                    stalePackages.isNotEmpty() -> ({ onOpenAppDetails(stalePackages.first().first) })
                     needsNlsAlert -> ({ onSwitchTab(0) })
                     else -> ({ onRequestScope(missingFeatureScopes.map { it.first }) })
                 }
@@ -303,6 +318,7 @@ fun ModuleTab(
                     summary = when {
                         !milinkInstalled -> "未安装\n负责原生跨设备通知与设备互联管理"
                         milinkMissing -> "未勾选作用域 · 点击向 LSPosed 申请\n负责原生跨设备通知与设备互联管理"
+                        milinkStatus.alive && milinkStatus.needsRestart -> "模块已更新 · 点击前往重启后生效\n负责原生跨设备通知与设备互联管理"
                         milinkStatus.alive -> "${if (milinkGranted) "已勾选 · " else ""}已连接 (PID ${milinkStatus.pid}) · 点击重启\n负责原生跨设备通知与设备互联管理"
                         milinkGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责原生跨设备通知与设备互联管理"
                         else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责原生跨设备通知与设备互联管理"
@@ -323,6 +339,7 @@ fun ModuleTab(
                     summary = when {
                         !vaInstalled -> "未安装\n不影响原生通知与设备互联管理"
                         vaMissing -> "未勾选作用域 · 点击向 LSPosed 申请\n负责超级小爱转发规则管理与焦点样式同步"
+                        vaStatus.alive && vaStatus.needsRestart -> "模块已更新 · 点击前往重启后生效\n负责超级小爱转发规则管理与焦点样式同步"
                         vaStatus.alive -> "${if (vaGranted) "已勾选 · " else ""}已连接 (PID ${vaStatus.pid}) · 点击重启\n负责超级小爱转发规则管理与焦点样式同步"
                         vaGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责超级小爱转发规则管理与超级岛样式同步"
                         else -> "未连接 · 请在 LSPosed 勾选后点击重启\n负责超级小爱转发规则管理与超级岛样式同步"
@@ -346,6 +363,7 @@ fun ModuleTab(
                         mirrorMissing && padNeedsMirror -> "未勾选 · 平板原生通知调起镜像需要此作用域，点击向 LSPosed 申请\n同时用于低版本跨屏兼容修复"
                         mirrorMissing && lowVersionMirrorFixEnabled -> "未勾选 · 已开启跨屏修复，点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
                         mirrorMissing -> "未勾选（按需）· 点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
+                        mirrorStatus.alive && mirrorStatus.needsRestart -> "模块已更新 · 点击前往重启后生效\n负责低版本跨屏修复，及平板通知点击调起镜像"
                         mirrorStatus.alive -> "${if (mirrorGranted) "已勾选 · " else ""}已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
                         mirrorGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责低版本跨屏修复，及平板通知点击调起镜像"
                         else -> "非必选 · 按需在 LSPosed 勾选后重启\n用于低版本跨屏修复，或平板原生通知调起镜像"
@@ -387,18 +405,18 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "${BridgeProtocol.SYSTEMUI_PACKAGE} (系统界面 · 可选增强)",
                     summary = when {
-                        systemUiMissing && systemUiEnhanced ->
+                        systemUiMissing && systemUiEnhanced && isPadDevice ->
                             "未勾选作用域 · 已开启增强模式，点击向 LSPosed 申请"
                         systemUiMissing ->
-                            "未勾选（可选增强）· 点击可预先向 LSPosed 申请\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                            "未勾选（可选）· 仅接收端开启焦点增强时需要"
                         systemUiGranted && systemUiEnhanced ->
                             "已勾选 · 已开启增强模式 · 点击重启系统界面"
                         systemUiGranted ->
                             "已勾选 · 默认增强关闭 · 点击可打开系统界面详情"
                         systemUiEnhanced ->
-                            "已开启增强模式 · 请在 LSPosed 勾选并点击重启系统界面"
+                            "已开启增强模式 · 请在接收端勾选并重启系统界面"
                         else ->
-                            "默认无需勾选（可选增强）\n仅开启「跨设备通知 > 焦点通知增强模式」时需要勾选"
+                            "默认无需勾选 · 仅接收端开启「焦点通知增强模式」时需要"
                     },
                     onClick = {
                         if (systemUiMissing) {
@@ -465,7 +483,7 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "检查更新",
                     summary = if (isCheckingUpdate) {
-                        "正在连接 GitHub Releases 检查更新..."
+                        "正在检查更新..."
                     } else {
                         updateStatusSummary
                     },
@@ -482,14 +500,14 @@ fun ModuleTab(
                     }
                 )
                 SwitchPreference(
-                    title = "启动时自动检查更新",
-                    summary = "仅在打开设置界面时按需检查一次（12 小时冷却），绝不在系统进程联网",
+                    title = "打开时自动检查更新",
+                    summary = "仅打开应用时检查一次，不会在后台联网",
                     checked = autoCheckUpdate,
                     onCheckedChange = onToggleAutoCheckUpdate
                 )
                 ArrowPreference(
-                    title = "GitHub 开源仓库 (Releases)",
-                    summary = "github.com/LumiLem/MiMirrorFix",
+                    title = "项目发布页",
+                    summary = "前往 GitHub 查看历史版本与说明",
                     onClick = onOpenReleasesPage
                 )
             }

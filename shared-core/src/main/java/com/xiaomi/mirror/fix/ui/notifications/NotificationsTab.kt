@@ -84,7 +84,8 @@ fun NotificationsTab(
         target: RemoteDeviceInfo,
         draft: PresetAppCatalog.RuleDraft
     ) -> Unit,
-    onDeleteRule: (ForwardRuleInfo) -> Unit
+    onDeleteRule: (ForwardRuleInfo) -> Unit,
+    onOpenAppDetails: (String) -> Unit
 ) {
     var editingDevice by remember { mutableStateOf<RemoteDeviceInfo?>(null) }
     var showManualTargetDialog by remember { mutableStateOf(false) }
@@ -126,6 +127,8 @@ fun NotificationsTab(
                     deviceType = sub.deviceType,
                     deviceTypeName = sub.deviceTypeName,
                     isOnline = false,
+                    nearbyOnline = false,
+                    cloudOnline = false,
                     subscribeStatus = 1,
                     source = "subscribed"
                 )
@@ -134,7 +137,9 @@ fun NotificationsTab(
         map.values.sortedWith(
             compareByDescending<NativeNotifyDeviceInfo> { dev ->
                 nativeNotifyState.receiveSubscriptions.any { it.deviceId == dev.deviceId && it.apps.isNotEmpty() }
-            }.thenByDescending { it.isOnline }.thenBy { it.deviceName.lowercase() }
+            }.thenByDescending { it.nearbyOnline }
+                .thenByDescending { it.cloudOnline }
+                .thenBy { it.deviceName.lowercase() }
         )
     }
     val nativeReceiveSubMap = remember(nativeNotifyState.receiveSubscriptions) {
@@ -145,7 +150,7 @@ fun NotificationsTab(
         devices.filter { !it.isCurrentDevice }
             .sortedWith(
                 compareByDescending<RemoteDeviceInfo> { it.continuityReachable }
-                    .thenByDescending { it.isOnline }
+                    .thenByDescending { it.isOnline || it.mitalkOnline }
                     .thenByDescending { it.deviceId in activeTargets }
                     .thenBy { it.name.lowercase() }
             )
@@ -218,6 +223,7 @@ fun NotificationsTab(
         nativeNotifyCoreItems(
             isTablet = isTablet,
             nativeNotifyState = nativeNotifyState,
+            milinkNeedsRestart = milinkStatus.needsRestart,
             milinkScopeMissing = milinkScopeMissing,
             mirrorInstalled = mirrorInstalled,
             mirrorAlive = mirrorStatus.alive,
@@ -234,7 +240,8 @@ fun NotificationsTab(
             onToggleLegacyShareNotification = onToggleLegacyShareNotification,
             onRequestMilinkScope = { onRequestScope(listOf(BridgeProtocol.MILINK_PACKAGE)) },
             onRequestMirrorScope = { onRequestScope(listOf(BridgeProtocol.MIRROR_PACKAGE)) },
-            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
+            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings,
+            onOpenMilinkAppDetails = { onOpenAppDetails(BridgeProtocol.MILINK_PACKAGE) }
         )
     }
 
@@ -272,7 +279,9 @@ fun NotificationsTab(
             onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onGrantNls = onGrantNls,
             onOpenNlsSettings = onOpenNlsSettings,
-            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
+            onOpenNativeNotificationSettings = onOpenNativeNotificationSettings,
+            legacyNotifyChecked = legacyNotifySwitch?.checked,
+            onOpenVaAppDetails = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
         )
     }
 

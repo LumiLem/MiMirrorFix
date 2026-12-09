@@ -44,6 +44,7 @@ public final class MirrorBridgeHandler {
             res.put("packageName", context.getPackageName());
             res.put("pid", android.os.Process.myPid());
             res.put("sdkInt", Build.VERSION.SDK_INT);
+            BridgeProtocol.appendHostRuntimeInfo(res);
             return BridgeProtocol.okBundle(res.toString());
         } catch (Throwable t) {
             return BridgeProtocol.errorBundle(t.getMessage());

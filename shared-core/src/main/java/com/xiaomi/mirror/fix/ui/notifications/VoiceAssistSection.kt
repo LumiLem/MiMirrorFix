@@ -15,8 +15,7 @@ import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
 import com.xiaomi.mirror.fix.ui.NotificationSolutionMode
 import com.xiaomi.mirror.fix.ui.PresetAppCatalog
-import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
-import com.xiaomi.mirror.fix.ui.VoiceAssistStatus
+import com.xiaomi.mirror.fix.ui.isDualPhoneVoiceAssistPair
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.DeviceListItemRow
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -33,12 +32,17 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun VoiceAssistSystemNotificationEntry(
     solutionMode: NotificationSolutionMode,
+    legacyNotifyChecked: Boolean? = null,
     onOpenNativeNotificationSettings: () -> Unit
 ) {
     if (solutionMode == NotificationSolutionMode.VOICEASSIST_ONLY) {
         ArrowPreference(
-            title = "打开系统「跨设备通知」设置",
-            summary = "检查或关闭系统自带跨设备通知，避免与超级小爱重复弹窗",
+            title = "系统「跨设备通知」设置",
+            summary = when (legacyNotifyChecked) {
+                true -> "系统自带通知当前已开启，可前往系统设置查看或管理"
+                false -> "系统自带通知当前未开启，可前往系统设置查看或管理"
+                null -> "点击前往系统「跨设备通知」设置页面"
+            },
             onClick = onOpenNativeNotificationSettings
         )
     }
@@ -56,8 +60,8 @@ internal fun FocusIslandPreferences(
         title = "同步焦点与超级岛样式",
         summary = when {
             !syncFocusIsland -> disabledSummary
-            focusSystemUiEnhanced -> "已开启（增强模式）：双端同步焦点通知样式与图标"
-            else -> "已开启（标准模式）：同步焦点参数与来源图标（显示在左侧头像位）"
+            focusSystemUiEnhanced -> "已开启（增强模式）：还原图标位置与卡片样式"
+            else -> "已开启（标准模式）：同步样式，图标显示在左侧"
         },
         checked = syncFocusIsland,
         onCheckedChange = onToggleSyncFocusIsland
@@ -66,11 +70,11 @@ internal fun FocusIslandPreferences(
         title = "焦点通知增强模式",
         summary = when {
             focusSystemUiEnhanced && syncFocusIsland ->
-                "已开启：将在接收端还原与手机端一致的右侧原生图标位与样式。需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启系统界面；关闭立即恢复标准模式。"
+                "已开启 · 需在接收端（如平板）勾选并重启「系统界面」"
             focusSystemUiEnhanced ->
-                "未完全生效：请同时开启上方「同步焦点与超级岛样式」，并在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」后重启系统界面。"
+                "未生效 · 请先开启上方「同步焦点与超级岛样式」"
             else ->
-                "默认关闭（标准模式）：无需勾选系统界面，来源图标显示在左侧头像位。开启后需在接收端 LSPosed 勾选「系统界面 (com.android.systemui)」并重启，可将图标还原到右侧原生槽位并兼容更多模板。"
+                "默认关闭 · 开启后可在接收端还原右侧原生图标位置"
         },
         checked = focusSystemUiEnhanced,
         onCheckedChange = onToggleFocusSystemUiEnhanced
@@ -94,7 +98,9 @@ internal fun LazyListScope.voiceAssistCoreItems(
     onRequestVaScope: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
-    onOpenNativeNotificationSettings: () -> Unit
+    onOpenNativeNotificationSettings: () -> Unit,
+    legacyNotifyChecked: Boolean? = null,
+    onOpenVaAppDetails: () -> Unit = {}
 ) {
     val compactOnTablet = isTabletView &&
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
@@ -112,16 +118,24 @@ internal fun LazyListScope.voiceAssistCoreItems(
             ) {
                 BasicComponent(
                     title = when {
+                        vaStatus.alive && vaStatus.needsRestart -> "超级小爱需要重启"
                         vaStatus.alive -> "超级小爱已连接"
-                        vaScopeMissing -> "超级小爱未连接 · 未勾选作用域"
+                        vaScopeMissing -> "超级小爱未启用"
                         else -> "超级小爱未连接"
                     },
-                    summary = if (vaScopeMissing && !vaStatus.alive) {
-                        "未在 LSPosed 勾选超级小爱，点击向 LSPosed 申请作用域"
-                    } else {
-                        "转发规则通常在手机端设置，平板保持连接即可还原超级岛样式"
+                    summary = when {
+                        vaStatus.alive && vaStatus.needsRestart ->
+                            "模块刚更新，点击前往重启后生效"
+                        vaScopeMissing && !vaStatus.alive ->
+                            "未在 LSPosed 勾选超级小爱，点击一键申请"
+                        else ->
+                            "转发规则在手机端设置，平板保持连接即可还原超级岛样式"
                     },
-                    onClick = if (vaScopeMissing && !vaStatus.alive) onRequestVaScope else null
+                    onClick = when {
+                        vaStatus.alive && vaStatus.needsRestart -> onOpenVaAppDetails
+                        vaScopeMissing && !vaStatus.alive -> onRequestVaScope
+                        else -> null
+                    }
                 )
                 FocusIslandPreferences(
                     syncFocusIsland = syncFocusIsland,
@@ -137,6 +151,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 )
                 VoiceAssistSystemNotificationEntry(
                     solutionMode = solutionMode,
+                    legacyNotifyChecked = legacyNotifyChecked,
                     onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
                 )
             }
@@ -158,28 +173,46 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
+            val bridgeTitle = when {
+                vaStatus.alive && vaStatus.needsRestart -> "超级小爱需要重启"
+                vaStatus.alive && !vaStatus.nlsGranted -> "超级小爱未开通知权限"
+                vaStatus.alive -> "超级小爱已连接"
+                vaScopeMissing -> "超级小爱未启用"
+                else -> "超级小爱未连接"
+            }
             val bridgeSummary = if (vaStatus.alive) {
-                buildString {
-                    append("通道${if (vaStatus.hasDeviceService) "就绪" else "待连"} · ")
-                    append("通知权限${if (vaStatus.nlsGranted) "已开" else "未开"}")
-                    if (vaStatus.localDeviceName.isNotBlank()) {
-                        append("\n本机: ${vaStatus.localDeviceName}")
-                    }
+                when {
+                    vaStatus.needsRestart ->
+                        "模块刚更新，点击前往重启后生效"
+                    !vaStatus.nlsGranted ->
+                        "请开启通知使用权，否则无法读取新通知"
+                    !vaStatus.hasListener ->
+                        "通知监听未就绪，点击前往重启超级小爱"
+                    !vaStatus.hasDeviceService ->
+                        "正在初始化设备连接，可先打开一次超级小爱"
+                    else ->
+                        buildString {
+                            append("状态正常")
+                            if (vaStatus.localDeviceName.isNotBlank()) {
+                                append(" · ${vaStatus.localDeviceName}")
+                            }
+                        }
                 }
             } else if (vaScopeMissing) {
-                "未在 LSPosed 勾选超级小爱 (com.miui.voiceassist)，点击向 LSPosed 申请作用域"
+                "未在 LSPosed 勾选超级小爱，点击一键申请作用域"
             } else {
-                vaStatus.error ?: "请在 LSPosed 勾选超级小爱 (com.miui.voiceassist) 并重启"
+                vaStatus.error ?: "请在 LSPosed 勾选超级小爱并重启该应用"
+            }
+            val bridgeClick: (() -> Unit)? = when {
+                vaStatus.alive && (vaStatus.needsRestart || !vaStatus.hasListener) -> onOpenVaAppDetails
+                vaScopeMissing && !vaStatus.alive -> onRequestVaScope
+                else -> null
             }
 
             BasicComponent(
-                title = when {
-                    vaStatus.alive -> "超级小爱已连接"
-                    vaScopeMissing -> "超级小爱未连接 · 未勾选作用域"
-                    else -> "超级小爱未连接"
-                },
+                title = bridgeTitle,
                 summary = bridgeSummary,
-                onClick = if (vaScopeMissing && !vaStatus.alive) onRequestVaScope else null
+                onClick = bridgeClick
             )
 
             if (vaStatus.alive && !vaStatus.nlsGranted) {
@@ -215,6 +248,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
 
             VoiceAssistSystemNotificationEntry(
                 solutionMode = solutionMode,
+                legacyNotifyChecked = legacyNotifyChecked,
                 onOpenNativeNotificationSettings = onOpenNativeNotificationSettings
             )
 
@@ -348,31 +382,39 @@ internal fun LazyListScope.voiceAssistDeviceItems(
             ) {
                 remoteDevices.forEachIndexed { idx, dev ->
                     val activeRule = rules.find { it.targetId == dev.deviceId && it.status == "active" }
-                    val statusTone = when {
-                        dev.continuityReachable -> BadgeTone.SUCCESS
-                        dev.isOnline -> BadgeTone.PRIMARY
-                        else -> BadgeTone.NEUTRAL
-                    }
-                    val statusText = when {
-                        dev.continuityReachable -> "可转发"
-                        dev.isOnline -> "在线"
-                        else -> "离线"
+                    val reachability = resolveVaTargetReachability(
+                        device = dev,
+                        localDeviceId = vaStatus.localDeviceId,
+                        isLocalTablet = isTabletView
+                    )
+                    val subtitle = when {
+                        reachability.limitedCloudOnly ->
+                            "仅支持附近直连 · 请确认同 Wi-Fi 且开启蓝牙"
+                        reachability.dualPhoneCloud ->
+                            if (activeRule != null) {
+                                "双手机支持云端转发 · 已配置规则"
+                            } else {
+                                "双手机支持云端转发 · 点击设置"
+                            }
+                        reachability.offline ->
+                            if (activeRule != null) {
+                                "设备已离线 · 已配置规则"
+                            } else {
+                                "设备已离线 · 点击可预先配置规则"
+                            }
+                        activeRule != null ->
+                            "已配置转发规则 · 点击修改"
+                        else ->
+                            "尚未配置规则 · 点击设置"
                     }
                     DeviceListItemRow(
                         title = dev.name.ifBlank { dev.deviceId },
-                        badges = buildList {
-                            add(statusText to statusTone)
-                            if (dev.mitalkOnline) add("消息在线" to BadgeTone.PRIMARY)
-                            add(
-                                if (dev.permissionGranted) "已授权" to BadgeTone.SUCCESS
-                                else "未授权" to BadgeTone.WARNING
-                            )
-                        },
-                        subtitle = if (activeRule != null) {
-                            "已配置转发规则 · 点击修改"
-                        } else {
-                            "尚未配置规则 · 点击设置"
-                        },
+                        badges = listOf(
+                            reachability.label to reachability.tone,
+                            if (dev.permissionGranted) "已授权" to BadgeTone.SUCCESS
+                            else "未授权" to BadgeTone.WARNING
+                        ),
+                        subtitle = subtitle,
                         onClick = { onEditDevice(dev) }
                     )
                     if (idx < remoteDevices.lastIndex) {
@@ -415,12 +457,11 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         rule.sourceName.ifBlank { "本机" }
                     }
                     val matchedTarget = deviceMap[rule.targetId]
-                    val (targetState, targetTone) = when {
-                        matchedTarget == null -> "未知设备" to BadgeTone.NEUTRAL
-                        matchedTarget.continuityReachable -> "可转发" to BadgeTone.SUCCESS
-                        matchedTarget.isOnline -> "在线" to BadgeTone.PRIMARY
-                        else -> "离线" to BadgeTone.NEUTRAL
-                    }
+                    val targetReachability = resolveVaTargetReachability(
+                        device = matchedTarget,
+                        localDeviceId = vaStatus.localDeviceId,
+                        isLocalTablet = isTabletView
+                    )
                     val statusText = if (rule.status == "active") "生效中" else rule.status
                     val statusTone = if (rule.status == "active") BadgeTone.SUCCESS else BadgeTone.WARNING
                     val breakdown = PresetAppCatalog.summarizeRuleBreakdown(rule, appLabelMap)
@@ -443,7 +484,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         title = "$displaySourceName → ${rule.targetName.ifBlank { rule.targetId }}",
                         badges = listOf(
                             statusText to statusTone,
-                            targetState to targetTone
+                            targetReachability.label to targetReachability.tone
                         ),
                         subtitle = detailText.ifBlank { "点击查看或修改规则" },
                         onClick = {
@@ -454,7 +495,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                                     source = "rule",
                                     continuityId = "",
                                     isCurrentDevice = false,
-                                    isOnline = true,
+                                    isOnline = false,
                                     mitalkOnline = false,
                                     continuityReachable = false,
                                     permissionGranted = true
@@ -470,6 +511,34 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         }
     }
 }
+
+private data class VaTargetReachability(
+    val label: String,
+    val tone: BadgeTone,
+    val dualPhoneCloud: Boolean = false,
+    val limitedCloudOnly: Boolean = false,
+    val offline: Boolean = false
+)
+
+private fun resolveVaTargetReachability(
+    device: RemoteDeviceInfo?,
+    localDeviceId: String,
+    isLocalTablet: Boolean
+): VaTargetReachability =
+    when {
+        device == null -> VaTargetReachability("待发现", BadgeTone.NEUTRAL)
+        device.continuityReachable -> VaTargetReachability("附近直连", BadgeTone.SUCCESS)
+        device.isOnline || device.mitalkOnline -> {
+            val dualPhone = isDualPhoneVoiceAssistPair(localDeviceId, isLocalTablet, device.deviceId)
+            VaTargetReachability(
+                label = "云端在线",
+                tone = if (dualPhone) BadgeTone.PRIMARY else BadgeTone.WARNING,
+                dualPhoneCloud = dualPhone,
+                limitedCloudOnly = !dualPhone
+            )
+        }
+        else -> VaTargetReachability("离线", BadgeTone.NEUTRAL, offline = true)
+    }
 
 private fun isRuleTextRedundant(ruleText: String, breakdown: String): Boolean {
     val normNote = ruleText.replace(Regex("[\\s·•.,，。:：()（）]+"), "").lowercase()

@@ -92,7 +92,7 @@ internal fun UpdateDialogHost(
 
                 if (!info.apkFileName.isNullOrBlank()) {
                     Text(
-                        text = "匹配安装包: ${info.apkFileName}",
+                        text = "已匹配适用本机的安装包",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )
@@ -160,7 +160,7 @@ internal fun UpdateDialogHost(
                             },
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text("查看 GitHub Releases 页面", style = MiuixTheme.textStyles.button)
+                            Text("在浏览器查看详情", style = MiuixTheme.textStyles.button)
                         }
                     }
                 }
@@ -196,7 +196,7 @@ internal fun UpdateDialogHost(
                 role = GlassDialogButtonRole.Primary,
                 modifier = Modifier.weight(1f)
             ) {
-                Text("前往 Releases", style = MiuixTheme.textStyles.button)
+                Text("前往发布页", style = MiuixTheme.textStyles.button)
             }
         }
     }

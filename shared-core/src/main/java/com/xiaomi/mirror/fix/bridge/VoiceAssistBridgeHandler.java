@@ -396,6 +396,7 @@ public final class VoiceAssistBridgeHandler {
         }
         res.put("localDeviceId", localId);
         res.put("localDeviceName", resolveLocalDeviceName(context, localId));
+        BridgeProtocol.appendHostRuntimeInfo(res);
         return res;
     }
 

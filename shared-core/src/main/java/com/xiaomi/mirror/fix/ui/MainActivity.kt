@@ -331,7 +331,7 @@ private fun ControlCenterApp(
     var serviceBindingPending by remember { mutableStateOf(FeatureConfig.isUiServiceBindingPending()) }
     var grantedScopes by remember { mutableStateOf(FeatureConfig.getUiGrantedScopes()) }
     var isCheckingUpdate by remember { mutableStateOf(false) }
-    var updateStatusSummary by remember { mutableStateOf("检查 GitHub Releases 最新版本（匹配当前架构）") }
+    var updateStatusSummary by remember { mutableStateOf("点击检查是否有新版本") }
     var updateDialogState by remember { mutableStateOf<UpdateDialogState?>(null) }
     var latestAvailableUpdate by remember { mutableStateOf<UpdateDialogState.Available?>(null) }
 
@@ -447,7 +447,7 @@ private fun ControlCenterApp(
                     }
                     is UpdateCheckResult.Error -> {
                         if (manual) {
-                            updateStatusSummary = "上次检查失败 · 点击重试"
+                            updateStatusSummary = "检查失败 · 点击重试"
                             updateDialogState = UpdateDialogState.Error(result.message)
                         }
                     }
@@ -811,7 +811,7 @@ private fun ControlCenterApp(
                             )
                             val ok = res.ok && res.data.optBoolean("success", false)
                             showStatus(
-                                if (ok) "已${if (enabled) "开启" else "关闭"}平板近场通知接收"
+                                if (ok) "已${if (enabled) "开启" else "关闭"}平板通知接收"
                                 else "设置失败: ${res.error}",
                                 longDuration = !ok
                             )
@@ -979,7 +979,8 @@ private fun ControlCenterApp(
                             remoteDevices = pair.first
                             forwardRules = pair.second
                         }
-                    }
+                    },
+                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
 
                 1 -> InterconnectTab(
@@ -1143,7 +1144,7 @@ private fun ControlCenterApp(
                     onChangeUpdateChannel = { newChannel ->
                         onChangeUpdateChannel(newChannel)
                         latestAvailableUpdate = null
-                        updateStatusSummary = "已切换为「${newChannel.label}」· 点击检查"
+                        updateStatusSummary = "已切换为「${newChannel.label}」· 正在检查..."
                         checkForUpdate(manual = true, channelOverride = newChannel)
                     },
                     onToggleAutoCheckUpdate = { enabled ->

@@ -156,20 +156,30 @@ class BridgeClient(private val context: Context) {
             val obj = arr.optJSONObject(i) ?: continue
             val id = obj.optString("deviceId", "")
             if (id.isEmpty()) continue
+            val nearbyOnline = if (obj.has("nearbyOnline")) {
+                obj.optBoolean("nearbyOnline", false)
+            } else {
+                obj.optBoolean("isOnline", false)
+            }
+            val cloudOnline = obj.optBoolean("cloudOnline", false)
+            val isOnline = obj.optBoolean("isOnline", nearbyOnline || cloudOnline)
             list.add(
                 NativeNotifyDeviceInfo(
                     deviceId = id,
                     deviceName = obj.optString("deviceName", id),
                     deviceType = obj.optInt("deviceType", 0),
                     deviceTypeName = obj.optString("deviceTypeName", "设备"),
-                    isOnline = obj.optBoolean("isOnline", false),
+                    isOnline = isOnline,
+                    nearbyOnline = nearbyOnline,
+                    cloudOnline = cloudOnline,
                     subscribeStatus = obj.optInt("subscribeStatus", 0),
                     source = obj.optString("source", "")
                 )
             )
         }
         return list.sortedWith(
-            compareByDescending<NativeNotifyDeviceInfo> { it.isOnline }
+            compareByDescending<NativeNotifyDeviceInfo> { it.nearbyOnline }
+                .thenByDescending { it.cloudOnline }
                 .thenBy { it.deviceName.lowercase() }
         )
     }
@@ -233,6 +243,19 @@ class BridgeClient(private val context: Context) {
     suspend fun callMirror(action: String, payload: JSONObject = JSONObject()): BridgeResult =
         callProviderList(BridgeProtocol.MIRROR_AUTHORITIES, action, payload)
 
+    private val moduleLastUpdateTimeMs: Long by lazy {
+        try {
+            context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime
+        } catch (_: Throwable) {
+            0L
+        }
+    }
+
+    private fun isHostProcessStale(pingData: JSONObject): Boolean {
+        val startMs = pingData.optLong("processStartTimeMs", 0L)
+        return startMs > 0L && moduleLastUpdateTimeMs > startMs + 3_000L
+    }
+
     suspend fun fetchMirrorStatus(): MirrorStatus = withContext(Dispatchers.IO) {
         val ping = callMirror("ping")
         if (!ping.ok) {
@@ -241,7 +264,8 @@ class BridgeClient(private val context: Context) {
         MirrorStatus(
             alive = true,
             pid = ping.data.optInt("pid", 0),
-            sdkInt = ping.data.optInt("sdkInt", 0)
+            sdkInt = ping.data.optInt("sdkInt", 0),
+            needsRestart = isHostProcessStale(ping.data)
         )
     }
 
@@ -289,6 +313,7 @@ class BridgeClient(private val context: Context) {
         }
         val pid = ping.data.optInt("pid", 0)
         val sdkInt = ping.data.optInt("sdkInt", 0)
+        val stale = isHostProcessStale(ping.data)
 
         val settingsRes = callMilink("get_all_settings")
         if (!settingsRes.ok) {
@@ -296,7 +321,8 @@ class BridgeClient(private val context: Context) {
                 alive = true,
                 pid = pid,
                 sdkInt = sdkInt,
-                error = settingsRes.error
+                error = settingsRes.error,
+                needsRestart = stale
             )
         }
         val root = settingsRes.data
@@ -374,7 +400,8 @@ class BridgeClient(private val context: Context) {
             desktopDevices = desktopDeviceList,
             unlockDevicesRaw = unlockRaw,
             unlockDevices = unlockDeviceList,
-            lyraUserSetCrossNotify = root.optInt("lyraUserSetCrossNotify", -1)
+            lyraUserSetCrossNotify = root.optInt("lyraUserSetCrossNotify", -1),
+            needsRestart = stale
         )
     }
 
@@ -427,7 +454,8 @@ class BridgeClient(private val context: Context) {
                 hasListener = d.optBoolean("hasListener", false),
                 nlsGranted = d.optBoolean("nlsGranted", false),
                 localDeviceId = d.optString("localDeviceId", ""),
-                localDeviceName = d.optString("localDeviceName", "")
+                localDeviceName = d.optString("localDeviceName", ""),
+                needsRestart = isHostProcessStale(d)
             )
 
             val devices = mutableListOf<RemoteDeviceInfo>()

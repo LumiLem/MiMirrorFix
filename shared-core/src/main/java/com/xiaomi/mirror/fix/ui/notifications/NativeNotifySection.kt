@@ -15,6 +15,7 @@ import com.xiaomi.mirror.fix.ui.ConnectivitySwitchState
 import com.xiaomi.mirror.fix.ui.NativeNotifyDeviceInfo
 import com.xiaomi.mirror.fix.ui.NativeNotifyState
 import com.xiaomi.mirror.fix.ui.NativeSubscriptionEntry
+import com.xiaomi.mirror.fix.ui.nativePresetAppPackages
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.DeviceListItemRow
 import top.yukonga.miuix.kmp.basic.BasicComponent
@@ -31,6 +32,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 internal fun LazyListScope.nativeNotifyCoreItems(
     isTablet: Boolean,
     nativeNotifyState: NativeNotifyState,
+    milinkNeedsRestart: Boolean = false,
     milinkScopeMissing: Boolean,
     mirrorInstalled: Boolean,
     mirrorAlive: Boolean,
@@ -47,7 +49,8 @@ internal fun LazyListScope.nativeNotifyCoreItems(
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onRequestMilinkScope: () -> Unit,
     onRequestMirrorScope: () -> Unit,
-    onOpenNativeNotificationSettings: () -> Unit
+    onOpenNativeNotificationSettings: () -> Unit,
+    onOpenMilinkAppDetails: () -> Unit = {}
 ) {
     item(key = "native_core_title") { SmallTitle(text = "小米原生通知", modifier = Modifier.animateItem()) }
 
@@ -58,26 +61,42 @@ internal fun LazyListScope.nativeNotifyCoreItems(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
         ) {
+            val nativeBridgeTitle = when {
+                nativeNotifyState.alive && milinkNeedsRestart -> "原生通知需要重启"
+                nativeNotifyState.alive -> "原生通知已就绪"
+                milinkScopeMissing -> "原生通知未启用"
+                else -> "原生通知未连接"
+            }
             val nativeBridgeSummary = if (nativeNotifyState.alive) {
-                buildString {
-                    append("${if (isTablet) "平板端" else "手机端"} · ")
-                    append("互联${if (nativeNotifyState.connectionServiceEnabled) "已开" else "已关"} · ")
-                    append("隐私${if (nativeNotifyState.privacyEnabled) "已开" else "未开"}")
+                when {
+                    milinkNeedsRestart ->
+                        "模块刚更新，点击前往重启「设备互联」后生效"
+                    !nativeNotifyState.connectionServiceEnabled ->
+                        "设备互联总开关未开，暂无法同步"
+                    !nativeNotifyState.privacyEnabled ->
+                        "跨设备隐私授权未开，暂无法同步"
+                    legacyNotifySwitch != null && !legacyNotifySwitch.checked ->
+                        "系统跨设备通知总开关已关闭"
+                    isTablet && !nativeNotifyState.padReceiveEnabled ->
+                        "平板通知接收已暂停"
+                    else ->
+                        "状态正常 · ${if (isTablet) "平板端" else "手机端"}"
                 }
             } else if (milinkScopeMissing) {
-                "未在 LSPosed 勾选设备互联 (com.milink.service)，点击向 LSPosed 申请作用域"
+                "未在 LSPosed 勾选设备互联，点击一键申请作用域"
             } else {
-                nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联 (com.milink.service) 并重启"
+                nativeNotifyState.error ?: "请在 LSPosed 勾选设备互联并重启该应用"
+            }
+            val nativeBridgeClick: (() -> Unit)? = when {
+                nativeNotifyState.alive && milinkNeedsRestart -> onOpenMilinkAppDetails
+                milinkScopeMissing && !nativeNotifyState.alive -> onRequestMilinkScope
+                else -> null
             }
 
             BasicComponent(
-                title = when {
-                    nativeNotifyState.alive -> "原生通知通道已就绪"
-                    milinkScopeMissing -> "原生通知通道未连接 · 未勾选作用域"
-                    else -> "原生通知通道未连接"
-                },
+                title = nativeBridgeTitle,
                 summary = nativeBridgeSummary,
-                onClick = if (milinkScopeMissing && !nativeNotifyState.alive) onRequestMilinkScope else null
+                onClick = nativeBridgeClick
             )
 
             if (isTablet) {
@@ -129,7 +148,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
             SwitchPreference(
                 title = "支持全部第三方应用",
                 summary = if (nativeAllApps) {
-                    "可同步任意应用通知（需收发两台设备均安装本模块）"
+                    "可同步任意应用通知（三方应用需附近直连，预设应用支持云端）"
                 } else {
                     "仅限微信、QQ、飞书、钉钉、企微、短信"
                 },
@@ -200,7 +219,7 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
         ) {
             if (isTablet) {
                 SwitchPreference(
-                    title = "平板近场接收",
+                    title = "平板通知接收",
                     summary = if (nativeNotifyState.padReceiveEnabled) {
                         "接收附近同账号设备推送的通知（点击可开小窗）"
                     } else {
@@ -247,13 +266,12 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 mergedNativeDevices.forEachIndexed { idx, dev ->
                     val sub = nativeReceiveSubMap[dev.deviceId]
-                    val subCount = sub?.apps?.size ?: 0
+                    val subApps = sub?.apps.orEmpty()
+                    val subCount = subApps.size
+                    val reachability = resolveNativeDeviceReachability(dev, subApps)
                     val badges = buildList {
                         add(dev.deviceTypeName to BadgeTone.PRIMARY)
-                        add(
-                            if (dev.isOnline) "近场在线" to BadgeTone.SUCCESS
-                            else "离线" to BadgeTone.NEUTRAL
-                        )
+                        add(reachability.label to reachability.tone)
                         add(
                             when {
                                 subCount <= 0 -> "未订阅" to BadgeTone.WARNING
@@ -262,13 +280,21 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                             }
                         )
                     }
-                    val previewApps = sub?.apps?.take(4)
-                        ?.joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
-                        .orEmpty()
-                    val subtitle = if (subCount > 0) {
-                        "已订阅: $previewApps${if (subCount > 4) " 等${subCount}个" else ""}\n点击管理订阅应用"
-                    } else {
-                        "ID: ${dev.deviceId}\n点击选择要接收的应用"
+                    val previewApps = subApps.take(4)
+                        .joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
+                    val subtitle = buildString {
+                        if (subCount > 0) {
+                            append("已订阅: $previewApps${if (subCount > 4) " 等${subCount}个" else ""}")
+                        } else {
+                            append("ID: ${dev.deviceId}")
+                        }
+                        if (!reachability.note.isNullOrBlank()) {
+                            append("\n${reachability.note}")
+                        } else if (subCount > 0) {
+                            append("\n点击管理订阅应用")
+                        } else {
+                            append("\n点击选择要接收的应用")
+                        }
                     }
                     DeviceListItemRow(
                         title = dev.deviceName.ifBlank { dev.deviceId },
@@ -322,16 +348,29 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
                 )
             } else {
                 nativeNotifyState.sendSubscriptions.forEachIndexed { idx, entry ->
+                    val peerDev = mergedNativeDevices.find { it.deviceId == entry.deviceId }
+                    val reachability = resolveNativeDeviceReachability(peerDev, entry.apps)
                     val previewApps = entry.apps.take(4)
                         .joinToString("、") { pkg -> appLabelMap[pkg] ?: pkg }
+                    val subtitle = buildString {
+                        append("已订阅 ${entry.apps.size} 个应用")
+                        if (previewApps.isNotBlank()) {
+                            append(": $previewApps")
+                        }
+                        if (entry.apps.size > 4) {
+                            append(" 等")
+                        }
+                        append("\n")
+                        append(reachability.note ?: "点击管理或暂停发送")
+                    }
                     DeviceListItemRow(
                         title = "发送至 ${entry.deviceName.ifBlank { entry.deviceId }} (${entry.deviceTypeName})",
                         badges = listOf(
                             (if (entry.deviceSwitch == 1) "正在发送" else "已暂停") to
                                 (if (entry.deviceSwitch == 1) BadgeTone.SUCCESS else BadgeTone.NEUTRAL),
-                            "${entry.apps.size} 个应用" to BadgeTone.PRIMARY
+                            reachability.label to reachability.tone
                         ),
-                        subtitle = "已订阅: ${previewApps.ifBlank { "无" }}${if (entry.apps.size > 4) " 等" else ""}\n点击管理或暂停发送",
+                        subtitle = subtitle,
                         onClick = { onEditSendTarget(entry) }
                     )
                     if (idx < nativeNotifyState.sendSubscriptions.lastIndex) {
@@ -341,4 +380,31 @@ internal fun LazyListScope.nativeNotifyDeviceItems(
             }
         }
     }
+}
+
+private data class NativeDeviceReachability(
+    val label: String,
+    val tone: BadgeTone,
+    val note: String? = null
+)
+
+private fun resolveNativeDeviceReachability(
+    device: NativeNotifyDeviceInfo?,
+    subscribedApps: List<String>
+): NativeDeviceReachability {
+    if (device == null || (!device.nearbyOnline && !device.cloudOnline)) {
+        return NativeDeviceReachability("离线", BadgeTone.NEUTRAL)
+    }
+    if (device.nearbyOnline) {
+        return NativeDeviceReachability("附近直连", BadgeTone.SUCCESS)
+    }
+    val hasThirdParty = subscribedApps.any { it !in nativePresetAppPackages }
+    val allThirdParty = subscribedApps.isNotEmpty() && subscribedApps.none { it in nativePresetAppPackages }
+    val note = when {
+        allThirdParty -> "当前仅订阅三方应用，需附近直连才可推送"
+        hasThirdParty -> "云端仅推送预设应用，三方应用需附近直连"
+        else -> null
+    }
+    val tone = if (allThirdParty) BadgeTone.WARNING else BadgeTone.PRIMARY
+    return NativeDeviceReachability("云端在线", tone, note)
 }

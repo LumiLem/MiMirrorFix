@@ -8,6 +8,10 @@ import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Process;
+import android.os.SystemClock;
+
+import org.json.JSONObject;
 
 /**
  * 宿主进程与 MiMirrorFix UI 进程之间的跨进程桥接协议与权限校验工具。
@@ -147,6 +151,15 @@ public final class BridgeProtocol {
             return PendingIntent.getActivity(context, requestCode, launch, flags, opts);
         }
         return PendingIntent.getActivity(context, requestCode, launch, flags);
+    }
+
+    public static void appendHostRuntimeInfo(JSONObject res) {
+        if (res == null) return;
+        try {
+            long uptimeMs = Math.max(0L, SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime());
+            res.put("processStartTimeMs", System.currentTimeMillis() - uptimeMs);
+        } catch (Throwable ignored) {
+        }
     }
 
     public static Bundle okBundle(String jsonData) {

@@ -1540,7 +1540,12 @@ public final class MilinkNotificationHelper {
                         continue;
                     }
                     String name = String.valueOf(td.getClass().getMethod("getDeviceName").invoke(td));
-                    boolean hasWlan = Boolean.TRUE.equals(td.getClass().getMethod("hasWlan").invoke(td));
+                    int mediumTypes = invokeTrustedInt(td, "getMediumTypes");
+                    boolean hasWlan = invokeTrustedBool(td, "hasWlan")
+                            || invokeTrustedBool(td, "hasRestrictedWlan")
+                            || invokeTrustedMediumType(td, 32);
+                    boolean hasCloud = invokeTrustedBool(td, "hasCloud")
+                            || invokeTrustedMediumType(td, 262144);
                     JSONObject existing = map.get(id);
                     if (existing == null) {
                         JSONObject item = new JSONObject();
@@ -1548,12 +1553,19 @@ public final class MilinkNotificationHelper {
                         item.put("deviceName", name.isEmpty() ? id : name);
                         item.put("deviceType", type);
                         item.put("deviceTypeName", MilinkBridgeHandler.resolveDeviceTypeName(type));
-                        item.put("isOnline", hasWlan);
+                        item.put("nearbyOnline", hasWlan);
+                        item.put("cloudOnline", hasCloud);
+                        item.put("isOnline", hasWlan || hasCloud);
                         item.put("isLyra", true);
                         item.put("source", "trusted_list");
                         map.put(id, item);
                     } else {
-                        existing.put("isOnline", existing.optBoolean("isOnline", false) || hasWlan);
+                        boolean wasLyra = "lyra_live".equals(existing.optString("source"));
+                        boolean nearby = mediumTypes > 0 ? hasWlan : (hasWlan || wasLyra);
+                        boolean cloud = hasCloud;
+                        existing.put("nearbyOnline", nearby);
+                        existing.put("cloudOnline", cloud);
+                        existing.put("isOnline", nearby || cloud);
                         if (existing.optString("deviceName", "").isEmpty() && !name.isEmpty()) {
                             existing.put("deviceName", name);
                         }
@@ -1563,6 +1575,32 @@ public final class MilinkNotificationHelper {
         } catch (Throwable ignored) {
         }
         return map;
+    }
+
+    private static int invokeTrustedInt(Object td, String methodName) {
+        try {
+            Object val = td.getClass().getMethod(methodName).invoke(td);
+            return val instanceof Number ? ((Number) val).intValue() : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static boolean invokeTrustedBool(Object td, String methodName) {
+        try {
+            return Boolean.TRUE.equals(td.getClass().getMethod(methodName).invoke(td));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static boolean invokeTrustedMediumType(Object td, int mediumType) {
+        try {
+            return Boolean.TRUE.equals(
+                    td.getClass().getMethod("hasMediumType", int.class).invoke(td, mediumType));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static void appendNotifiDevicesToMap(
@@ -1589,6 +1627,7 @@ public final class MilinkNotificationHelper {
                 Object isLyraObj = c.getMethod("isLyra").invoke(dev);
                 boolean isLyra = Boolean.TRUE.equals(isLyraObj);
                 int subStatus = ((Number) c.getMethod("getSubscribeStatus").invoke(dev)).intValue();
+                boolean lyraLive = "lyra_live".equals(source);
 
                 JSONObject existing = map.get(id);
                 if (existing == null) {
@@ -1597,14 +1636,18 @@ public final class MilinkNotificationHelper {
                     existing.put("deviceName", displayName);
                     existing.put("deviceType", type);
                     existing.put("deviceTypeName", MilinkBridgeHandler.resolveDeviceTypeName(type));
-                    existing.put("isOnline", "lyra_live".equals(source));
+                    existing.put("nearbyOnline", lyraLive);
+                    existing.put("cloudOnline", false);
+                    existing.put("isOnline", lyraLive);
                     existing.put("isLyra", isLyra);
                     existing.put("subscribeStatus", subStatus);
                     existing.put("source", source);
                     map.put(id, existing);
                 } else {
-                    if ("lyra_live".equals(source)) {
+                    if (lyraLive) {
+                        existing.put("nearbyOnline", true);
                         existing.put("isOnline", true);
+                        existing.put("source", source);
                     }
                     if (!displayName.equals(id)) {
                         existing.put("deviceName", displayName);
