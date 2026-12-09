@@ -953,7 +953,7 @@ private fun ControlCenterApp(
                             milinkStatus = client.fetchMilinkSnapshot()
                         }
                     },
-                    onUpsertRule = { target, draft ->
+                    onUpsertRule = { target, oldRuleId, draft ->
                         scope.launch {
                             val appLabels = PresetAppCatalog.buildAppLabelMap(installedApps)
                             val (groups, desc) = PresetAppCatalog.buildAndGroupsForPreset(draft, appLabels)
@@ -964,11 +964,18 @@ private fun ControlCenterApp(
                                 put("targetDeviceName", target.name)
                                 put("andGroups", groups)
                                 put("ruleText", draft.customRuleText.trim().ifBlank { desc })
+                                put("paused", draft.paused)
+                                if (!oldRuleId.isNullOrBlank()) {
+                                    put("oldRuleId", oldRuleId)
+                                }
                             }
                             val res = client.callVoiceAssist("upsert_rule", payload)
                             showStatus(
-                                if (res.ok) "已保存转发规则"
-                                else "保存规则失败: ${res.error}",
+                                when {
+                                    !res.ok -> "保存规则失败: ${res.error}"
+                                    draft.paused -> "已保存规则（当前处于暂停状态）"
+                                    else -> "已保存转发规则"
+                                },
                                 longDuration = !res.ok
                             )
                             val (vs, pair) = client.fetchVoiceAssistState()
@@ -983,11 +990,46 @@ private fun ControlCenterApp(
                                 put("ruleId", rule.ruleId)
                                 put("sourceDeviceId", rule.sourceId)
                                 put("targetDeviceId", rule.targetId)
+                                put("revokeTargetId", rule.targetId)
                             }
                             val res = client.callVoiceAssist("delete_rule", payload)
                             showStatus(
-                                if (res.ok) "已删除转发规则"
+                                if (res.ok) "已删除转发规则并收回授权"
                                 else "删除失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
+                            val (vs, pair) = client.fetchVoiceAssistState()
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                        }
+                    },
+                    onClearRules = {
+                        scope.launch {
+                            val payload = JSONObject().put("revokePermissions", true)
+                            val res = client.callVoiceAssist("clear_rules", payload)
+                            showStatus(
+                                if (res.ok) "已清空全部转发规则并收回授权"
+                                else "清空失败: ${res.error}",
+                                longDuration = !res.ok
+                            )
+                            val (vs, pair) = client.fetchVoiceAssistState()
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                        }
+                    },
+                    onSaveIncomingBlockedPackages = { packages ->
+                        scope.launch {
+                            val payload = JSONObject().put("packages", org.json.JSONArray(packages))
+                            val res = client.callVoiceAssist("set_incoming_blocked_packages", payload)
+                            showStatus(
+                                if (res.ok) {
+                                    if (packages.isEmpty()) "已清空本机拒收列表"
+                                    else "已保存本机拒收应用 (${packages.size} 个)"
+                                } else {
+                                    "保存失败: ${res.error}"
+                                },
                                 longDuration = !res.ok
                             )
                             val (vs, pair) = client.fetchVoiceAssistState()

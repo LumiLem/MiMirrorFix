@@ -487,6 +487,8 @@ class BridgeClient(private val context: Context) {
             }
 
             val rules = mutableListOf<ForwardRuleInfo>()
+            val blockedIncoming = mutableListOf<String>()
+            val recentIncoming = mutableListOf<RecentIncomingAppInfo>()
             val ruleRes = callVoiceAssist("list_rules")
             if (ruleRes.ok) {
                 val arr = ruleRes.data.optJSONArray("rules") ?: JSONArray()
@@ -522,6 +524,7 @@ class BridgeClient(private val context: Context) {
                         ForwardRuleInfo(
                             ruleId = r.optString("ruleId"),
                             status = r.optString("status", "active"),
+                            paused = r.optBoolean("paused", false),
                             sourceId = src?.optString("deviceId", "") ?: "",
                             sourceName = src?.optString("deviceName", "") ?: "",
                             targetId = dst?.optString("deviceId", "") ?: "",
@@ -531,8 +534,32 @@ class BridgeClient(private val context: Context) {
                         )
                     )
                 }
+
+                val blockedArr = ruleRes.data.optJSONArray("blockedIncomingPackages") ?: JSONArray()
+                for (i in 0 until blockedArr.length()) {
+                    val pkg = blockedArr.optString(i, "").trim()
+                    if (pkg.isNotEmpty()) blockedIncoming.add(pkg)
+                }
+
+                val recentArr = ruleRes.data.optJSONArray("recentIncomingApps") ?: JSONArray()
+                for (i in 0 until recentArr.length()) {
+                    val obj = recentArr.optJSONObject(i) ?: continue
+                    val pkg = obj.optString("packageName", "").trim()
+                    if (pkg.isEmpty()) continue
+                    recentIncoming.add(
+                        RecentIncomingAppInfo(
+                            packageName = pkg,
+                            appName = obj.optString("appName", "").trim(),
+                            lastSeenMs = obj.optLong("lastSeenMs", 0L)
+                        )
+                    )
+                }
             }
-            status to (devices to rules)
+            val finalStatus = status.copy(
+                blockedIncomingPackages = blockedIncoming,
+                recentIncomingApps = recentIncoming
+            )
+            finalStatus to (devices to rules)
         }
 
     suspend fun loadInstalledApps(): List<InstalledAppInfo> = withContext(Dispatchers.IO) {

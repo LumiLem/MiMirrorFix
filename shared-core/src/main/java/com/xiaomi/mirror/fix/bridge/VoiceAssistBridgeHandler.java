@@ -1,9 +1,11 @@
 package com.xiaomi.mirror.fix.bridge;
 
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.content.ComponentName;
 import android.content.ContentProvider;
 import android.content.Context;
+import android.content.SharedPreferences;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
@@ -26,6 +28,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -61,7 +65,30 @@ public final class VoiceAssistBridgeHandler {
     private static volatile DeviceServiceHookRegistrar sDeviceServiceHookRegistrar;
     private static final Set<String> sHookedDeviceServiceClasses = Collections.synchronizedSet(new HashSet<>());
 
+    private static final String PREFS_VA_MODULE = "mmf_voiceassist_module_prefs";
+    private static final String KEY_PAUSED_RULE_IDS = "paused_rule_ids_json";
+    private static final String KEY_BLOCKED_INCOMING_PKGS = "blocked_incoming_pkgs_json";
+    private static final String KEY_RECENT_INCOMING_APPS = "recent_incoming_apps_json";
+    private static final int MAX_RECENT_INCOMING_APPS = 30;
+
     private static volatile String sCachedNativeDeviceName = "";
+    private static final Object sPrefsLock = new Object();
+    private static volatile boolean sPrefsLoaded = false;
+    private static final Set<String> sPausedRuleIds = new LinkedHashSet<>();
+    private static final Set<String> sBlockedIncomingPackages = new LinkedHashSet<>();
+    private static final Map<String, RecentIncomingApp> sRecentIncomingApps = new LinkedHashMap<>();
+
+    private static final class RecentIncomingApp {
+        final String packageName;
+        final String appName;
+        final long lastSeenMs;
+
+        RecentIncomingApp(String packageName, String appName, long lastSeenMs) {
+            this.packageName = packageName;
+            this.appName = appName;
+            this.lastSeenMs = lastSeenMs;
+        }
+    }
 
     private VoiceAssistBridgeHandler() {
     }
@@ -69,6 +96,237 @@ public final class VoiceAssistBridgeHandler {
     public static void captureAppContext(Context context) {
         if (context != null && sAppContext == null) {
             sAppContext = context.getApplicationContext();
+        }
+        ensurePrefsLoaded(sAppContext);
+    }
+
+    private static Context resolveBestContext() {
+        Context ctx = sAppContext;
+        if (ctx != null) return ctx;
+        try {
+            Class<?> atCls = Class.forName("android.app.ActivityThread");
+            Method currentApp = atCls.getMethod("currentApplication");
+            Object app = currentApp.invoke(null);
+            if (app instanceof Context) {
+                sAppContext = ((Context) app).getApplicationContext();
+                return sAppContext;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private static void ensurePrefsLoaded(Context hintContext) {
+        if (sPrefsLoaded) return;
+        synchronized (sPrefsLock) {
+            if (sPrefsLoaded) return;
+            Context ctx = hintContext != null ? hintContext.getApplicationContext() : resolveBestContext();
+            if (ctx == null) return;
+            if (sAppContext == null) {
+                sAppContext = ctx;
+            }
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_VA_MODULE, Context.MODE_PRIVATE);
+                readJsonStringSet(prefs.getString(KEY_PAUSED_RULE_IDS, "[]"), sPausedRuleIds);
+                readJsonStringSet(prefs.getString(KEY_BLOCKED_INCOMING_PKGS, "[]"), sBlockedIncomingPackages);
+                readRecentIncomingAppsJson(prefs.getString(KEY_RECENT_INCOMING_APPS, "[]"));
+            } catch (Throwable ignored) {
+            }
+            sPrefsLoaded = true;
+        }
+    }
+
+    private static void readJsonStringSet(String raw, Set<String> target) {
+        target.clear();
+        if (raw == null || raw.trim().isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                String item = arr.optString(i, "").trim();
+                if (!item.isEmpty()) target.add(item);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void readRecentIncomingAppsJson(String raw) {
+        sRecentIncomingApps.clear();
+        if (raw == null || raw.trim().isEmpty()) return;
+        try {
+            JSONArray arr = new JSONArray(raw);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String pkg = obj.optString("packageName", "").trim();
+                if (pkg.isEmpty()) continue;
+                String appName = obj.optString("appName", "").trim();
+                long lastSeenMs = obj.optLong("lastSeenMs", 0L);
+                sRecentIncomingApps.put(pkg, new RecentIncomingApp(pkg, appName, lastSeenMs));
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void persistStringSetLocked(String prefKey, Set<String> values) {
+        Context ctx = resolveBestContext();
+        if (ctx == null) return;
+        try {
+            JSONArray arr = new JSONArray();
+            for (String v : values) {
+                if (v != null && !v.trim().isEmpty()) {
+                    arr.put(v.trim());
+                }
+            }
+            ctx.getSharedPreferences(PREFS_VA_MODULE, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(prefKey, arr.toString())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void persistRecentIncomingAppsLocked() {
+        Context ctx = resolveBestContext();
+        if (ctx == null) return;
+        try {
+            JSONArray arr = recentIncomingAppsToJsonLocked();
+            ctx.getSharedPreferences(PREFS_VA_MODULE, Context.MODE_PRIVATE)
+                    .edit()
+                    .putString(KEY_RECENT_INCOMING_APPS, arr.toString())
+                    .apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static JSONArray recentIncomingAppsToJsonLocked() {
+        List<RecentIncomingApp> sorted = new ArrayList<>(sRecentIncomingApps.values());
+        sorted.sort((a, b) -> Long.compare(b.lastSeenMs, a.lastSeenMs));
+        JSONArray arr = new JSONArray();
+        for (RecentIncomingApp item : sorted) {
+            JSONObject obj = new JSONObject();
+            try {
+                obj.put("packageName", item.packageName);
+                obj.put("appName", item.appName);
+                obj.put("lastSeenMs", item.lastSeenMs);
+                arr.put(obj);
+            } catch (Throwable ignored) {
+            }
+        }
+        return arr;
+    }
+
+    public static Method findGetActiveRulesMethod(Class<?> subStoreCls) {
+        if (subStoreCls == null) return null;
+        try {
+            Method m = subStoreCls.getDeclaredMethod("getActiveRules", String.class);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    public static boolean isRulePaused(String ruleId) {
+        if (ruleId == null || ruleId.trim().isEmpty()) return false;
+        ensurePrefsLoaded(null);
+        synchronized (sPrefsLock) {
+            return sPausedRuleIds.contains(ruleId.trim());
+        }
+    }
+
+    public static Object filterActiveRulesForHook(Object activeRulesResult) {
+        if (!(activeRulesResult instanceof List)) {
+            return activeRulesResult;
+        }
+        ensurePrefsLoaded(null);
+        List<?> list = (List<?>) activeRulesResult;
+        if (list.isEmpty()) return activeRulesResult;
+        synchronized (sPrefsLock) {
+            if (sPausedRuleIds.isEmpty()) {
+                return activeRulesResult;
+            }
+        }
+        List<Object> filtered = new ArrayList<>(list.size());
+        for (Object rule : list) {
+            if (rule == null) continue;
+            String ruleId = callString(rule, "getRuleId");
+            if (!isRulePaused(ruleId)) {
+                filtered.add(rule);
+            }
+        }
+        return filtered;
+    }
+
+    private static void recordRecentIncomingApp(String pkg, String appName) {
+        if (pkg == null) return;
+        String cleanPkg = pkg.trim();
+        if (cleanPkg.isEmpty() || BridgeProtocol.VOICEASSIST_PACKAGE.equals(cleanPkg)) return;
+        ensurePrefsLoaded(null);
+        String cleanName = appName != null ? appName.trim() : "";
+        long now = System.currentTimeMillis();
+        synchronized (sPrefsLock) {
+            RecentIncomingApp existing = sRecentIncomingApps.get(cleanPkg);
+            String finalName = !cleanName.isEmpty() ? cleanName : (existing != null ? existing.appName : "");
+            boolean unchangedRecent = existing != null
+                    && finalName.equals(existing.appName)
+                    && (now - existing.lastSeenMs) < 30_000L;
+            if (unchangedRecent) return;
+            sRecentIncomingApps.put(cleanPkg, new RecentIncomingApp(cleanPkg, finalName, now));
+            if (sRecentIncomingApps.size() > MAX_RECENT_INCOMING_APPS) {
+                List<RecentIncomingApp> sorted = new ArrayList<>(sRecentIncomingApps.values());
+                sorted.sort((a, b) -> Long.compare(b.lastSeenMs, a.lastSeenMs));
+                sRecentIncomingApps.clear();
+                for (int i = 0; i < Math.min(MAX_RECENT_INCOMING_APPS, sorted.size()); i++) {
+                    RecentIncomingApp item = sorted.get(i);
+                    sRecentIncomingApps.put(item.packageName, item);
+                }
+            }
+            persistRecentIncomingAppsLocked();
+        }
+    }
+
+    public static boolean onIncomingRpcAndCheckBlocked(Object rpcCall) {
+        if (rpcCall == null) return false;
+        try {
+            Object methodObj = rpcCall.getClass().getMethod("getRpccallMethod").invoke(rpcCall);
+            if (!"notif.forward".equals(methodObj)) return false;
+            Object paramsObj = rpcCall.getClass().getMethod("getRpccallParams").invoke(rpcCall);
+            if (!(paramsObj instanceof JSONObject)) return false;
+            JSONObject notifJson = ((JSONObject) paramsObj).optJSONObject("notification");
+            if (notifJson == null) return false;
+
+            String pkg = notifJson.optString("packageName", "").trim();
+            if (pkg.isEmpty()) return false;
+            String appName = notifJson.optString("appName", "").trim();
+            recordRecentIncomingApp(pkg, appName);
+
+            ensurePrefsLoaded(null);
+            synchronized (sPrefsLock) {
+                return sBlockedIncomingPackages.contains(pkg);
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static boolean isIncomingNotificationBlocked(String tag, Notification notification) {
+        if (notification == null || notification.extras == null) return false;
+        Bundle extras = notification.extras;
+        boolean isNfTag = tag != null && (tag.startsWith("nf:") || tag.startsWith("nf_summary:"));
+        String pkg = extras.getString("hyperOs.packageName", "");
+        if (pkg == null) pkg = "";
+        pkg = pkg.trim();
+        if (!isNfTag && !(tag == null && !pkg.isEmpty())) {
+            return false;
+        }
+        if (pkg.isEmpty()) {
+            return false;
+        }
+        String appName = extras.getString("hyperOs.appName", "");
+        recordRecentIncomingApp(pkg, appName);
+        ensurePrefsLoaded(null);
+        synchronized (sPrefsLock) {
+            return sBlockedIncomingPackages.contains(pkg);
         }
     }
 
@@ -306,7 +564,11 @@ public final class VoiceAssistBridgeHandler {
                 case "delete_rule":
                     return BridgeProtocol.okBundle(handleDeleteRule(payload).toString());
                 case "clear_rules":
-                    return BridgeProtocol.okBundle(handleClearRules().toString());
+                    return BridgeProtocol.okBundle(handleClearRules(payload).toString());
+                case "set_rule_paused":
+                    return BridgeProtocol.okBundle(handleSetRulePaused(payload).toString());
+                case "set_incoming_blocked_packages":
+                    return BridgeProtocol.okBundle(handleSetIncomingBlockedPackages(payload).toString());
                 default:
                     return BridgeProtocol.errorBundle("unknown voiceassist action: " + action);
             }
@@ -555,6 +817,18 @@ public final class VoiceAssistBridgeHandler {
             }
         }
         out.put("permissions", permMap);
+
+        ensurePrefsLoaded(context);
+        JSONArray blockedArr = new JSONArray();
+        JSONArray recentArr;
+        synchronized (sPrefsLock) {
+            for (String pkg : sBlockedIncomingPackages) {
+                blockedArr.put(pkg);
+            }
+            recentArr = recentIncomingAppsToJsonLocked();
+        }
+        out.put("blockedIncomingPackages", blockedArr);
+        out.put("recentIncomingApps", recentArr);
         return out;
     }
 
@@ -632,6 +906,26 @@ public final class VoiceAssistBridgeHandler {
         Method setRule = sSubscriptionStore.getClass().getMethod("setRule", deviceRefCls, deviceRefCls, filterCls);
         String ruleId = String.valueOf(setRule.invoke(sSubscriptionStore, sourceRef, targetRef, filterObj));
 
+        ensurePrefsLoaded(context);
+        boolean paused = false;
+        String oldRuleId = payload.optString("oldRuleId", "").trim();
+        synchronized (sPrefsLock) {
+            if (!oldRuleId.isEmpty() && !oldRuleId.equals(ruleId)) {
+                sPausedRuleIds.remove(oldRuleId);
+            }
+            if (payload.has("paused")) {
+                paused = payload.optBoolean("paused", false);
+                if (paused) {
+                    sPausedRuleIds.add(ruleId);
+                } else {
+                    sPausedRuleIds.remove(ruleId);
+                }
+            } else {
+                paused = sPausedRuleIds.contains(ruleId);
+            }
+            persistStringSetLocked(KEY_PAUSED_RULE_IDS, sPausedRuleIds);
+        }
+
         // 顺手确保 NotificationForwardListener 通知监听权限已就绪
         boolean nlsGranted = isNlsGranted(context);
         if (!nlsGranted) {
@@ -641,38 +935,159 @@ public final class VoiceAssistBridgeHandler {
 
         JSONObject out = new JSONObject();
         out.put("ruleId", ruleId);
+        out.put("paused", paused);
         out.put("nlsGranted", nlsGranted);
         return out;
     }
 
     private static JSONObject handleDeleteRule(JSONObject payload) throws Exception {
         ensureStoreAvailable();
-        String ruleId = payload.optString("ruleId", "");
+        ensurePrefsLoaded(null);
+        String ruleId = payload.optString("ruleId", "").trim();
+        String src = payload.optString("sourceDeviceId", "");
+        String dst = payload.optString("targetDeviceId", "");
         boolean deleted;
         if (!ruleId.isEmpty()) {
             Method removeRule = sSubscriptionStore.getClass().getMethod("removeRule", String.class);
             deleted = Boolean.TRUE.equals(removeRule.invoke(sSubscriptionStore, ruleId));
         } else {
-            String src = payload.getString("sourceDeviceId");
-            String dst = payload.getString("targetDeviceId");
             Method deleteByTarget = sSubscriptionStore.getClass().getMethod("deleteByTarget", String.class, String.class);
             deleted = Boolean.TRUE.equals(deleteByTarget.invoke(sSubscriptionStore, src, dst));
         }
-        String revokeTargetId = payload.optString("revokeTargetId", "");
-        if (!revokeTargetId.isEmpty() && sPermissionStore != null) {
+        synchronized (sPrefsLock) {
+            boolean changed = !ruleId.isEmpty() && sPausedRuleIds.remove(ruleId);
+            if (!dst.isEmpty()) {
+                pruneMissingPausedRuleIdsLocked();
+                changed = true;
+            }
+            if (changed) {
+                persistStringSetLocked(KEY_PAUSED_RULE_IDS, sPausedRuleIds);
+            }
+        }
+        String revokeTargetId = payload.optString("revokeTargetId", "").trim();
+        boolean revoked = false;
+        if (!revokeTargetId.isEmpty() && sPermissionStore != null && !hasRemainingRuleForTarget(revokeTargetId)) {
             Method revoke = sPermissionStore.getClass().getMethod("revoke", String.class);
             revoke.invoke(sPermissionStore, revokeTargetId);
+            revoked = true;
         }
         JSONObject out = new JSONObject();
         out.put("deleted", deleted);
+        out.put("revoked", revoked);
         return out;
     }
 
-    private static JSONObject handleClearRules() throws Exception {
+    private static boolean hasRemainingRuleForTarget(String targetDeviceId) {
+        if (sSubscriptionStore == null || targetDeviceId == null || targetDeviceId.isEmpty()) {
+            return false;
+        }
+        try {
+            Object rules = sSubscriptionStore.getClass().getMethod("getAllRules").invoke(sSubscriptionStore);
+            if (rules instanceof List) {
+                for (Object rule : (List<?>) rules) {
+                    if (rule == null) continue;
+                    Object dst = callObj(rule, "getTarget");
+                    if (dst != null && targetDeviceId.equals(callString(dst, "getDeviceId"))) {
+                        return true;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private static void pruneMissingPausedRuleIdsLocked() {
+        if (sSubscriptionStore == null || sPausedRuleIds.isEmpty()) return;
+        try {
+            Object rules = sSubscriptionStore.getClass().getMethod("getAllRules").invoke(sSubscriptionStore);
+            if (rules instanceof List) {
+                Set<String> existingIds = new HashSet<>();
+                for (Object rule : (List<?>) rules) {
+                    if (rule == null) continue;
+                    String id = callString(rule, "getRuleId").trim();
+                    if (!id.isEmpty()) existingIds.add(id);
+                }
+                sPausedRuleIds.retainAll(existingIds);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static JSONObject handleClearRules(JSONObject payload) throws Exception {
         ensureStoreAvailable();
+        ensurePrefsLoaded(null);
         sSubscriptionStore.getClass().getMethod("clearAll").invoke(sSubscriptionStore);
+        synchronized (sPrefsLock) {
+            if (!sPausedRuleIds.isEmpty()) {
+                sPausedRuleIds.clear();
+                persistStringSetLocked(KEY_PAUSED_RULE_IDS, sPausedRuleIds);
+            }
+        }
+        boolean revokePermissions = payload.optBoolean("revokePermissions", true);
+        if (revokePermissions && sPermissionStore != null) {
+            try {
+                Method getAll = sPermissionStore.getClass().getMethod("getAll");
+                Object map = getAll.invoke(sPermissionStore);
+                if (map instanceof Map) {
+                    Method revoke = sPermissionStore.getClass().getMethod("revoke", String.class);
+                    List<String> keys = new ArrayList<>();
+                    for (Object k : ((Map<?, ?>) map).keySet()) {
+                        if (k != null) keys.add(k.toString());
+                    }
+                    for (String targetId : keys) {
+                        revoke.invoke(sPermissionStore, targetId);
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
         JSONObject out = new JSONObject();
         out.put("cleared", true);
+        return out;
+    }
+
+    private static JSONObject handleSetRulePaused(JSONObject payload) throws Exception {
+        ensurePrefsLoaded(null);
+        String ruleId = payload.getString("ruleId").trim();
+        boolean paused = payload.optBoolean("paused", false);
+        synchronized (sPrefsLock) {
+            if (paused) {
+                sPausedRuleIds.add(ruleId);
+            } else {
+                sPausedRuleIds.remove(ruleId);
+            }
+            persistStringSetLocked(KEY_PAUSED_RULE_IDS, sPausedRuleIds);
+        }
+        JSONObject out = new JSONObject();
+        out.put("ruleId", ruleId);
+        out.put("paused", paused);
+        return out;
+    }
+
+    private static JSONObject handleSetIncomingBlockedPackages(JSONObject payload) throws Exception {
+        ensurePrefsLoaded(null);
+        JSONArray inputArr = payload.optJSONArray("packages");
+        Set<String> updated = new LinkedHashSet<>();
+        if (inputArr != null) {
+            for (int i = 0; i < inputArr.length(); i++) {
+                String pkg = inputArr.optString(i, "").trim();
+                if (!pkg.isEmpty()) {
+                    updated.add(pkg);
+                }
+            }
+        }
+        synchronized (sPrefsLock) {
+            sBlockedIncomingPackages.clear();
+            sBlockedIncomingPackages.addAll(updated);
+            persistStringSetLocked(KEY_BLOCKED_INCOMING_PKGS, sBlockedIncomingPackages);
+        }
+        JSONArray resultArr = new JSONArray();
+        for (String pkg : updated) {
+            resultArr.put(pkg);
+        }
+        JSONObject out = new JSONObject();
+        out.put("blockedIncomingPackages", resultArr);
         return out;
     }
 
@@ -684,8 +1099,10 @@ public final class VoiceAssistBridgeHandler {
 
     private static JSONObject serializeRule(Object rule) throws Exception {
         JSONObject obj = new JSONObject();
-        obj.put("ruleId", callString(rule, "getRuleId"));
+        String ruleId = callString(rule, "getRuleId");
+        obj.put("ruleId", ruleId);
         obj.put("status", callString(rule, "getStatus"));
+        obj.put("paused", isRulePaused(ruleId));
         Object src = callObj(rule, "getSource");
         if (src != null) {
             JSONObject s = new JSONObject();

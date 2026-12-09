@@ -134,7 +134,7 @@ fun ModuleTab(
                     mountedCount = mountedCount,
                     versionLabel = "$moduleVersionLabel\n$archLabel",
                     solutionMode = solutionMode,
-                    activeRuleCount = rules.size,
+                    activeRuleCount = rules.count { it.status == "active" && !it.paused },
                     nativeReceiveCount = nativeReceiveCount,
                     nativeSendCount = nativeSendCount,
                     enabledSwitchCount = enabledConnectivityCount,

@@ -28,12 +28,31 @@ public class VoiceAssistHook {
         hookApplicationOnCreate();
         hookConstructors(cl, VoiceAssistBridgeHandler.CLS_SUB_STORE, (obj, args) ->
                 VoiceAssistBridgeHandler.onSubscriptionStoreCreated(obj));
+        hookSubscriptionStoreActiveRules(cl);
         hookConstructors(cl, VoiceAssistBridgeHandler.CLS_PERM_STORE, (obj, args) ->
                 VoiceAssistBridgeHandler.onPermissionStoreCreated(obj));
         hookConstructors(cl, VoiceAssistBridgeHandler.CLS_MANAGE_TOOL,
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(cl);
         hookFocusIslandSync(cl);
+    }
+
+    private static void hookSubscriptionStoreActiveRules(ClassLoader cl) {
+        try {
+            Class<?> storeCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_SUB_STORE);
+            Method getActive = VoiceAssistBridgeHandler.findGetActiveRulesMethod(storeCls);
+            if (getActive != null) {
+                XposedBridge.hookMethod(getActive, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        param.setResult(VoiceAssistBridgeHandler.filterActiveRulesForHook(param.getResult()));
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked NotificationSubscriptionStore.getActiveRules");
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook getActiveRules: " + t.getMessage());
+        }
     }
 
     private interface ConstructorCallback {
@@ -205,7 +224,12 @@ public class VoiceAssistHook {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.args != null && param.args.length >= 2) {
-                            FocusIslandSyncHelper.captureIncomingFocus(param.args[1]);
+                            Object rpcCall = param.args[1];
+                            if (VoiceAssistBridgeHandler.onIncomingRpcAndCheckBlocked(rpcCall)) {
+                                param.setResult(null);
+                                return;
+                            }
+                            FocusIslandSyncHelper.captureIncomingFocus(rpcCall);
                         }
                     }
                 });
@@ -229,18 +253,26 @@ public class VoiceAssistHook {
                             if (param.args != null && param.args.length >= 3) {
                                 Object tagObj = param.args[0];
                                 Object notifObj = param.args[2];
-                                if (tagObj instanceof String && notifObj instanceof Notification) {
-                                    FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                            VoiceAssistBridgeHandler.getAppContext(),
-                                            (String) tagObj,
-                                            (Notification) notifObj
-                                    );
+                                String tag = tagObj instanceof String ? (String) tagObj : null;
+                                if (notifObj instanceof Notification) {
+                                    Notification notif = (Notification) notifObj;
+                                    if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(tag, notif)) {
+                                        param.setResult(null);
+                                        return;
+                                    }
+                                    if (tag != null) {
+                                        FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                                VoiceAssistBridgeHandler.getAppContext(),
+                                                tag,
+                                                notif
+                                        );
+                                    }
                                 }
                             }
                         }
                     }
             );
-            XposedBridge.log(TAG + "Hooked NotificationManager.notify for focus island sync");
+            XposedBridge.log(TAG + "Hooked NotificationManager.notify for incoming filter and focus sync");
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook NotificationManager.notify: " + t.getMessage());
         }
@@ -255,10 +287,15 @@ public class VoiceAssistHook {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             if (param.args != null && param.args.length >= 2 && param.args[1] instanceof Notification) {
+                                Notification notif = (Notification) param.args[1];
+                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(null, notif)) {
+                                    param.setResult(null);
+                                    return;
+                                }
                                 FocusIslandSyncHelper.applyIncomingFocusIfMatched(
                                         VoiceAssistBridgeHandler.getAppContext(),
                                         null,
-                                        (Notification) param.args[1]
+                                        notif
                                 );
                             }
                         }

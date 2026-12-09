@@ -27,6 +27,7 @@ import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
 import com.xiaomi.mirror.fix.ui.InstalledAppInfo
 import com.xiaomi.mirror.fix.ui.NativeSubscriptionEntry
 import com.xiaomi.mirror.fix.ui.PresetAppCatalog
+import com.xiaomi.mirror.fix.ui.RecentIncomingAppInfo
 import com.xiaomi.mirror.fix.ui.RemoteAppCatalogSnapshot
 import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
 import com.xiaomi.mirror.fix.ui.RulePresetMode
@@ -52,7 +53,7 @@ private enum class AppPickTarget {
 }
 
 @Composable
-private fun ConfirmDestructiveDialog(
+internal fun ConfirmDestructiveDialog(
     show: Boolean,
     title: String,
     summary: String,
@@ -113,6 +114,7 @@ internal fun RuleEditorDialog(
     var includeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.includeTextRegex) }
     var excludeTextRegex by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.excludeTextRegex) }
     var customRuleText by remember(dev?.deviceId, ruleKey) { mutableStateOf("") }
+    var paused by remember(dev?.deviceId, ruleKey) { mutableStateOf(parsed.paused) }
     var pickerTarget by remember(dev?.deviceId, ruleKey) { mutableStateOf<AppPickTarget?>(null) }
     var showDeleteConfirm by remember(dev?.deviceId, ruleKey) { mutableStateOf(false) }
 
@@ -126,7 +128,8 @@ internal fun RuleEditorDialog(
         senderRegex = senderRegex,
         includeTextRegex = includeTextRegex,
         excludeTextRegex = excludeTextRegex,
-        customRuleText = customRuleText
+        customRuleText = customRuleText,
+        paused = paused
     )
     val validationError = remember(draft) { PresetAppCatalog.validateRuleDraft(draft) }
     val senderError = remember(senderRegex) { PresetAppCatalog.validateRegex(senderRegex) }
@@ -167,6 +170,21 @@ internal fun RuleEditorDialog(
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     overscrollEffect = null
                 ) {
+                    if (existingRule != null) {
+                        item {
+                            SwitchPreference(
+                                title = "启用此转发规则",
+                                summary = if (!paused) {
+                                    "生效中：按下方条件向「${dev.name}」转发通知"
+                                } else {
+                                    "已暂停：保留下方规则条件，暂不向「${dev.name}」推送"
+                                },
+                                checked = !paused,
+                                insideMargin = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
+                                onCheckedChange = { enabled -> paused = !enabled }
+                            )
+                        }
+                    }
                     item {
                         Text(
                             text = "同步范围",
@@ -300,6 +318,11 @@ internal fun RuleEditorDialog(
                                     MiuixTheme.colorScheme.onSurface.copy(alpha = 0.7f)
                                 }
                             )
+                            Text(
+                                text = "系统说明：超级小爱默认拦截原生来电及系统互联组件通知，不参与跨端转发。",
+                                fontSize = 11.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
                         }
                     }
                 }
@@ -348,7 +371,7 @@ internal fun RuleEditorDialog(
         ConfirmDestructiveDialog(
             show = showDeleteConfirm,
             title = "删除转发规则？",
-            summary = "确定删除「${dev?.name ?: existingRule.targetName}」的转发规则？删除后该设备将不再收到本机通知。",
+            summary = "确定删除「${dev?.name ?: existingRule.targetName}」的转发规则？删除后将同时收回该设备的转发授权，不再向其推送通知。",
             confirmText = "确认删除",
             onDismiss = { showDeleteConfirm = false },
             onConfirm = {
@@ -428,6 +451,53 @@ private fun RegexRuleField(
     }
 }
 
+@Composable
+internal fun IncomingBlockedAppsDialog(
+    show: Boolean,
+    blockedPackages: List<String>,
+    recentIncomingApps: List<RecentIncomingAppInfo>,
+    installedApps: List<InstalledAppInfo>,
+    onDismiss: () -> Unit,
+    onSave: (List<String>) -> Unit
+) {
+    val combinedApps = remember(recentIncomingApps, installedApps) {
+        val labelMap = PresetAppCatalog.buildAppLabelMap(installedApps)
+        val merged = linkedMapOf<String, InstalledAppInfo>()
+        recentIncomingApps.forEach { recent ->
+            val cleanPkg = recent.packageName.trim()
+            if (cleanPkg.isNotEmpty()) {
+                val baseLabel = recent.appName.ifBlank { labelMap[cleanPkg] ?: cleanPkg }
+                merged[cleanPkg] = InstalledAppInfo(
+                    packageName = cleanPkg,
+                    label = "$baseLabel [近期收到]",
+                    isSystem = false
+                )
+            }
+        }
+        PresetAppCatalog.buildFallbackCatalogApps().forEach { preset ->
+            merged.putIfAbsent(preset.packageName, preset)
+        }
+        installedApps.forEach { app ->
+            merged.putIfAbsent(app.packageName, app)
+        }
+        merged.values.toList()
+    }
+    val recentPkgs = remember(recentIncomingApps) {
+        recentIncomingApps.map { it.packageName }.toSet()
+    }
+    AppMultiPickerDialog(
+        show = show,
+        title = "本机拒收的小爱通知应用",
+        apps = combinedApps,
+        initialSelected = blockedPackages,
+        pinnedTopPackages = recentPkgs,
+        emptyActionText = "清空屏蔽",
+        allowManualPackageInput = true,
+        onDismiss = onDismiss,
+        onConfirm = onSave
+    )
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun AppMultiPickerDialog(
@@ -441,12 +511,17 @@ internal fun AppMultiPickerDialog(
     remoteDeviceName: String? = null,
     remoteCatalog: RemoteAppCatalogSnapshot? = null,
     remoteLabels: Map<String, String> = emptyMap(),
-    onRefreshRemote: (() -> Unit)? = null
+    onRefreshRemote: (() -> Unit)? = null,
+    pinnedTopPackages: Set<String> = emptySet(),
+    emptyActionText: String = "清空",
+    allowManualPackageInput: Boolean = false
 ) {
     var query by remember(show) { mutableStateOf("") }
+    var manualPkgInput by remember(show) { mutableStateOf("") }
     var showSystemApps by remember(show) { mutableStateOf(false) }
     var includeLocalApps by remember(show) { mutableStateOf(false) }
     var currentSelected by remember(show, initialSelected) { mutableStateOf(initialSelected.toSet()) }
+    var manualAddedPkgs by remember(show) { mutableStateOf(emptySet<String>()) }
     val pinnedInitial = remember(show, initialSelected) { initialSelected.toSet() }
 
     val isRemoteMode = remoteApps != null
@@ -481,9 +556,10 @@ internal fun AppMultiPickerDialog(
         }
     }
 
-    val mergedApps = remember(basePool, pinnedInitial, isRemoteMode, hasRemoteApps, remoteLabels) {
+    val extraPinned = pinnedInitial + manualAddedPkgs
+    val mergedApps = remember(basePool, extraPinned, pinnedTopPackages, isRemoteMode, hasRemoteApps, remoteLabels) {
         val poolSet = basePool.asSequence().map { it.packageName }.toSet()
-        val missingFromPool = pinnedInitial
+        val missingFromPool = extraPinned
             .filter { it !in poolSet }
             .map { pkg ->
                 val known = remoteLabels[pkg]
@@ -491,6 +567,7 @@ internal fun AppMultiPickerDialog(
                     ?: PresetAppCatalog.defaultIslandPackages[pkg]
                     ?: if (pkg == PresetAppCatalog.SMS_PACKAGE) "短信" else pkg
                 val missingTag = when {
+                    allowManualPackageInput -> "已添加"
                     !isRemoteMode -> "本机未安装"
                     hasRemoteApps -> "对端未检测到"
                     else -> "已订阅"
@@ -502,7 +579,8 @@ internal fun AppMultiPickerDialog(
                 )
             }
         (missingFromPool + basePool).sortedWith(
-            compareByDescending<InstalledAppInfo> { it.packageName in pinnedInitial }
+            compareByDescending<InstalledAppInfo> { it.packageName in extraPinned }
+                .thenByDescending { it.packageName in pinnedTopPackages }
                 .thenByDescending { PresetAppCatalog.isPresetApp(it.packageName) }
                 .thenBy { it.isSystem }
                 .thenBy { it.label.lowercase() }
@@ -553,6 +631,36 @@ internal fun AppMultiPickerDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
             )
+            if (allowManualPackageInput) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextField(
+                        value = manualPkgInput,
+                        onValueChange = { manualPkgInput = it },
+                        label = "未列表应用可输入包名，如 com.example.app",
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        text = "添加",
+                        enabled = manualPkgInput.trim().isNotEmpty(),
+                        onClick = {
+                            val pkg = manualPkgInput.trim()
+                            if (pkg.isNotEmpty()) {
+                                currentSelected = currentSelected + pkg
+                                manualAddedPkgs = manualAddedPkgs + pkg
+                                manualPkgInput = ""
+                            }
+                        }
+                    )
+                }
+            }
             SwitchPreference(
                 title = "显示系统应用",
                 summary = "包含日历、时钟、邮件、笔记等系统可启动应用",
@@ -577,7 +685,7 @@ internal fun AppMultiPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 TextButton(
-                    text = "清空",
+                    text = emptyActionText,
                     onClick = { currentSelected = emptySet() },
                     insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
                 )

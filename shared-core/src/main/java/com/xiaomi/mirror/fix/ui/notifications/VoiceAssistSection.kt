@@ -89,6 +89,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
     vaStatus: VoiceAssistStatus,
     vaScopeMissing: Boolean,
     rules: List<ForwardRuleInfo>,
+    appLabelMap: Map<String, String>,
     bypassLockScreen: Boolean,
     syncFocusIsland: Boolean,
     focusSystemUiEnhanced: Boolean,
@@ -97,6 +98,7 @@ internal fun LazyListScope.voiceAssistCoreItems(
     onToggleBypassLockScreen: (Boolean) -> Unit,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
+    onEditIncomingBlockedApps: () -> Unit,
     onRequestVaScope: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
@@ -108,6 +110,17 @@ internal fun LazyListScope.voiceAssistCoreItems(
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
         !showTabletVaRulesExpanded &&
         rules.isEmpty()
+
+    val blockedCount = vaStatus.blockedIncomingPackages.size
+    val blockedSummary = if (blockedCount == 0) {
+        "未屏蔽 · 点击选择不希望在本机弹窗的跨端通知"
+    } else {
+        "已屏蔽 $blockedCount 个：" + PresetAppCatalog.formatAppListShort(
+            vaStatus.blockedIncomingPackages,
+            appLabelMap,
+            limit = 3
+        )
+    }
 
     if (compactOnTablet) {
         item(key = "va_tablet_compact_title") { SmallTitle(text = "超级小爱 · 焦点样式接收", modifier = Modifier.animateItem()) }
@@ -146,6 +159,13 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                     disabledSummary = "已关闭：按普通通知样式显示"
                 )
+                if (vaStatus.alive) {
+                    ArrowPreference(
+                        title = "本机拒收的应用",
+                        summary = blockedSummary,
+                        onClick = onEditIncomingBlockedApps
+                    )
+                }
                 ArrowPreference(
                     title = "展开平板反向转发设置",
                     summary = "仅需要将平板通知转发回手机时使用",
@@ -247,6 +267,13 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                 disabledSummary = "已关闭：仅验证码等默认类型支持样式同步"
             )
+            if (vaStatus.alive) {
+                ArrowPreference(
+                    title = "本机拒收的应用",
+                    summary = blockedSummary,
+                    onClick = onEditIncomingBlockedApps
+                )
+            }
 
             VoiceAssistSystemNotificationEntry(
                 solutionMode = solutionMode,
@@ -279,7 +306,8 @@ internal fun LazyListScope.voiceAssistDeviceItems(
     onRefresh: () -> Unit,
     onRefreshDevices: () -> Unit,
     onShowManualTargetDialog: () -> Unit,
-    onEditDevice: (RemoteDeviceInfo) -> Unit
+    onEditDevice: (RemoteDeviceInfo) -> Unit,
+    onRequestClearRules: () -> Unit
 ) {
     val compactOnTablet = isTabletView &&
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
@@ -384,28 +412,31 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                     .padding(horizontal = 12.dp)
             ) {
                 remoteDevices.forEachIndexed { idx, dev ->
-                    val activeRule = rules.find { it.targetId == dev.deviceId && it.status == "active" }
+                    val targetRule = rules.find { it.targetId == dev.deviceId && it.status == "active" }
+                        ?: rules.find { it.targetId == dev.deviceId }
                     val reachability = resolveVaTargetReachability(
                         device = dev,
                         localDeviceId = vaStatus.localDeviceId,
                         isLocalTablet = isTabletView
                     )
                     val subtitle = when {
+                        targetRule?.paused == true ->
+                            "已暂停转发 · 点击恢复或修改规则"
                         reachability.limitedCloudOnly ->
                             "仅支持附近直连 · 请确认同 Wi-Fi 且开启蓝牙"
                         reachability.dualPhoneCloud ->
-                            if (activeRule != null) {
+                            if (targetRule != null) {
                                 "双手机支持云端转发 · 已配置规则"
                             } else {
                                 "双手机支持云端转发 · 点击设置"
                             }
                         reachability.offline ->
-                            if (activeRule != null) {
+                            if (targetRule != null) {
                                 "设备已离线 · 已配置规则"
                             } else {
                                 "设备已离线 · 点击可预先配置规则"
                             }
-                        activeRule != null ->
+                        targetRule != null ->
                             "已配置转发规则 · 点击修改"
                         else ->
                             "尚未配置规则 · 点击设置"
@@ -440,7 +471,25 @@ internal fun LazyListScope.voiceAssistDeviceItems(
         }
     }
 
-    item(key = "va_rules_title") { SmallTitle(text = "转发规则 (${rules.size})", modifier = Modifier.animateItem()) }
+    item(key = "va_rules_title") {
+        Row(
+            modifier = Modifier
+                .animateItem()
+                .fillMaxWidth()
+                .padding(end = 12.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            SmallTitle(text = "转发规则 (${rules.size})")
+            if (rules.isNotEmpty()) {
+                TextButton(
+                    text = "全部清空",
+                    onClick = onRequestClearRules,
+                    insideMargin = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                )
+            }
+        }
+    }
 
     item(key = "va_rules_card") {
         Card(
@@ -471,8 +520,12 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         localDeviceId = vaStatus.localDeviceId,
                         isLocalTablet = isTabletView
                     )
-                    val statusText = if (rule.status == "active") "生效中" else rule.status
-                    val statusTone = if (rule.status == "active") BadgeTone.SUCCESS else BadgeTone.WARNING
+                    val statusText = when {
+                        rule.paused -> "已暂停"
+                        rule.status == "active" -> "生效中"
+                        else -> rule.status
+                    }
+                    val statusTone = if (rule.status == "active" && !rule.paused) BadgeTone.SUCCESS else BadgeTone.WARNING
                     val breakdown = PresetAppCatalog.summarizeRuleBreakdown(rule, appLabelMap)
                     val showCustomNote = rule.ruleText.isNotBlank() &&
                         !isRuleTextRedundant(rule.ruleText, breakdown)

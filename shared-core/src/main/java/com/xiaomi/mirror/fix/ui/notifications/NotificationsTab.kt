@@ -83,9 +83,12 @@ fun NotificationsTab(
     onToggleLegacyShareNotification: (Boolean) -> Unit,
     onUpsertRule: (
         target: RemoteDeviceInfo,
+        oldRuleId: String?,
         draft: PresetAppCatalog.RuleDraft
     ) -> Unit,
     onDeleteRule: (ForwardRuleInfo) -> Unit,
+    onClearRules: () -> Unit,
+    onSaveIncomingBlockedPackages: (List<String>) -> Unit,
     onOpenAppDetails: (String) -> Unit
 ) {
     var editingDevice by remember { mutableStateOf<RemoteDeviceInfo?>(null) }
@@ -94,14 +97,23 @@ fun NotificationsTab(
     var showManualNativeDialog by remember { mutableStateOf(false) }
     var editingSendTarget by remember { mutableStateOf<NativeSubscriptionEntry?>(null) }
     var showTabletVaRulesExpanded by remember { mutableStateOf(false) }
+    var showClearRulesConfirm by remember { mutableStateOf(false) }
+    var showIncomingBlockDialog by remember { mutableStateOf(false) }
 
     val isTablet = remember(nativeNotifyState.isTablet) {
         MilinkNotificationHelper.isPadBuild() || nativeNotifyState.isTablet
     }
 
     val legacyNotifySwitch = milinkStatus.connectivity.find { it.key == "share_notification" }
-    val mergedRemoteLabels = remember(nativeNotifyState.remoteAppLabels, remoteAppCatalogs) {
+    val mergedRemoteLabels = remember(
+        nativeNotifyState.remoteAppLabels,
+        remoteAppCatalogs,
+        vaStatus.recentIncomingApps
+    ) {
         buildMap {
+            vaStatus.recentIncomingApps.forEach { recent ->
+                if (recent.appName.isNotBlank()) put(recent.packageName, recent.appName)
+            }
             putAll(nativeNotifyState.remoteAppLabels)
             remoteAppCatalogs.values.forEach { snap ->
                 snap.apps.forEach { put(it.packageName, it.label) }
@@ -269,6 +281,7 @@ fun NotificationsTab(
             vaStatus = vaStatus,
             vaScopeMissing = vaScopeMissing,
             rules = rules,
+            appLabelMap = appLabelMap,
             bypassLockScreen = bypassLockScreen,
             syncFocusIsland = syncFocusIsland,
             focusSystemUiEnhanced = focusSystemUiEnhanced,
@@ -277,6 +290,7 @@ fun NotificationsTab(
             onToggleBypassLockScreen = onToggleBypassLockScreen,
             onToggleSyncFocusIsland = onToggleSyncFocusIsland,
             onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
+            onEditIncomingBlockedApps = { showIncomingBlockDialog = true },
             onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onGrantNls = onGrantNls,
             onOpenNlsSettings = onOpenNlsSettings,
@@ -301,7 +315,8 @@ fun NotificationsTab(
             onRefresh = onRefresh,
             onRefreshDevices = onRefreshVoiceAssistDevices,
             onShowManualTargetDialog = { showManualTargetDialog = true },
-            onEditDevice = { editingDevice = it }
+            onEditDevice = { editingDevice = it },
+            onRequestClearRules = { showClearRulesConfirm = true }
         )
     }
 
@@ -345,8 +360,32 @@ fun NotificationsTab(
                     editingDevice = null
                 },
                 onSave = { dev, draft ->
-                    onUpsertRule(dev, draft)
+                    onUpsertRule(dev, activeRule?.ruleId, draft)
                     editingDevice = null
+                }
+            )
+
+            ConfirmDestructiveDialog(
+                show = showClearRulesConfirm,
+                title = "清空全部转发规则？",
+                summary = "确定移除所有设备的超级小爱转发规则？将同时收回对应设备的转发授权，停止向所有设备转发。",
+                confirmText = "确认清空",
+                onDismiss = { showClearRulesConfirm = false },
+                onConfirm = {
+                    showClearRulesConfirm = false
+                    onClearRules()
+                }
+            )
+
+            IncomingBlockedAppsDialog(
+                show = showIncomingBlockDialog,
+                blockedPackages = vaStatus.blockedIncomingPackages,
+                recentIncomingApps = vaStatus.recentIncomingApps,
+                installedApps = installedApps,
+                onDismiss = { showIncomingBlockDialog = false },
+                onSave = { pkgs ->
+                    showIncomingBlockDialog = false
+                    onSaveIncomingBlockedPackages(pkgs)
                 }
             )
 

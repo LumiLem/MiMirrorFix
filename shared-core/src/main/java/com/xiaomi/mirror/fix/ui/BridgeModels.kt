@@ -65,8 +65,16 @@ data class VoiceAssistStatus(
     val nlsGranted: Boolean = false,
     val localDeviceId: String = "",
     val localDeviceName: String = "",
+    val blockedIncomingPackages: List<String> = emptyList(),
+    val recentIncomingApps: List<RecentIncomingAppInfo> = emptyList(),
     val error: String? = null,
     val needsRestart: Boolean = false
+)
+
+data class RecentIncomingAppInfo(
+    val packageName: String,
+    val appName: String = "",
+    val lastSeenMs: Long = 0L
 )
 
 data class MirrorStatus(
@@ -140,6 +148,7 @@ data class AndGroupModel(
 data class ForwardRuleInfo(
     val ruleId: String,
     val status: String,
+    val paused: Boolean = false,
     val sourceId: String,
     val sourceName: String,
     val targetId: String,
@@ -232,7 +241,8 @@ object PresetAppCatalog {
         val senderRegex: String = "",
         val includeTextRegex: String = "",
         val excludeTextRegex: String = "",
-        val customRuleText: String = ""
+        val customRuleText: String = "",
+        val paused: Boolean = false
     )
 
     fun parseExistingRule(rule: ForwardRuleInfo?): RuleDraft {
@@ -338,7 +348,8 @@ object PresetAppCatalog {
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
-                excludeTextRegex = excludeText
+                excludeTextRegex = excludeText,
+                paused = rule.paused
             )
             nonSmsAppBranches.isNotEmpty() -> {
                 val normalApps = nonSmsAppBranches.filter { !it.second }.flatMap { it.first }.distinct()
@@ -356,7 +367,8 @@ object PresetAppCatalog {
                     includeSmsVerifyCode = hasSmsVerifyBranch,
                     senderRegex = sender,
                     includeTextRegex = includeText,
-                    excludeTextRegex = excludeText
+                    excludeTextRegex = excludeText,
+                    paused = rule.paused
                 )
             }
             hasGlobalIslandBranch -> RuleDraft(
@@ -367,7 +379,8 @@ object PresetAppCatalog {
                 includeSmsVerifyCode = hasSmsVerifyBranch,
                 senderRegex = sender,
                 includeTextRegex = includeText,
-                excludeTextRegex = excludeText
+                excludeTextRegex = excludeText,
+                paused = rule.paused
             )
             hasSmsVerifyBranch -> RuleDraft(
                 mode = RulePresetMode.VERIFY_CODE_ONLY,
@@ -377,7 +390,8 @@ object PresetAppCatalog {
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
-                excludeTextRegex = excludeText
+                excludeTextRegex = excludeText,
+                paused = rule.paused
             )
             else -> RuleDraft(
                 mode = RulePresetMode.ALL_NOTIFICATIONS,
@@ -387,7 +401,8 @@ object PresetAppCatalog {
                 includeSmsVerifyCode = true,
                 senderRegex = sender,
                 includeTextRegex = includeText,
-                excludeTextRegex = excludeText
+                excludeTextRegex = excludeText,
+                paused = rule.paused
             )
         }
     }
@@ -423,7 +438,7 @@ object PresetAppCatalog {
             val validNormal = draft.selectedApps.any { it.isNotBlank() && it !in blockedPackages }
             val validIsland = draft.selectedIslandApps.any { it.isNotBlank() && it !in blockedPackages }
             if (!validNormal && !validIsland && !draft.includeSmsVerifyCode) {
-                return "请至少勾选 1 个应用或开启短信验证码（如需停用可删除规则）"
+                return "请至少勾选 1 个应用或开启短信验证码（临时停用可直接关闭上方「启用此转发规则」）"
             }
         }
         validateRegex(draft.senderRegex)?.let { return "发送人过滤规则有误: $it" }

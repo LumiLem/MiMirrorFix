@@ -27,19 +27,36 @@ public class VoiceAssistHooker {
         hookApplicationOnCreate(module);
         hookConstructors(module, cl, VoiceAssistBridgeHandler.CLS_SUB_STORE, (obj, args) ->
                 VoiceAssistBridgeHandler.onSubscriptionStoreCreated(obj));
+        hookSubscriptionStoreActiveRules(module, cl);
         hookConstructors(module, cl, VoiceAssistBridgeHandler.CLS_PERM_STORE, (obj, args) ->
                 VoiceAssistBridgeHandler.onPermissionStoreCreated(obj));
         hookConstructors(module, cl, VoiceAssistBridgeHandler.CLS_MANAGE_TOOL,
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(module, cl);
+        hookIncomingNotificationHandlers(module, cl);
         MainModule.runOrObserve(
                 "VoiceAssist.focusIslandSync",
                 FocusIslandSyncHelper::isEnabled,
                 () -> {
                     hookForwardOnNotificationPosted(module, cl);
-                    hookFocusIslandSync(module, cl);
+                    hookDeviceServiceFocusSync(module, cl);
                 }
         );
+    }
+
+    private static void hookSubscriptionStoreActiveRules(XposedModule module, ClassLoader cl) {
+        try {
+            Class<?> storeCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_SUB_STORE);
+            Method getActive = VoiceAssistBridgeHandler.findGetActiveRulesMethod(storeCls);
+            if (getActive != null) {
+                module.hook(getActive)
+                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                        .intercept(chain -> VoiceAssistBridgeHandler.filterActiveRulesForHook(chain.proceed()));
+                MainModule.log("Hooked NotificationSubscriptionStore.getActiveRules");
+            }
+        } catch (Throwable t) {
+            MainModule.log("Failed to hook getActiveRules: " + t.getMessage());
+        }
     }
 
     private interface ConstructorCallback {
@@ -218,7 +235,7 @@ public class VoiceAssistHooker {
         return sendCount;
     }
 
-    private static void hookFocusIslandSync(XposedModule module, ClassLoader cl) {
+    private static void hookDeviceServiceFocusSync(XposedModule module, ClassLoader cl) {
         VoiceAssistBridgeHandler.setDeviceServiceHookRegistrar(cls -> {
             try {
                 hookDeviceServiceClass(module, cls);
@@ -238,7 +255,9 @@ public class VoiceAssistHooker {
         if (totalSendCount == 0) {
             MainModule.log("DeviceService.sendMessage not found statically; will hook lazily when DeviceService resolves");
         }
+    }
 
+    private static void hookIncomingNotificationHandlers(XposedModule module, ClassLoader cl) {
         try {
             Class<?> rpcCls = cl.loadClass(VoiceAssistBridgeHandler.CLS_NOTIF_FORWARD_RPC);
             int handleCount = 0;
@@ -247,7 +266,11 @@ public class VoiceAssistHooker {
                         .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                         .intercept(chain -> {
                             if (chain.getArgs().size() >= 2) {
-                                FocusIslandSyncHelper.captureIncomingFocus(chain.getArg(1));
+                                Object rpcCall = chain.getArg(1);
+                                if (VoiceAssistBridgeHandler.onIncomingRpcAndCheckBlocked(rpcCall)) {
+                                    return null;
+                                }
+                                FocusIslandSyncHelper.captureIncomingFocus(rpcCall);
                             }
                             return chain.proceed();
                         });
@@ -269,17 +292,24 @@ public class VoiceAssistHooker {
                         if (chain.getArgs().size() >= 3) {
                             Object tagObj = chain.getArg(0);
                             Object notifObj = chain.getArg(2);
-                            if (tagObj instanceof String && notifObj instanceof Notification) {
-                                FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                        VoiceAssistBridgeHandler.getAppContext(),
-                                        (String) tagObj,
-                                        (Notification) notifObj
-                                );
+                            String tag = tagObj instanceof String ? (String) tagObj : null;
+                            if (notifObj instanceof Notification) {
+                                Notification notif = (Notification) notifObj;
+                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(tag, notif)) {
+                                    return null;
+                                }
+                                if (tag != null) {
+                                    FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                            VoiceAssistBridgeHandler.getAppContext(),
+                                            tag,
+                                            notif
+                                    );
+                                }
                             }
                         }
                         return chain.proceed();
                     });
-            MainModule.log("Hooked NotificationManager.notify for focus island sync");
+            MainModule.log("Hooked NotificationManager.notify for incoming filter and focus sync");
         } catch (Throwable t) {
             MainModule.log("Failed to hook NotificationManager.notify: " + t.getMessage());
         }
@@ -295,10 +325,14 @@ public class VoiceAssistHooker {
                         if (chain.getArgs().size() >= 2) {
                             Object notifObj = chain.getArg(1);
                             if (notifObj instanceof Notification) {
+                                Notification notif = (Notification) notifObj;
+                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(null, notif)) {
+                                    return null;
+                                }
                                 FocusIslandSyncHelper.applyIncomingFocusIfMatched(
                                         VoiceAssistBridgeHandler.getAppContext(),
                                         null,
-                                        (Notification) notifObj
+                                        notif
                                 );
                             }
                         }
