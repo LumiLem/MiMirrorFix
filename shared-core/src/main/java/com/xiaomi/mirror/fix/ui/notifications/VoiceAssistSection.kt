@@ -15,6 +15,8 @@ import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
 import com.xiaomi.mirror.fix.ui.NotificationSolutionMode
 import com.xiaomi.mirror.fix.ui.PresetAppCatalog
+import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
+import com.xiaomi.mirror.fix.ui.VoiceAssistStatus
 import com.xiaomi.mirror.fix.ui.isDualPhoneVoiceAssistPair
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.DeviceListItemRow
