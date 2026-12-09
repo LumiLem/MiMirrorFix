@@ -33,6 +33,7 @@ import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
 import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
+import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
