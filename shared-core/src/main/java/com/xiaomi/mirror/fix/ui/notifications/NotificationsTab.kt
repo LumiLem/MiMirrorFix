@@ -77,6 +77,7 @@ fun NotificationsTab(
     onRemoveNativeSubscription: (feature: String, deviceId: String) -> Unit,
     onFetchRemoteApps: (deviceId: String, forceRefresh: Boolean) -> Unit,
     onRefresh: () -> Unit,
+    onRefreshVoiceAssistDevices: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
     onToggleLegacyShareNotification: (Boolean) -> Unit,
@@ -298,6 +299,7 @@ fun NotificationsTab(
             showTabletVaRulesExpanded = showTabletVaRulesExpanded,
             onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
             onRefresh = onRefresh,
+            onRefreshDevices = onRefreshVoiceAssistDevices,
             onShowManualTargetDialog = { showManualTargetDialog = true },
             onEditDevice = { editingDevice = it }
         )

@@ -277,6 +277,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
     showTabletVaRulesExpanded: Boolean,
     onRequestVaScope: () -> Unit,
     onRefresh: () -> Unit,
+    onRefreshDevices: () -> Unit,
     onShowManualTargetDialog: () -> Unit,
     onEditDevice: (RemoteDeviceInfo) -> Unit
 ) {
@@ -362,7 +363,7 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TextButton(
                         text = "重新扫描",
-                        onClick = onRefresh,
+                        onClick = onRefreshDevices,
                         colors = ButtonDefaults.textButtonColorsPrimary(),
                         modifier = Modifier.weight(1f)
                     )
@@ -423,6 +424,12 @@ internal fun LazyListScope.voiceAssistDeviceItems(
                         HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                     }
                 }
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                ArrowPreference(
+                    title = "重新扫描设备",
+                    summary = "主动刷新同账号设备列表与当前连接状态",
+                    onClick = onRefreshDevices
+                )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 ArrowPreference(
                     title = "手动添加其他设备",

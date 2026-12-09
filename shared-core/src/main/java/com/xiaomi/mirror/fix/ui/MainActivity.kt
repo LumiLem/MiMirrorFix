@@ -906,6 +906,22 @@ private fun ControlCenterApp(
                         }
                     },
                     onRefresh = { refreshAll() },
+                    onRefreshVoiceAssistDevices = {
+                        scope.launch {
+                            val (vs, pair) = client.fetchVoiceAssistState(forceDeviceRefresh = true)
+                            vaStatus = vs
+                            remoteDevices = pair.first
+                            forwardRules = pair.second
+                            showStatus(
+                                when {
+                                    !vs.alive -> vs.error ?: "超级小爱未连接，请在 LSPosed 勾选并重启"
+                                    pair.first.none { !it.isCurrentDevice } -> "已完成扫描，暂未发现其他同账号设备"
+                                    else -> "已刷新设备与状态"
+                                },
+                                longDuration = !vs.alive
+                            )
+                        }
+                    },
                     onGrantNls = {
                         scope.launch {
                             val res = client.callVoiceAssist("grant_nls")

@@ -436,7 +436,9 @@ class BridgeClient(private val context: Context) {
         )
     }
 
-    suspend fun fetchVoiceAssistState(): Pair<VoiceAssistStatus, Pair<List<RemoteDeviceInfo>, List<ForwardRuleInfo>>> =
+    suspend fun fetchVoiceAssistState(
+        forceDeviceRefresh: Boolean = false
+    ): Pair<VoiceAssistStatus, Pair<List<RemoteDeviceInfo>, List<ForwardRuleInfo>>> =
         withContext(Dispatchers.IO) {
             val ping = callVoiceAssist("ping")
             if (!ping.ok) {
@@ -462,7 +464,8 @@ class BridgeClient(private val context: Context) {
             )
 
             val devices = mutableListOf<RemoteDeviceInfo>()
-            val devRes = callVoiceAssist("list_devices")
+            val devPayload = JSONObject().put("forceRefresh", forceDeviceRefresh)
+            val devRes = callVoiceAssist("list_devices", devPayload)
             if (devRes.ok) {
                 val arr = devRes.data.optJSONArray("devices") ?: JSONArray()
                 for (i in 0 until arr.length()) {

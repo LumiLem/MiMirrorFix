@@ -294,7 +294,11 @@ public final class VoiceAssistBridgeHandler {
                 case "grant_nls":
                     return BridgeProtocol.okBundle(handleGrantNls(context).toString());
                 case "list_devices":
-                    return BridgeProtocol.okBundle(handleListDevices(context).toString());
+                    return BridgeProtocol.okBundle(
+                            handleListDevices(context, payload.optBoolean("forceRefresh", false)).toString()
+                    );
+                case "refresh_devices":
+                    return BridgeProtocol.okBundle(handleListDevices(context, true).toString());
                 case "list_rules":
                     return BridgeProtocol.okBundle(handleListRules(context).toString());
                 case "upsert_rule":
@@ -439,7 +443,7 @@ public final class VoiceAssistBridgeHandler {
         }
     }
 
-    private static JSONObject handleListDevices(Context context) throws Exception {
+    private static JSONObject handleListDevices(Context context, boolean forceRefresh) throws Exception {
         JSONObject out = new JSONObject();
         JSONArray arr = new JSONArray();
         if (sDeviceService == null) {
@@ -448,11 +452,17 @@ public final class VoiceAssistBridgeHandler {
             return out;
         }
         ClassLoader cl = context.getClassLoader();
-        Method getDeviceList = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
-        if (getDeviceList == null) {
+        Method listMethod = null;
+        if (forceRefresh) {
+            listMethod = findMethodByName(sDeviceService.getClass(), "refreshDeviceList", 1);
+        }
+        if (listMethod == null) {
+            listMethod = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+        }
+        if (listMethod == null) {
             throw new NoSuchMethodException("getDeviceList(Continuation) not found");
         }
-        Object listObj = invokeSuspend(cl, sDeviceService, getDeviceList);
+        Object listObj = invokeSuspend(cl, sDeviceService, listMethod);
 
         if (listObj instanceof List) {
             for (Object dev : (List<?>) listObj) {
