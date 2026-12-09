@@ -3,6 +3,8 @@
 package com.xiaomi.mirror.fix.ui.layout
 
 import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -11,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.widthIn
@@ -47,15 +51,20 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.LocalPlatformDensity
 import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
@@ -65,6 +74,8 @@ import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBar
 import top.yukonga.miuix.kmp.basic.FloatingNavigationBarItem
 import top.yukonga.miuix.kmp.basic.FloatingToolbarDefaults
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
@@ -83,6 +94,7 @@ import top.yukonga.miuix.kmp.blur.textureBlur
 import top.yukonga.miuix.kmp.glass.GlassBottomSheet
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassDropdownPreference
+import top.yukonga.miuix.kmp.glass.GlassIconButton
 import top.yukonga.miuix.kmp.glass.GlassNavigationBar
 import top.yukonga.miuix.kmp.glass.GlassNavigationBarDefaults
 import top.yukonga.miuix.kmp.glass.GlassNavigationItem
@@ -269,7 +281,7 @@ fun AdaptivePageTopBar(
             isContentScrolled = isContentScrolled,
             contentModifier = insetModifier,
             navigationIcon = navigationIcon,
-            actions = actions,
+            actions = { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() } },
             expandable = expandable,
             progressiveBlur = blurActive,
             backdrop = backdrop,
@@ -302,12 +314,89 @@ fun AdaptivePageTopBar(
                     .background(barColor)
                     .then(insetModifier),
                 navigationIcon = navigationIcon,
-                actions = actions,
+                actions = { Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { actions() } },
                 expandable = expandable,
                 color = Color.Transparent,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
                 centerObstructionStart = centerObstructionStart
+            )
+        }
+    }
+}
+
+@Composable
+fun isInMultiWindowMode(): Boolean {
+    LocalConfiguration.current
+    return LocalContext.current.findActivity()?.isInMultiWindowMode == true
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+@Composable
+fun AdaptiveTopBarIconButton(
+    onClick: () -> Unit,
+    imageVector: ImageVector,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    tint: Color = MiuixTheme.colorScheme.onSurface
+) {
+    val appearance = LocalUiAppearance.current
+    val useGlassTopBar = appearance.glassEffectsEnabled && appearance.barStyle == NavigationBarStyle.OS4_GLASS
+    if (useGlassTopBar) {
+        GlassIconButton(onClick = onClick, modifier = modifier) {
+            Icon(
+                imageVector = imageVector,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(28.dp)
+            )
+        }
+    } else {
+        IconButton(onClick = onClick, modifier = modifier) {
+            Icon(
+                imageVector = imageVector,
+                contentDescription = contentDescription,
+                tint = tint,
+                modifier = Modifier.size(24.dp)
+            )
+        }
+    }
+}
+
+@Composable
+fun AdaptiveBackNavigationIcon(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val appearance = LocalUiAppearance.current
+    val useGlassTopBar = appearance.glassEffectsEnabled && appearance.barStyle == NavigationBarStyle.OS4_GLASS
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val iconModifier = Modifier
+        .size(if (useGlassTopBar) 28.dp else 24.dp)
+        .graphicsLayer { if (isRtl) scaleX = -1f }
+    val image = if (useGlassTopBar) AppSymbols.ChevronBackward else AppSymbols.Back
+
+    if (useGlassTopBar) {
+        GlassIconButton(onClick = onClick, modifier = modifier) {
+            Icon(
+                imageVector = image,
+                contentDescription = "返回",
+                tint = MiuixTheme.colorScheme.onSurface,
+                modifier = iconModifier
+            )
+        }
+    } else {
+        IconButton(onClick = onClick, modifier = modifier) {
+            Icon(
+                imageVector = image,
+                contentDescription = "返回",
+                tint = MiuixTheme.colorScheme.onSurface,
+                modifier = iconModifier
             )
         }
     }

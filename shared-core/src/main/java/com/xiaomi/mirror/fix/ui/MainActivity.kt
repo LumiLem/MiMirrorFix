@@ -62,6 +62,7 @@ import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
+import com.xiaomi.mirror.fix.ui.layout.isInMultiWindowMode
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
 import com.xiaomi.mirror.fix.ui.notifications.NotificationHistoryScreen
@@ -1331,6 +1332,7 @@ private fun ControlCenterApp(
                 NavSwipeDirection.None
             }
 
+            val navCornerRadius = if (isInMultiWindowMode()) 0.dp else rememberNavSystemCornerRadius()
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1338,7 +1340,7 @@ private fun ControlCenterApp(
             ) {
                 NavDisplay(
                     backStack = backStack,
-                    effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                    effects = NavDisplayEffects(cornerClipRadius = navCornerRadius),
                     onBack = {
                         if (backStack.size > 1) {
                             backStack.removeLastOrNull()
@@ -1470,8 +1472,7 @@ private fun ControlCenterApp(
                                     }
                                     refreshHistory(silent = true)
                                 }
-                            },
-                            onShowMessage = { msg -> showStatus(msg) }
+                            }
                         )
                     }
                 }

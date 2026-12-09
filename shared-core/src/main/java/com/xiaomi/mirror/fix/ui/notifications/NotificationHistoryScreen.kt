@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -34,10 +35,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
@@ -46,25 +50,22 @@ import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveBackNavigationIcon
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
 import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
-import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
-import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
-import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.SnackbarDuration
 import top.yukonga.miuix.kmp.basic.SnackbarHost
 import top.yukonga.miuix.kmp.basic.SnackbarHostState
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextField
-import top.yukonga.miuix.kmp.blur.layerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.preference.SwitchPreference
@@ -95,18 +96,15 @@ fun NotificationHistoryScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onClear: (channel: String?) -> Unit,
-    onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
-    onShowMessage: (String) -> Unit
+    onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val localSnackbar = remember { SnackbarHostState() }
-    val appearance = LocalUiAppearance.current
     val subpageInsets = rememberAppPageInsets(
         startAlreadyReserved = false,
         overlayStart = { 0.dp }
     )
-    val overlayBackdrop = rememberBlurBackdrop(appearance.glassEffectsEnabled)
 
     var channelFilter by remember { mutableStateOf(HistoryChannelFilter.ALL) }
     var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
@@ -141,49 +139,32 @@ fun NotificationHistoryScreen(
 
     CompositionLocalProvider(
         LocalAppPageInsets provides subpageInsets,
-        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified },
-        LocalOverlayBackdrop provides overlayBackdrop
+        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified }
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MiuixTheme.colorScheme.surface)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .then(if (overlayBackdrop != null) Modifier.layerBackdrop(overlayBackdrop) else Modifier)
+            AdaptiveTabScaffold(
+                title = "收发历史",
+                outerPadding = subpageInsets.safeInsets.asPaddingValues(),
+                navigationIcon = {
+                    AdaptiveBackNavigationIcon(onClick = onBack)
+                },
+                actions = {
+                    AdaptiveTopBarIconButton(
+                        onClick = onRefresh,
+                        imageVector = AppSymbols.Refresh,
+                        contentDescription = "刷新"
+                    )
+                    AdaptiveTopBarIconButton(
+                        onClick = { showClearConfirm = true },
+                        imageVector = AppSymbols.Delete,
+                        contentDescription = "清空"
+                    )
+                }
             ) {
-                AdaptiveTabScaffold(
-                    title = "收发历史",
-                    outerPadding = subpageInsets.safeInsets.asPaddingValues(),
-                    expandableOverride = false,
-                    navigationIcon = {
-                        IconButton(onClick = onBack) {
-                            Icon(
-                                imageVector = AppSymbols.BackArrow,
-                                contentDescription = "返回",
-                                tint = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
-                    },
-                    actions = {
-                        IconButton(onClick = onRefresh) {
-                            Icon(
-                                imageVector = AppSymbols.Refresh,
-                                contentDescription = "刷新",
-                                tint = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(onClick = { showClearConfirm = true }) {
-                            Icon(
-                                imageVector = AppSymbols.Delete,
-                                contentDescription = "清空",
-                                tint = MiuixTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                ) {
                     item(key = "history_status") {
                         HistoryConnectionSummaryCard(snapshot = snapshot)
                     }
@@ -312,8 +293,14 @@ fun NotificationHistoryScreen(
                             )
                         }
                     }
+                    item(key = "history_bottom_spacer") {
+                        Spacer(
+                            modifier = Modifier
+                                .height(12.dp)
+                                .navigationBarsPadding()
+                        )
+                    }
                 }
-            }
 
             HistoryDetailDialog(
                 entry = inspectedEntry,
@@ -321,7 +308,6 @@ fun NotificationHistoryScreen(
                 onCopy = { detail ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("MiMirrorFix 通知记录", detail))
-                    onShowMessage("已复制诊断详情到剪贴板")
                     scope.launch {
                         localSnackbar.newestSnackbarData()?.dismiss()
                         localSnackbar.showSnackbar(
@@ -470,97 +456,112 @@ private fun HistoryEntryCard(
         else -> ""
     }
 
+    val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     Card(modifier = Modifier.fillMaxWidth()) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text(
-                    text = appDisplay,
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f)
-                )
-                Spacer(modifier = Modifier.size(8.dp))
-                Text(
-                    text = timeText,
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = appDisplay,
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Spacer(modifier = Modifier.size(8.dp))
+                    Text(
+                        text = timeText,
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                StatusBadge(
-                    text = if (isOutgoing) "发出 ↑" else "收到 ↓",
-                    tone = if (isOutgoing) BadgeTone.PRIMARY else BadgeTone.SUCCESS
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    StatusBadge(
+                        text = if (isOutgoing) "发出 ↑" else "收到 ↓",
+                        tone = if (isOutgoing) BadgeTone.PRIMARY else BadgeTone.SUCCESS
+                    )
+                    StatusBadge(text = channelLabel, tone = BadgeTone.NEUTRAL)
+                    StatusBadge(text = statusLabel, tone = statusTone)
+                    if (transportLabel.isNotEmpty()) {
+                        StatusBadge(text = transportLabel, tone = BadgeTone.NEUTRAL)
+                    }
+                }
+
+                val peerDisplay = entry.peerName.ifBlank { entry.peerId.ifBlank { "未标识设备" } }
+                val pkgPart = if (entry.packageName.isNotBlank() && entry.packageName != appDisplay) {
+                    " · ${entry.packageName}"
+                } else {
+                    ""
+                }
+                Text(
+                    text = "${if (isOutgoing) "发往" else "来自"}: $peerDisplay$pkgPart",
+                    fontSize = 12.sp,
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
-                StatusBadge(text = channelLabel, tone = BadgeTone.NEUTRAL)
-                StatusBadge(text = statusLabel, tone = statusTone)
-                if (transportLabel.isNotEmpty()) {
-                    StatusBadge(text = transportLabel, tone = BadgeTone.NEUTRAL)
+
+                if (entry.title.isNotBlank() || entry.content.isNotBlank()) {
+                    val preview = listOf(entry.title, entry.content)
+                        .filter { it.isNotBlank() }
+                        .joinToString(" · ")
+                    Text(
+                        text = preview,
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                } else if (hideContent) {
+                    Text(
+                        text = "（隐私模式已隐藏标题与正文）",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
+
+                if (entry.reason.isNotBlank()) {
+                    Text(
+                        text = entry.reason,
+                        fontSize = 12.sp,
+                        color = if (statusTone == BadgeTone.WARNING) {
+                            MiuixTheme.colorScheme.error
+                        } else {
+                            MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        },
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
-
-            val peerDisplay = entry.peerName.ifBlank { entry.peerId.ifBlank { "未标识设备" } }
-            val pkgPart = if (entry.packageName.isNotBlank() && entry.packageName != appDisplay) {
-                " · ${entry.packageName}"
-            } else {
-                ""
-            }
-            Text(
-                text = "${if (isOutgoing) "发往" else "来自"}: $peerDisplay$pkgPart",
-                fontSize = 12.sp,
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+            Icon(
+                imageVector = AppSymbols.ChevronForward,
+                contentDescription = null,
+                tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                modifier = Modifier
+                    .size(16.dp)
+                    .graphicsLayer { if (isRtl) scaleX = -1f }
             )
-
-            if (entry.title.isNotBlank() || entry.content.isNotBlank()) {
-                val preview = listOf(entry.title, entry.content)
-                    .filter { it.isNotBlank() }
-                    .joinToString(" · ")
-                Text(
-                    text = preview,
-                    fontSize = 13.sp,
-                    color = MiuixTheme.colorScheme.onSurface,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            } else if (hideContent) {
-                Text(
-                    text = "（隐私模式已隐藏标题与正文）",
-                    fontSize = 12.sp,
-                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                )
-            }
-
-            if (entry.reason.isNotBlank()) {
-                Text(
-                    text = entry.reason,
-                    fontSize = 12.sp,
-                    color = if (statusTone == BadgeTone.WARNING) {
-                        MiuixTheme.colorScheme.error
-                    } else {
-                        MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    },
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
         }
     }
 }
@@ -584,12 +585,11 @@ private fun HistoryDetailDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Column(
+                SelectionContainer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(260.dp)
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = detailText,

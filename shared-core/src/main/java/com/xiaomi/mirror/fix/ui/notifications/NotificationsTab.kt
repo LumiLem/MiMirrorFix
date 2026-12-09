@@ -34,12 +34,10 @@ import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
-import top.yukonga.miuix.kmp.basic.Icon
-import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
-import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -329,13 +327,11 @@ fun NotificationsTab(
         title = "跨设备通知",
         outerPadding = outerPadding,
         actions = {
-            IconButton(onClick = onOpenHistory) {
-                Icon(
-                    imageVector = AppSymbols.History,
-                    contentDescription = "收发历史",
-                    tint = MiuixTheme.colorScheme.onSurface
-                )
-            }
+            AdaptiveTopBarIconButton(
+                onClick = onOpenHistory,
+                imageVector = AppSymbols.History,
+                contentDescription = "收发历史"
+            )
         },
         content = {
             renderSolutionCard()

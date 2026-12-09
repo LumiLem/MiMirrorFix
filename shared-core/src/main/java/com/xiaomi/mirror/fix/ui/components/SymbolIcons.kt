@@ -9,12 +9,15 @@ import androidx.compose.ui.unit.dp
 import top.yukonga.miuix.kmp.icon.MiuixIcons
 import top.yukonga.miuix.kmp.icon.symbol.Add
 import top.yukonga.miuix.kmp.icon.symbol.AppSettings
+import top.yukonga.miuix.kmp.icon.symbol.Back
+import top.yukonga.miuix.kmp.icon.symbol.ChevronBackward
 import top.yukonga.miuix.kmp.icon.symbol.ChevronForward
 import top.yukonga.miuix.kmp.icon.symbol.Delete
 import top.yukonga.miuix.kmp.icon.symbol.Info
 import top.yukonga.miuix.kmp.icon.symbol.NotificationReminders
 import top.yukonga.miuix.kmp.icon.symbol.PadDevice
 import top.yukonga.miuix.kmp.icon.symbol.Phone
+import top.yukonga.miuix.kmp.icon.symbol.Refresh as SymbolRefresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
 import top.yukonga.miuix.kmp.icon.symbol.XiaomiOneFingerLink
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -42,6 +45,9 @@ object AppSymbols {
     val Search: ImageVector get() = vectorOf(MiuixIcons.Symbol.Search)
     val Pad: ImageVector get() = vectorOf(MiuixIcons.Symbol.PadDevice)
     val Phone: ImageVector get() = vectorOf(MiuixIcons.Symbol.Phone)
+    val Back: ImageVector get() = vectorOf(MiuixIcons.Symbol.Back)
+    val ChevronBackward: ImageVector get() = vectorOf(MiuixIcons.Symbol.ChevronBackward)
+    val Refresh: ImageVector get() = vectorOf(MiuixIcons.Symbol.SymbolRefresh)
 
     val History: ImageVector by lazy {
         ImageVector.Builder(
@@ -78,64 +84,6 @@ object AppSymbols {
                 lineTo(13.5f, 12.25f)
                 verticalLineTo(8f)
                 horizontalLineTo(12f)
-                close()
-            }
-        }.build()
-    }
-
-    val BackArrow: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "BackArrow",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                fill = SolidColor(Color.Black),
-                pathFillType = PathFillType.NonZero
-            ) {
-                moveTo(20f, 11f)
-                horizontalLineTo(7.83f)
-                lineTo(13.42f, 5.41f)
-                lineTo(12f, 4f)
-                lineTo(4f, 12f)
-                lineTo(12f, 20f)
-                lineTo(13.41f, 18.59f)
-                lineTo(7.83f, 13f)
-                horizontalLineTo(20f)
-                verticalLineTo(11f)
-                close()
-            }
-        }.build()
-    }
-
-    val Refresh: ImageVector by lazy {
-        ImageVector.Builder(
-            name = "Refresh",
-            defaultWidth = 24.dp,
-            defaultHeight = 24.dp,
-            viewportWidth = 24f,
-            viewportHeight = 24f
-        ).apply {
-            path(
-                fill = SolidColor(Color.Black),
-                pathFillType = PathFillType.NonZero
-            ) {
-                moveTo(17.65f, 6.35f)
-                curveTo(16.2f, 4.9f, 14.21f, 4f, 12f, 4f)
-                curveTo(7.58f, 4f, 4.01f, 7.58f, 4.01f, 12f)
-                curveTo(4.01f, 16.42f, 7.58f, 20f, 12f, 20f)
-                curveTo(15.73f, 20f, 18.84f, 17.45f, 19.73f, 14f)
-                horizontalLineTo(17.65f)
-                curveTo(16.83f, 16.33f, 14.61f, 18f, 12f, 18f)
-                curveTo(8.69f, 18f, 6f, 15.31f, 6f, 12f)
-                curveTo(6f, 8.69f, 8.69f, 6f, 12f, 6f)
-                curveTo(13.66f, 6f, 15.14f, 6.69f, 16.22f, 7.78f)
-                lineTo(13f, 11f)
-                horizontalLineTo(20f)
-                verticalLineTo(4f)
-                lineTo(17.65f, 6.35f)
                 close()
             }
         }.build()
