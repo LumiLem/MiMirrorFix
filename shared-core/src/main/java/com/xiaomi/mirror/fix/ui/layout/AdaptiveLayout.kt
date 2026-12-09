@@ -146,8 +146,14 @@ fun rememberWindowMetrics(): WindowMetrics {
 
 @Composable
 fun isInMultiWindowMode(): Boolean {
-    val activity = LocalContext.current as? Activity
-    return activity?.isInMultiWindowMode == true
+    LocalConfiguration.current
+    return LocalContext.current.findActivity()?.isInMultiWindowMode == true
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
 }
 
 @Stable
@@ -323,18 +329,6 @@ fun AdaptivePageTopBar(
             )
         }
     }
-}
-
-@Composable
-fun isInMultiWindowMode(): Boolean {
-    LocalConfiguration.current
-    return LocalContext.current.findActivity()?.isInMultiWindowMode == true
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }
 
 @Composable
