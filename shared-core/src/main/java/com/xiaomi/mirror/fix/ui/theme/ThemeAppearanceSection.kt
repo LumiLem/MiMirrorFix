@@ -298,9 +298,9 @@ internal fun LazyListScope.appearanceSettingsItems(
         }
     }
 
-    item(key = "interface_interaction_title") { SmallTitle(text = "材质与交互", modifier = Modifier.animateItem()) }
+    item(key = "interface_effects_title") { SmallTitle(text = "界面与效果", modifier = Modifier.animateItem()) }
 
-    item(key = "interface_interaction_card") {
+    item(key = "interface_effects_card") {
         Card(
             modifier = Modifier
                 .animateItem()
@@ -371,20 +371,68 @@ internal fun LazyListScope.appearanceSettingsItems(
                 holdDownState = dialogsState.showDensityScaleDialog,
                 onClick = { dialogsState.openDensityScale() }
             )
-            AdaptiveDropdownPreference(
-                title = "左右滑动手势",
-                summary = if (appearance.pagerInterceptionMode == PagerInterceptionMode.CrossAxis) {
-                    "智能区分上下滚动与左右切页，减少误触"
+        }
+    }
+
+    item(key = "navigation_interaction_title") { SmallTitle(text = "导航与交互", modifier = Modifier.animateItem()) }
+
+    item(key = "navigation_interaction_card") {
+        Card(
+            modifier = Modifier
+                .animateItem()
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+        ) {
+            SwitchPreference(
+                title = "列表触底震动反馈",
+                summary = if (appearance.scrollEndHapticEnabled) {
+                    "列表滑动至顶部或底部边缘时提供轻触震动反馈"
                 } else {
-                    "使用系统默认左右滑动方式"
+                    "已关闭列表滚动边缘震动反馈"
                 },
-                items = gestureItems,
-                selectedIndex = selectedGestureIdx,
-                onSelectedIndexChange = { idx ->
-                    GestureModeOptions.getOrNull(idx)?.let { (mode, _) ->
-                        onUpdateAppearance(appearance.copy(pagerInterceptionMode = mode))
+                checked = appearance.scrollEndHapticEnabled,
+                onCheckedChange = { onUpdateAppearance(appearance.copy(scrollEndHapticEnabled = it)) }
+            )
+            SwitchPreference(
+                title = "左右滑动切换标签页",
+                summary = if (appearance.pageUserScrollEnabled) {
+                    "支持在主页横向滑动切换「跨设备通知 / 设备互联 / 设置」"
+                } else {
+                    "已锁定横向滑动，仅通过底部导航栏或侧边栏切换"
+                },
+                checked = appearance.pageUserScrollEnabled,
+                onCheckedChange = { onUpdateAppearance(appearance.copy(pageUserScrollEnabled = it)) }
+            )
+            AnimatedVisibility(
+                visible = appearance.pageUserScrollEnabled,
+                enter = expandVertically(expandFrom = Alignment.Top) + fadeIn(),
+                exit = shrinkVertically(shrinkTowards = Alignment.Top) + fadeOut()
+            ) {
+                AdaptiveDropdownPreference(
+                    title = "左右滑动手势",
+                    summary = if (appearance.pagerInterceptionMode == PagerInterceptionMode.CrossAxis) {
+                        "智能区分上下滚动与左右切页，减少误触"
+                    } else {
+                        "使用系统默认左右滑动方式"
+                    },
+                    items = gestureItems,
+                    selectedIndex = selectedGestureIdx,
+                    onSelectedIndexChange = { idx ->
+                        GestureModeOptions.getOrNull(idx)?.let { (mode, _) ->
+                            onUpdateAppearance(appearance.copy(pagerInterceptionMode = mode))
+                        }
                     }
-                }
+                )
+            }
+            SwitchPreference(
+                title = "侧滑返回二级页面",
+                summary = if (appearance.swipeDismissEnabled) {
+                    "在二级页面支持边缘右滑 1:1 跟手退回"
+                } else {
+                    "已关闭二级页内滑动退回手势"
+                },
+                checked = appearance.swipeDismissEnabled,
+                onCheckedChange = { onUpdateAppearance(appearance.copy(swipeDismissEnabled = it)) }
             )
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
                 SwitchPreference(
@@ -398,20 +446,21 @@ internal fun LazyListScope.appearanceSettingsItems(
                     onCheckedChange = { onUpdateAppearance(appearance.copy(predictiveBackEnabled = it)) }
                 )
             }
-            SwitchPreference(
-                title = "侧滑返回二级页面",
-                summary = if (appearance.swipeDismissEnabled) {
-                    "在二级页面支持边缘右滑 1:1 跟手退回"
-                } else {
-                    "已关闭二级页内滑动退回手势"
-                },
-                checked = appearance.swipeDismissEnabled,
-                onCheckedChange = { onUpdateAppearance(appearance.copy(swipeDismissEnabled = it)) }
-            )
-            val isDefaultAppearance = appearance == UiAppearanceConfig()
+        }
+    }
+
+    item(key = "appearance_reset_card") {
+        val isDefaultAppearance = appearance == UiAppearanceConfig()
+        Card(
+            modifier = Modifier
+                .animateItem()
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .padding(top = 4.dp)
+        ) {
             ArrowPreference(
                 title = "恢复默认外观",
-                summary = if (isDefaultAppearance) "当前已是默认推荐设置" else "将主题、配色、模糊与缩放恢复为默认",
+                summary = if (isDefaultAppearance) "当前已是默认推荐设置" else "将主题、配色、模糊与交互恢复为默认",
                 enabled = !isDefaultAppearance,
                 onClick = { onUpdateAppearance(UiAppearanceConfig()) }
             )

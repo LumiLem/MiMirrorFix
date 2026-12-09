@@ -463,9 +463,9 @@ fun ModuleTab(
                 ArrowPreference(
                     title = "关于",
                     summary = if (hasAvailableUpdate) {
-                        "$moduleVersionLabel · 发现新版本"
+                        "MiMirrorFix $moduleVersionLabel · 发现新版本"
                     } else {
-                        moduleVersionLabel
+                        "MiMirrorFix $moduleVersionLabel"
                     },
                     onClick = onOpenAbout
                 )

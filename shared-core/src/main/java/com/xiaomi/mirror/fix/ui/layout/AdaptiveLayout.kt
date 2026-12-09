@@ -254,11 +254,12 @@ fun Modifier.pageScrollModifiers(
     scrollBehavior: ScrollBehavior
 ): Modifier {
     val state = scrollBehavior.state
+    val scrollEndHapticEnabled = LocalUiAppearance.current.scrollEndHapticEnabled
     val onOffsetChanged: (Float) -> Unit = remember(state) {
         { state.overscrollOffset = it }
     }
     return this
-        .scrollEndHaptic()
+        .then(if (scrollEndHapticEnabled) Modifier.scrollEndHaptic() else Modifier)
         .overScrollVertical(onOffsetChanged = onOffsetChanged)
         .nestedScroll(scrollBehavior.nestedScrollConnection)
         .fillMaxHeight()

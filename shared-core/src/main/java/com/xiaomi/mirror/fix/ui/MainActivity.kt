@@ -188,6 +188,8 @@ class MainActivity : ComponentActivity() {
             glassEffectsEnabled = prefs.getBoolean("ui_glass_enabled", true),
             barStyle = NavigationBarStyle.fromKey(prefs.getString("ui_bar_style", null)),
             squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true),
+            scrollEndHapticEnabled = prefs.getBoolean("ui_scroll_end_haptic", true),
+            pageUserScrollEnabled = prefs.getBoolean("ui_page_user_scroll", true),
             predictiveBackEnabled = prefs.getBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, true),
             swipeDismissEnabled = prefs.getBoolean("ui_swipe_dismiss_enabled", true),
             pagerInterceptionMode = initialGestureMode,
@@ -256,6 +258,8 @@ class MainActivity : ComponentActivity() {
                             .putBoolean("ui_glass_enabled", normalized.glassEffectsEnabled)
                             .putString("ui_bar_style", normalized.barStyle.key)
                             .putBoolean("ui_squircle_enabled", normalized.squircleEnabled)
+                            .putBoolean("ui_scroll_end_haptic", normalized.scrollEndHapticEnabled)
+                            .putBoolean("ui_page_user_scroll", normalized.pageUserScrollEnabled)
                             .putBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, normalized.predictiveBackEnabled)
                             .putBoolean("ui_swipe_dismiss_enabled", normalized.swipeDismissEnabled)
                             .putString("ui_pager_gesture_mode", normalized.pagerInterceptionMode.name)
@@ -756,9 +760,10 @@ private fun ControlCenterApp(
                 .pagerGestureOverride(
                     pagerState = pagerState,
                     flingBehavior = flingBehavior,
-                    mode = appearance.pagerInterceptionMode
+                    mode = appearance.pagerInterceptionMode,
+                    enabled = appearance.pageUserScrollEnabled
                 ),
-            userScrollEnabled = !isCrossAxisGesture,
+            userScrollEnabled = appearance.pageUserScrollEnabled && !isCrossAxisGesture,
             pageNestedScrollConnection = if (isCrossAxisGesture) {
                 PagerGestureNestedScrollConnection
             } else {
