@@ -118,7 +118,7 @@ fun rememberWindowMetrics(): WindowMetrics {
                     val heightDp = size.height.toDp()
                     val ratio = heightDp / widthDp
                     val wide = widthDp >= 840.dp || (widthDp >= 600.dp && ratio < 1.2f)
-                    val expand = widthDp >= 1200.dp
+                    val expand = wide
                     WindowMetrics(
                         widthDp = widthDp,
                         heightDp = heightDp,
