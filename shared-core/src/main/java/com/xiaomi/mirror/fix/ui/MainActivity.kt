@@ -67,6 +67,7 @@ import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
 import com.xiaomi.mirror.fix.ui.notifications.NotificationHistoryScreen
 import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
+import com.xiaomi.mirror.fix.ui.theme.AppearanceSettingsScreen
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_DENSITY_SCALE
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
@@ -80,6 +81,7 @@ import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
 import com.xiaomi.mirror.fix.ui.theme.isInDarkTheme
 import com.xiaomi.mirror.fix.ui.theme.normalizeDensityScale
 import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
+import com.xiaomi.mirror.fix.ui.update.AboutScreen
 import com.xiaomi.mirror.fix.ui.update.AppUpdateChecker
 import com.xiaomi.mirror.fix.ui.update.UpdateChannel
 import com.xiaomi.mirror.fix.ui.update.UpdateCheckResult
@@ -307,6 +309,22 @@ class MainActivity : ComponentActivity() {
 private sealed interface AppRoute : NavKey {
     data object Main : AppRoute
     data object History : AppRoute
+    data object Appearance : AppRoute
+    data object About : AppRoute
+}
+
+private fun AppRoute.routeKey(): String = when (this) {
+    AppRoute.Main -> "main"
+    AppRoute.History -> "history"
+    AppRoute.Appearance -> "appearance"
+    AppRoute.About -> "about"
+}
+
+private fun routeFromKey(key: String): AppRoute = when (key) {
+    "history" -> AppRoute.History
+    "appearance" -> AppRoute.Appearance
+    "about" -> AppRoute.About
+    else -> AppRoute.Main
 }
 
 @Composable
@@ -366,14 +384,26 @@ private fun ControlCenterApp(
     var historySnapshot by remember { mutableStateOf(NotifyHistorySnapshot()) }
     val backStack: NavBackStack = rememberSaveable(
         saver = listSaver(
-            save = { stack -> stack.map { if (it is AppRoute.History) "history" else "main" } },
+            save = { stack -> stack.map { (it as? AppRoute)?.routeKey() ?: "main" } },
             restore = { saved ->
-                val keys = saved.map { if (it == "history") AppRoute.History else AppRoute.Main }
+                val keys = saved.map { routeFromKey(it) }
                 if (keys.isEmpty()) navBackStackOf(AppRoute.Main) else navBackStackOf(*keys.toTypedArray())
             }
         )
     ) {
         navBackStackOf(AppRoute.Main)
+    }
+
+    fun pushRoute(route: AppRoute) {
+        if (route !in backStack) {
+            backStack.add(route)
+        }
+    }
+
+    fun popRoute() {
+        if (backStack.size > 1) {
+            backStack.removeLastOrNull()
+        }
     }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
@@ -1098,9 +1128,7 @@ private fun ControlCenterApp(
                     },
                     onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) },
                     onOpenHistory = {
-                        if (AppRoute.History !in backStack) {
-                            backStack.add(AppRoute.History)
-                        }
+                        pushRoute(AppRoute.History)
                         refreshHistory()
                     }
                 )
@@ -1269,29 +1297,15 @@ private fun ControlCenterApp(
                     mirrorInstalled = mirrorInstalled,
                     launcherVisible = launcherVisible,
                     featureStates = featureStates,
-                    frameworkSummary = frameworkSummary,
                     isInitializing = serviceBindingPending || !initialProbeDone,
                     scopeManagementSupported = scopeManagementSupported,
                     grantedScopes = grantedScopes,
                     appearance = appearance,
-                    updateChannel = updateChannel,
-                    autoCheckUpdate = autoCheckUpdate,
                     isCheckingUpdate = isCheckingUpdate,
+                    hasAvailableUpdate = latestAvailableUpdate != null,
                     updateStatusSummary = updateStatusSummary,
-                    onUpdateAppearance = onUpdateAppearance,
-                    onChangeUpdateChannel = { newChannel ->
-                        onChangeUpdateChannel(newChannel)
-                        latestAvailableUpdate = null
-                        updateStatusSummary = "已切换为「${newChannel.label}」· 正在检查..."
-                        checkForUpdate(manual = true, channelOverride = newChannel)
-                    },
-                    onToggleAutoCheckUpdate = { enabled ->
-                        onToggleAutoCheckUpdate(enabled)
-                    },
-                    onCheckUpdate = {
-                        checkForUpdate(manual = true)
-                    },
-                    onOpenReleasesPage = { openExternalUrl(AppUpdateChecker.RELEASES_PAGE_URL) },
+                    onOpenAppearance = { pushRoute(AppRoute.Appearance) },
+                    onOpenAbout = { pushRoute(AppRoute.About) },
                     onToggleFeature = { key, enabled -> toggleFeature(key, enabled) },
                     onToggleLauncherIcon = { visible ->
                         client.setLauncherIconVisible(visible)
@@ -1341,11 +1355,7 @@ private fun ControlCenterApp(
                 NavDisplay(
                     backStack = backStack,
                     effects = NavDisplayEffects(cornerClipRadius = navCornerRadius),
-                    onBack = {
-                        if (backStack.size > 1) {
-                            backStack.removeLastOrNull()
-                        }
-                    }
+                    onBack = { popRoute() }
                 ) {
                     entry<AppRoute.Main>(swipeDismiss = swipeDismiss) {
                         if (metrics.isWideScreen) {
@@ -1443,11 +1453,7 @@ private fun ControlCenterApp(
                     entry<AppRoute.History>(swipeDismiss = swipeDismiss) {
                         NotificationHistoryScreen(
                             snapshot = historySnapshot,
-                            onBack = {
-                                if (backStack.size > 1) {
-                                    backStack.removeLastOrNull()
-                                }
-                            },
+                            onBack = { popRoute() },
                             onRefresh = { refreshHistory() },
                             onClear = { channel ->
                                 scope.launch {
@@ -1473,6 +1479,40 @@ private fun ControlCenterApp(
                                     refreshHistory(silent = true)
                                 }
                             }
+                        )
+                    }
+
+                    entry<AppRoute.Appearance>(swipeDismiss = swipeDismiss) {
+                        AppearanceSettingsScreen(
+                            appearance = appearance,
+                            onUpdateAppearance = onUpdateAppearance,
+                            onBack = { popRoute() }
+                        )
+                    }
+
+                    entry<AppRoute.About>(swipeDismiss = swipeDismiss) {
+                        AboutScreen(
+                            modulePackageName = modulePackageName,
+                            moduleVersionLabel = moduleVersionLabel,
+                            frameworkSummary = frameworkSummary,
+                            updateChannel = updateChannel,
+                            autoCheckUpdate = autoCheckUpdate,
+                            isCheckingUpdate = isCheckingUpdate,
+                            updateStatusSummary = updateStatusSummary,
+                            onChangeUpdateChannel = { newChannel ->
+                                onChangeUpdateChannel(newChannel)
+                                latestAvailableUpdate = null
+                                updateStatusSummary = "已切换为「${newChannel.label}」· 正在检查..."
+                                checkForUpdate(manual = true, channelOverride = newChannel)
+                            },
+                            onToggleAutoCheckUpdate = { enabled ->
+                                onToggleAutoCheckUpdate(enabled)
+                            },
+                            onCheckUpdate = {
+                                checkForUpdate(manual = true)
+                            },
+                            onOpenReleasesPage = { openExternalUrl(AppUpdateChecker.RELEASES_PAGE_URL) },
+                            onBack = { popRoute() }
                         )
                     }
                 }

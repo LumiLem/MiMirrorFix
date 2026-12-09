@@ -13,8 +13,6 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -26,7 +24,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,7 +37,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,13 +46,9 @@ import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
-import com.xiaomi.mirror.fix.ui.layout.AdaptiveBackNavigationIcon
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
-import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveSubpageScaffold
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
-import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
-import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
-import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
@@ -101,10 +93,6 @@ fun NotificationHistoryScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val localSnackbar = remember { SnackbarHostState() }
-    val subpageInsets = rememberAppPageInsets(
-        startAlreadyReserved = false,
-        overlayStart = { 0.dp }
-    )
 
     var channelFilter by remember { mutableStateOf(HistoryChannelFilter.ALL) }
     var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
@@ -137,171 +125,22 @@ fun NotificationHistoryScreen(
         }
     }
 
-    CompositionLocalProvider(
-        LocalAppPageInsets provides subpageInsets,
-        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified }
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(MiuixTheme.colorScheme.surface)
-        ) {
-            AdaptiveTabScaffold(
-                title = "收发历史",
-                outerPadding = subpageInsets.safeInsets.asPaddingValues(),
-                navigationIcon = {
-                    AdaptiveBackNavigationIcon(onClick = onBack)
-                },
-                actions = {
-                    AdaptiveTopBarIconButton(
-                        onClick = onRefresh,
-                        imageVector = AppSymbols.Refresh,
-                        contentDescription = "刷新"
-                    )
-                    AdaptiveTopBarIconButton(
-                        onClick = { showClearConfirm = true },
-                        imageVector = AppSymbols.Delete,
-                        contentDescription = "清空"
-                    )
-                }
-            ) {
-                    item(key = "history_status") {
-                        HistoryConnectionSummaryCard(snapshot = snapshot)
-                    }
-
-                    item(key = "history_settings_title") {
-                        SmallTitle(text = "记录设置")
-                    }
-                    item(key = "history_settings_card") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            SwitchPreference(
-                                title = "记录通知收发历史",
-                                summary = "分别保存超级小爱与原生通知最近 150 条记录，仅保留在对应宿主私有目录中",
-                                checked = snapshot.enabled,
-                                onCheckedChange = { newVal -> onUpdateConfig(newVal, null) }
-                            )
-                            HorizontalDivider()
-                            SwitchPreference(
-                                title = "隐藏通知标题与正文",
-                                summary = "开启后不记录通知文本并抹除已保存的标题/内容，仅保留应用、设备与状态用于排查",
-                                checked = snapshot.hideContent,
-                                onCheckedChange = { newVal -> onUpdateConfig(null, newVal) }
-                            )
-                        }
-                    }
-
-                    item(key = "history_filter_title") {
-                        SmallTitle(text = "筛选与搜索")
-                    }
-                    item(key = "history_filter_card") {
-                        Card(modifier = Modifier.fillMaxWidth()) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HistoryChannelFilter.entries.forEach { ch ->
-                                        FilterPillChip(
-                                            text = ch.label,
-                                            selected = channelFilter == ch,
-                                            onClick = { channelFilter = ch }
-                                        )
-                                    }
-                                }
-                                FlowRow(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    HistoryOutcomeFilter.entries.forEach { out ->
-                                        FilterPillChip(
-                                            text = out.label,
-                                            selected = outcomeFilter == out,
-                                            onClick = { outcomeFilter = out }
-                                        )
-                                    }
-                                }
-                                TextField(
-                                    value = searchQuery,
-                                    onValueChange = { searchQuery = it },
-                                    label = "搜索应用名、包名、设备名、标题或原因",
-                                    useLabelAsPlaceholder = true,
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
-                        }
-                    }
-
-                    item(key = "history_list_title") {
-                        val headerSuffix = if (snapshot.loading) " · 正在加载..." else ""
-                        SmallTitle(text = "记录列表 (${filteredEntries.size})$headerSuffix")
-                    }
-
-                    if (filteredEntries.isEmpty()) {
-                        item(key = "history_empty") {
-                            Card(modifier = Modifier.fillMaxWidth()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp, vertical = 22.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = AppSymbols.History,
-                                        contentDescription = null,
-                                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                                        modifier = Modifier.size(28.dp)
-                                    )
-                                    Text(
-                                        text = when {
-                                            snapshot.loading -> "正在读取宿主历史记录..."
-                                            !snapshot.enabled -> "通知历史记录已关闭"
-                                            snapshot.entries.isEmpty() -> "暂无收发历史记录"
-                                            else -> "没有符合当前筛选条件的记录"
-                                        },
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MiuixTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = if (snapshot.entries.isEmpty()) {
-                                            "更新模块后需强行停止或重启一次「超级小爱」和「设备互联」，之后新的通知发送、接收与拦截都会自动记录在这里"
-                                        } else {
-                                            "可以切换筛选标签、清空搜索词或点击右上角刷新"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                                    )
-                                }
-                            }
-                        }
-                    } else {
-                        items(
-                            items = filteredEntries,
-                            key = { "${it.channel}_${it.id}" }
-                        ) { entry ->
-                            HistoryEntryCard(
-                                entry = entry,
-                                hideContent = snapshot.hideContent,
-                                onClick = { inspectedEntry = entry }
-                            )
-                        }
-                    }
-                    item(key = "history_bottom_spacer") {
-                        Spacer(
-                            modifier = Modifier
-                                .height(12.dp)
-                                .navigationBarsPadding()
-                        )
-                    }
-                }
-
+    AdaptiveSubpageScaffold(
+        title = "收发历史",
+        onBack = onBack,
+        actions = {
+            AdaptiveTopBarIconButton(
+                onClick = onRefresh,
+                imageVector = AppSymbols.Refresh,
+                contentDescription = "刷新"
+            )
+            AdaptiveTopBarIconButton(
+                onClick = { showClearConfirm = true },
+                imageVector = AppSymbols.Delete,
+                contentDescription = "清空"
+            )
+        },
+        dialogs = {
             HistoryDetailDialog(
                 entry = inspectedEntry,
                 onDismiss = { inspectedEntry = null },
@@ -319,13 +158,6 @@ fun NotificationHistoryScreen(
                 }
             )
 
-            SnackbarHost(
-                state = localSnackbar,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-            )
-
             ConfirmDestructiveDialog(
                 show = showClearConfirm,
                 title = if (channelFilter.key == null) "清空全部收发历史？" else "清空「${channelFilter.label}」历史？",
@@ -341,6 +173,155 @@ fun NotificationHistoryScreen(
                     onClear(channelFilter.key)
                 }
             )
+        },
+        overlayContent = {
+            SnackbarHost(
+                state = localSnackbar,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+            )
+        }
+    ) {
+        item(key = "history_status") {
+            HistoryConnectionSummaryCard(snapshot = snapshot)
+        }
+
+        item(key = "history_settings_title") {
+            SmallTitle(text = "记录设置")
+        }
+        item(key = "history_settings_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                SwitchPreference(
+                    title = "记录通知收发历史",
+                    summary = "分别保存超级小爱与原生通知最近 150 条记录，仅保留在对应宿主私有目录中",
+                    checked = snapshot.enabled,
+                    onCheckedChange = { newVal -> onUpdateConfig(newVal, null) }
+                )
+                HorizontalDivider()
+                SwitchPreference(
+                    title = "隐藏通知标题与正文",
+                    summary = "开启后不记录通知文本并抹除已保存的标题/内容，仅保留应用、设备与状态用于排查",
+                    checked = snapshot.hideContent,
+                    onCheckedChange = { newVal -> onUpdateConfig(null, newVal) }
+                )
+            }
+        }
+
+        item(key = "history_filter_title") {
+            SmallTitle(text = "筛选与搜索")
+        }
+        item(key = "history_filter_card") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HistoryChannelFilter.entries.forEach { ch ->
+                            FilterPillChip(
+                                text = ch.label,
+                                selected = channelFilter == ch,
+                                onClick = { channelFilter = ch }
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HistoryOutcomeFilter.entries.forEach { out ->
+                            FilterPillChip(
+                                text = out.label,
+                                selected = outcomeFilter == out,
+                                onClick = { outcomeFilter = out }
+                            )
+                        }
+                    }
+                    TextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        label = "搜索应用名、包名、设备名、标题或原因",
+                        useLabelAsPlaceholder = true,
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+
+        item(key = "history_list_title") {
+            val headerSuffix = if (snapshot.loading) " · 正在加载..." else ""
+            SmallTitle(text = "记录列表 (${filteredEntries.size})$headerSuffix")
+        }
+
+        if (filteredEntries.isEmpty()) {
+            item(key = "history_empty") {
+                Card(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 22.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = AppSymbols.History,
+                            contentDescription = null,
+                            tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Text(
+                            text = when {
+                                snapshot.loading -> "正在读取宿主历史记录..."
+                                !snapshot.enabled -> "通知历史记录已关闭"
+                                snapshot.entries.isEmpty() -> "暂无收发历史记录"
+                                else -> "没有符合当前筛选条件的记录"
+                            },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = if (snapshot.entries.isEmpty()) {
+                                "更新模块后需强行停止或重启一次「超级小爱」和「设备互联」，之后新的通知发送、接收与拦截都会自动记录在这里"
+                            } else {
+                                "可以切换筛选标签、清空搜索词或点击右上角刷新"
+                            },
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                }
+            }
+        } else {
+            items(
+                items = filteredEntries,
+                key = { "${it.channel}_${it.id}" }
+            ) { entry ->
+                HistoryEntryCard(
+                    entry = entry,
+                    hideContent = snapshot.hideContent,
+                    onClick = { inspectedEntry = entry }
+                )
+            }
         }
     }
 }
@@ -348,7 +329,11 @@ fun NotificationHistoryScreen(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryConnectionSummaryCard(snapshot: NotifyHistorySnapshot) {
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+    ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -457,7 +442,11 @@ private fun HistoryEntryCard(
     }
 
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    Card(modifier = Modifier.fillMaxWidth()) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+    ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()

@@ -30,23 +30,15 @@ import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
 import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
-import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
-import com.xiaomi.mirror.fix.ui.layout.LocalIsWideScreen
-import com.xiaomi.mirror.fix.ui.theme.AppearanceDialogs
 import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
-import com.xiaomi.mirror.fix.ui.theme.appearanceSettingsItems
-import com.xiaomi.mirror.fix.ui.theme.rememberAppearanceDialogsState
-import com.xiaomi.mirror.fix.ui.update.UpdateChannel
-import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.material.isRuntimeShaderSupported
 import top.yukonga.miuix.kmp.preference.ArrowPreference
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
@@ -69,20 +61,15 @@ fun ModuleTab(
     mirrorInstalled: Boolean,
     launcherVisible: Boolean,
     featureStates: Map<String, Boolean>,
-    frameworkSummary: String,
     isInitializing: Boolean,
     scopeManagementSupported: Boolean,
     grantedScopes: Set<String>,
     appearance: UiAppearanceConfig,
-    updateChannel: UpdateChannel,
-    autoCheckUpdate: Boolean,
     isCheckingUpdate: Boolean,
+    hasAvailableUpdate: Boolean,
     updateStatusSummary: String,
-    onUpdateAppearance: (UiAppearanceConfig) -> Unit,
-    onChangeUpdateChannel: (UpdateChannel) -> Unit,
-    onToggleAutoCheckUpdate: (Boolean) -> Unit,
-    onCheckUpdate: () -> Unit,
-    onOpenReleasesPage: () -> Unit,
+    onOpenAppearance: () -> Unit,
+    onOpenAbout: () -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
     onToggleLauncherIcon: (Boolean) -> Unit,
     onSwitchTab: (Int) -> Unit,
@@ -91,12 +78,6 @@ fun ModuleTab(
     onOpenAppDetails: (String) -> Unit
 ) {
     val isDark = LocalAppDarkMode.current
-    val isWideScreen = LocalIsWideScreen.current
-    val shaderSupported = isRuntimeShaderSupported()
-    val appearanceDialogsState = rememberAppearanceDialogsState(
-        appearance = appearance,
-        onUpdateAppearance = onUpdateAppearance
-    )
 
     val mountedCount = listOf(mirrorStatus.alive, milinkStatus.alive, vaStatus.alive).count { it }
     val archLabel = if (modulePackageName == BridgeProtocol.PKG_LIBXPOSED) {
@@ -480,7 +461,7 @@ fun ModuleTab(
             }
         }
 
-        item(key = "about_title") { SmallTitle(text = "关于", modifier = Modifier.animateItem()) }
+        item(key = "about_title") { SmallTitle(text = "外观与关于", modifier = Modifier.animateItem()) }
 
         item(key = "about_card") {
             Card(
@@ -489,45 +470,19 @@ fun ModuleTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                BasicComponent(
-                    title = "小米跨设备通知增强 (MiMirrorFix)",
-                    summary = buildString {
-                        append("版本 $moduleVersionLabel · 作者: 柠小芒\n")
-                        if (frameworkSummary.isNotBlank()) {
-                            append("框架: $frameworkSummary\n")
-                        }
-                        append("包名: $modulePackageName")
-                    }
+                ArrowPreference(
+                    title = "外观与交互",
+                    summary = "${appearance.baseMode.label} · ${appearance.barStyle.label}",
+                    onClick = onOpenAppearance
                 )
                 ArrowPreference(
-                    title = "检查更新",
-                    summary = if (isCheckingUpdate) {
-                        "正在检查更新..."
-                    } else {
-                        updateStatusSummary
+                    title = "关于与更新",
+                    summary = when {
+                        isCheckingUpdate -> "$moduleVersionLabel · 正在检查更新..."
+                        hasAvailableUpdate -> "$moduleVersionLabel · 发现新版本"
+                        else -> "$moduleVersionLabel · $updateStatusSummary"
                     },
-                    enabled = !isCheckingUpdate,
-                    onClick = onCheckUpdate
-                )
-                AdaptiveDropdownPreference(
-                    title = "更新通道",
-                    summary = updateChannel.summary,
-                    items = remember { UpdateChannel.entries.map { it.label } },
-                    selectedIndex = UpdateChannel.entries.indexOf(updateChannel).coerceAtLeast(0),
-                    onSelectedIndexChange = { idx ->
-                        UpdateChannel.entries.getOrNull(idx)?.let(onChangeUpdateChannel)
-                    }
-                )
-                SwitchPreference(
-                    title = "打开时自动检查更新",
-                    summary = "仅打开应用时检查一次，不会在后台联网",
-                    checked = autoCheckUpdate,
-                    onCheckedChange = onToggleAutoCheckUpdate
-                )
-                ArrowPreference(
-                    title = "项目发布页",
-                    summary = "前往 GitHub 查看历史版本与说明",
-                    onClick = onOpenReleasesPage
+                    onClick = onOpenAbout
                 )
             }
         }
@@ -538,22 +493,7 @@ fun ModuleTab(
         outerPadding = outerPadding,
         content = {
             renderOverviewFixesAndScopes()
-            appearanceSettingsItems(
-                appearance = appearance,
-                isDark = isDark,
-                isWideScreen = isWideScreen,
-                shaderSupported = shaderSupported,
-                dialogsState = appearanceDialogsState,
-                onUpdateAppearance = onUpdateAppearance
-            )
             renderEntryAndAbout()
-        },
-        dialogs = {
-            AppearanceDialogs(
-                appearance = appearance,
-                onUpdateAppearance = onUpdateAppearance,
-                state = appearanceDialogsState
-            )
         }
     )
 }

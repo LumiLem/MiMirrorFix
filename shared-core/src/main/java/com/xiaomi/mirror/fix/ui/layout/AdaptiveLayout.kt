@@ -10,6 +10,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -41,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.computedStateOf
@@ -705,5 +707,50 @@ fun AdaptiveTabScaffold(
             )
         }
         dialogs()
+    }
+}
+
+@Composable
+fun AdaptiveSubpageScaffold(
+    title: String,
+    onBack: () -> Unit,
+    actions: @Composable RowScope.() -> Unit = {},
+    dialogs: @Composable () -> Unit = {},
+    overlayContent: @Composable BoxScope.() -> Unit = {},
+    content: LazyListScope.() -> Unit
+) {
+    val subpageInsets = rememberAppPageInsets(
+        startAlreadyReserved = false,
+        overlayStart = { 0.dp }
+    )
+    CompositionLocalProvider(
+        LocalAppPageInsets provides subpageInsets,
+        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified }
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MiuixTheme.colorScheme.surface)
+        ) {
+            AdaptiveTabScaffold(
+                title = title,
+                outerPadding = subpageInsets.safeInsets.asPaddingValues(),
+                navigationIcon = {
+                    AdaptiveBackNavigationIcon(onClick = onBack)
+                },
+                actions = actions,
+                dialogs = dialogs
+            ) {
+                content()
+                item(key = "subpage_bottom_spacer") {
+                    Spacer(
+                        modifier = Modifier
+                            .height(12.dp)
+                            .navigationBarsPadding()
+                    )
+                }
+            }
+            overlayContent()
+        }
     }
 }
