@@ -7,6 +7,7 @@ import android.os.Handler;
 import android.os.Looper;
 
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+import com.xiaomi.mirror.fix.ui.theme.PredictiveBackHelper;
 
 import java.util.Collections;
 import java.util.List;
@@ -27,6 +28,7 @@ public class TraditionalConfigApp extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
+        PredictiveBackHelper.init(this);
         initPrefs();
 
         FeatureConfig.setUiStore(new FeatureConfig.UiStore() {

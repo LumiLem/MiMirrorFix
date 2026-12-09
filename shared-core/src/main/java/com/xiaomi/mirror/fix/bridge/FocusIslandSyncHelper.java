@@ -224,21 +224,21 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    public static void applyIncomingFocusIfMatched(Context context, String tag, Notification notification) {
-        if (!isEnabled() || notification == null || notification.extras == null) return;
+    public static String applyIncomingFocusIfMatched(Context context, String tag, Notification notification) {
+        if (!isEnabled() || notification == null || notification.extras == null) return null;
         Bundle extras = notification.extras;
         boolean isNfTag = tag != null && tag.startsWith("nf:");
         boolean hasHyperPkg = !safeStr(extras.getString("hyperOs.packageName", "")).isEmpty();
-        if (!isNfTag && !(tag == null && hasHyperPkg)) return;
+        if (!isNfTag && !(tag == null && hasHyperPkg)) return null;
         // 已有焦点参数（如短信验证码）保持原样
-        if (extras.containsKey(EXTRA_FOCUS_PARAM)) return;
+        if (extras.containsKey(EXTRA_FOCUS_PARAM)) return "native_island";
 
         String pkg = safeStr(extras.getString("hyperOs.packageName", ""));
         String title = charSeqToString(extras.getCharSequence("android.title"));
         String text = charSeqToString(extras.getCharSequence("android.text"));
 
         CachedFocusPayload payload = findIncomingPayload(pkg, title, text);
-        if (payload == null) return;
+        if (payload == null) return null;
 
         try {
             Icon resolvedAppIcon = extractAppIconFromNotification(context, pkg, extras, notification);
@@ -258,13 +258,13 @@ public final class FocusIslandSyncHelper {
                 }
                 Log.i(TAG, "Applied synced focus param to forwarded notification pkg=" + pkg
                         + " pics=" + picsBundle.size());
-                return;
+                return "synced_island";
             }
 
             // RemoteViews-only 等无法直传样式时，使用通用超级岛模板并保留源应用图标
             String effectiveTitle = !title.isEmpty() ? title : payload.title;
             String effectiveText = !text.isEmpty() ? text : payload.content;
-            if (effectiveTitle.isEmpty() && effectiveText.isEmpty()) return;
+            if (effectiveTitle.isEmpty() && effectiveText.isEmpty()) return null;
 
             String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText);
             extras.putString(EXTRA_FOCUS_PARAM, fallbackParam);
@@ -275,8 +275,10 @@ public final class FocusIslandSyncHelper {
                 extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
             }
             Log.i(TAG, "Applied generic fallback super island pkg=" + pkg);
+            return "fallback_island";
         } catch (Throwable t) {
             Log.w(TAG, "applyIncomingFocusIfMatched failed: " + t.getMessage());
+            return null;
         }
     }
 

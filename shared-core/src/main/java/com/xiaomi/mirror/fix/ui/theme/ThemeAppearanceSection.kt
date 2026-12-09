@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.ui.theme
 
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -384,6 +385,28 @@ internal fun LazyListScope.appearanceSettingsItems(
                         onUpdateAppearance(appearance.copy(pagerInterceptionMode = mode))
                     }
                 }
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                SwitchPreference(
+                    title = "预测性返回动画",
+                    summary = if (appearance.predictiveBackEnabled) {
+                        "开启系统边缘侧滑返回预览与跟手动画（切换后重载界面生效）"
+                    } else {
+                        "已关闭系统预测性返回预览（切换后重载界面生效）"
+                    },
+                    checked = appearance.predictiveBackEnabled,
+                    onCheckedChange = { onUpdateAppearance(appearance.copy(predictiveBackEnabled = it)) }
+                )
+            }
+            SwitchPreference(
+                title = "侧滑返回二级页面",
+                summary = if (appearance.swipeDismissEnabled) {
+                    "在二级页面支持边缘右滑 1:1 跟手退回"
+                } else {
+                    "已关闭二级页内滑动退回手势"
+                },
+                checked = appearance.swipeDismissEnabled,
+                onCheckedChange = { onUpdateAppearance(appearance.copy(swipeDismissEnabled = it)) }
             )
             val isDefaultAppearance = appearance == UiAppearanceConfig()
             ArrowPreference(

@@ -29,13 +29,17 @@ import com.xiaomi.mirror.fix.ui.PresetAppCatalog
 import com.xiaomi.mirror.fix.ui.RemoteAppCatalogSnapshot
 import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
 import com.xiaomi.mirror.fix.ui.VoiceAssistStatus
+import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
+import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.basic.IconButton
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,7 +93,8 @@ fun NotificationsTab(
     onDeleteRule: (ForwardRuleInfo) -> Unit,
     onClearRules: () -> Unit,
     onSaveIncomingBlockedPackages: (List<String>) -> Unit,
-    onOpenAppDetails: (String) -> Unit
+    onOpenAppDetails: (String) -> Unit,
+    onOpenHistory: () -> Unit = {}
 ) {
     var editingDevice by remember { mutableStateOf<RemoteDeviceInfo?>(null) }
     var showManualTargetDialog by remember { mutableStateOf(false) }
@@ -323,6 +328,15 @@ fun NotificationsTab(
     AdaptiveTabScaffold(
         title = "跨设备通知",
         outerPadding = outerPadding,
+        actions = {
+            IconButton(onClick = onOpenHistory) {
+                Icon(
+                    imageVector = AppSymbols.History,
+                    contentDescription = "收发历史",
+                    tint = MiuixTheme.colorScheme.onSurface
+                )
+            }
+        },
         content = {
             renderSolutionCard()
             if (isTablet) {

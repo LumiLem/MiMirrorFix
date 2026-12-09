@@ -107,6 +107,8 @@ data class UiAppearanceConfig(
     val glassEffectsEnabled: Boolean = true,
     val barStyle: NavigationBarStyle = NavigationBarStyle.OS4_GLASS,
     val squircleEnabled: Boolean = true,
+    val predictiveBackEnabled: Boolean = true,
+    val swipeDismissEnabled: Boolean = true,
     val pagerInterceptionMode: PagerInterceptionMode = PagerInterceptionMode.CrossAxis,
     val densityScale: Float = DEFAULT_DENSITY_SCALE
 ) {

@@ -136,6 +136,12 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetDeviceSwitch(context, cl, payload).toString());
                 case "fetch_remote_apps":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleFetchRemoteApps(context, cl, payload).toString());
+                case "get_native_history":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleGetHistory(context, cl).toString());
+                case "clear_native_history":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleClearHistory(context).toString());
+                case "set_native_history_config":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetHistoryConfig(context, payload).toString());
                 case "get_feature_notify_pending_intent":
                     return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context, cl, payload);
                 default:
@@ -153,7 +159,10 @@ public final class MilinkBridgeHandler {
                 || "native_notify_subscribe".equals(action)
                 || "native_notify_remove_sub".equals(action)
                 || "native_notify_set_device_switch".equals(action)
-                || "fetch_remote_apps".equals(action);
+                || "fetch_remote_apps".equals(action)
+                || "get_native_history".equals(action)
+                || "clear_native_history".equals(action)
+                || "set_native_history_config".equals(action);
     }
 
     private static Bundle forwardToCrossDeviceServiceIfNeeded(

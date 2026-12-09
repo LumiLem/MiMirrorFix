@@ -1,5 +1,6 @@
 package com.xiaomi.mirror.fix.ui
 
+import androidx.compose.runtime.Immutable
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -745,3 +746,33 @@ enum class NotificationSolutionMode(
             entries.find { it.key == key } ?: defaultForDevice(isTablet)
     }
 }
+
+@Immutable
+data class NotifyHistoryEntry(
+    val id: String,
+    val timestampMs: Long,
+    val channel: String,
+    val direction: String,
+    val packageName: String,
+    val appName: String,
+    val peerId: String,
+    val peerName: String,
+    val title: String,
+    val content: String,
+    val transport: String,
+    val status: String,
+    val reason: String,
+    val extra: String = ""
+)
+
+@Immutable
+data class NotifyHistorySnapshot(
+    val loading: Boolean = false,
+    val enabled: Boolean = true,
+    val hideContent: Boolean = false,
+    val entries: List<NotifyHistoryEntry> = emptyList(),
+    val vaAlive: Boolean = false,
+    val vaError: String? = null,
+    val milinkAlive: Boolean = false,
+    val milinkError: String? = null
+)

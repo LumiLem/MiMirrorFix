@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
@@ -248,7 +249,10 @@ fun AdaptivePageTopBar(
     title: String,
     scrollBehavior: ScrollBehavior,
     isContentScrolled: Boolean,
-    backdrop: LayerBackdrop?
+    backdrop: LayerBackdrop?,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    expandableOverride: Boolean? = null
 ) {
     val appearance = LocalUiAppearance.current
     val isWideScreen = LocalIsWideScreen.current
@@ -257,13 +261,16 @@ fun AdaptivePageTopBar(
     val blurActive = appearance.glassEffectsEnabled && backdrop != null && isRuntimeShaderSupported()
     val useGlassTopBar = appearance.glassEffectsEnabled && appearance.barStyle == NavigationBarStyle.OS4_GLASS
     val insetModifier = Modifier.appPageTopBarInsets()
+    val expandable = expandableOverride ?: !isWideScreen
 
     if (useGlassTopBar) {
         GlassTopAppBar(
             title = title,
             isContentScrolled = isContentScrolled,
             contentModifier = insetModifier,
-            expandable = !isWideScreen,
+            navigationIcon = navigationIcon,
+            actions = actions,
+            expandable = expandable,
             progressiveBlur = blurActive,
             backdrop = backdrop,
             scrollBehavior = scrollBehavior,
@@ -294,7 +301,9 @@ fun AdaptivePageTopBar(
                 modifier = Modifier
                     .background(barColor)
                     .then(insetModifier),
-                expandable = !isWideScreen,
+                navigationIcon = navigationIcon,
+                actions = actions,
+                expandable = expandable,
                 color = Color.Transparent,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
@@ -531,6 +540,9 @@ fun AdaptiveSheetOrDialog(
 fun AdaptiveTabScaffold(
     title: String,
     outerPadding: PaddingValues,
+    navigationIcon: @Composable () -> Unit = {},
+    actions: @Composable RowScope.() -> Unit = {},
+    expandableOverride: Boolean? = null,
     dialogs: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
@@ -548,7 +560,10 @@ fun AdaptiveTabScaffold(
                 title = title,
                 scrollBehavior = topBarScrollBehavior,
                 isContentScrolled = isScrolled,
-                backdrop = backdrop
+                backdrop = backdrop,
+                navigationIcon = navigationIcon,
+                actions = actions,
+                expandableOverride = expandableOverride
             )
         },
         popupHost = {},

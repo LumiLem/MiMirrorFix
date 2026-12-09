@@ -1,0 +1,341 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Handler;
+import android.os.HandlerThread;
+
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStreamReader;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayDeque;
+import java.util.Deque;
+import java.util.Iterator;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * 宿主侧通知收发历史环形缓存与持久化助手：
+ * - 运行在宿主进程（com.miui.voiceassist / com.milink.service:crossDeviceService）内部；
+ * - 内存保存最近 maxEntries 条记录，写入节流异步落盘，避免拖慢通知收发链路；
+ * - 支持隐私模式（隐藏标题/正文内容）与一键清空。
+ */
+public final class NotifyHistoryStore {
+
+    public static final String CHANNEL_VA = "voiceassist";
+    public static final String CHANNEL_MILINK = "milink";
+
+    public static final String DIR_OUTGOING = "outgoing";
+    public static final String DIR_INCOMING = "incoming";
+
+    public static final String STATUS_SENT = "sent";
+    public static final String STATUS_RECEIVED = "received";
+    public static final String STATUS_BLOCKED = "blocked";
+    public static final String STATUS_SKIPPED = "skipped";
+    public static final String STATUS_FAILED = "failed";
+
+    public static final String TRANSPORT_CLOUD = "cloud";
+    public static final String TRANSPORT_NEARBY = "nearby";
+    public static final String TRANSPORT_REDIRECT_LOCAL = "redirect_local";
+
+    private static final String PREFS_NAME = "mmf_notify_history_prefs";
+    private static final String KEY_ENABLED = "history_enabled";
+    private static final String KEY_HIDE_CONTENT = "history_hide_content";
+    private static final int MAX_TITLE_CHARS = 48;
+    private static final int MAX_CONTENT_CHARS = 96;
+    private static final long DEDUP_WINDOW_MS = 1500L;
+    private static final long FLUSH_DEBOUNCE_MS = 2500L;
+
+    private final String fileName;
+    private final int maxEntries;
+    private final Object lock = new Object();
+    private final Deque<JSONObject> entries = new ArrayDeque<>();
+    private final AtomicLong seq = new AtomicLong(1L);
+
+    private volatile boolean loaded = false;
+    private volatile boolean enabled = true;
+    private volatile boolean hideContent = false;
+    private volatile Context appContext;
+    private Handler ioHandler;
+
+    private final Runnable flushTask = this::flushToDiskNow;
+
+    public NotifyHistoryStore(String fileName, int maxEntries) {
+        this.fileName = fileName;
+        this.maxEntries = Math.max(20, maxEntries);
+    }
+
+    public void ensureLoaded(Context context) {
+        if (context != null && appContext == null) {
+            appContext = context.getApplicationContext();
+        }
+        if (loaded) return;
+        Context ctx = appContext;
+        if (ctx == null) return;
+        synchronized (lock) {
+            if (loaded) return;
+            try {
+                SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+                enabled = prefs.getBoolean(KEY_ENABLED, true);
+                hideContent = prefs.getBoolean(KEY_HIDE_CONTENT, false);
+            } catch (Throwable ignored) {
+            }
+            try {
+                File file = new File(ctx.getFilesDir(), fileName);
+                if (file.exists() && file.length() > 0) {
+                    String raw = readUtf8(file);
+                    if (!raw.trim().isEmpty()) {
+                        JSONArray arr = new JSONArray(raw);
+                        int limit = Math.min(arr.length(), maxEntries);
+                        for (int i = 0; i < limit; i++) {
+                            JSONObject item = arr.optJSONObject(i);
+                            if (item != null) {
+                                entries.addLast(item);
+                            }
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+            loaded = true;
+        }
+    }
+
+    public boolean isEnabled(Context context) {
+        ensureLoaded(context);
+        return enabled;
+    }
+
+    public void record(
+            Context context,
+            String channel,
+            String direction,
+            String pkg,
+            String appName,
+            String peerId,
+            String peerName,
+            String title,
+            String content,
+            String transport,
+            String status,
+            String reason,
+            String extra
+    ) {
+        ensureLoaded(context);
+        if (!enabled) return;
+
+        long now = System.currentTimeMillis();
+        String safeChannel = safeTrim(channel);
+        String safeDir = safeTrim(direction);
+        String safePkg = safeTrim(pkg);
+        String safeAppName = safeTrim(appName);
+        String safePeerId = safeTrim(peerId);
+        String safePeerName = safeTrim(peerName);
+        String safeTransport = safeTrim(transport);
+        String safeStatus = safeTrim(status);
+        String safeReason = safeTrim(reason);
+        String safeExtra = safeTrim(extra);
+        String safeTitle = hideContent ? "" : truncate(safeTrim(title), MAX_TITLE_CHARS);
+        String safeContent = hideContent ? "" : truncate(safeTrim(content), MAX_CONTENT_CHARS);
+
+        synchronized (lock) {
+            if (!enabled) return;
+            int checked = 0;
+            for (JSONObject prev : entries) {
+                if (checked++ >= 4) break;
+                long prevTs = prev.optLong("timestampMs", 0L);
+                if (now - prevTs > DEDUP_WINDOW_MS) break;
+                if (safeChannel.equals(prev.optString("channel", ""))
+                        && safeDir.equals(prev.optString("direction", ""))
+                        && safePkg.equals(prev.optString("packageName", ""))
+                        && safePeerId.equals(prev.optString("peerId", ""))
+                        && safeStatus.equals(prev.optString("status", ""))
+                        && safeReason.equals(prev.optString("reason", ""))
+                        && safeTitle.equals(prev.optString("title", ""))) {
+                    return;
+                }
+            }
+
+            try {
+                JSONObject item = new JSONObject();
+                item.put("id", now + "_" + seq.getAndIncrement());
+                item.put("timestampMs", now);
+                item.put("channel", safeChannel);
+                item.put("direction", safeDir);
+                item.put("packageName", safePkg);
+                item.put("appName", safeAppName);
+                item.put("peerId", safePeerId);
+                item.put("peerName", safePeerName);
+                item.put("title", safeTitle);
+                item.put("content", safeContent);
+                item.put("transport", safeTransport);
+                item.put("status", safeStatus);
+                item.put("reason", safeReason);
+                if (!safeExtra.isEmpty()) {
+                    item.put("extra", safeExtra);
+                }
+                entries.addFirst(item);
+                while (entries.size() > maxEntries) {
+                    entries.removeLast();
+                }
+                scheduleFlushLocked();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    public JSONObject exportJson(Context context) throws Exception {
+        ensureLoaded(context);
+        JSONArray arr = new JSONArray();
+        synchronized (lock) {
+            for (JSONObject item : entries) {
+                arr.put(new JSONObject(item.toString()));
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("enabled", enabled);
+        out.put("hideContent", hideContent);
+        out.put("entries", arr);
+        return out;
+    }
+
+    public JSONObject clear(Context context) throws Exception {
+        ensureLoaded(context);
+        synchronized (lock) {
+            entries.clear();
+            if (ioHandler != null) {
+                ioHandler.removeCallbacks(flushTask);
+            }
+        }
+        Context ctx = context != null ? context.getApplicationContext() : appContext;
+        if (ctx != null) {
+            try {
+                File f = new File(ctx.getFilesDir(), fileName);
+                if (f.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    f.delete();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("cleared", true);
+        out.put("enabled", enabled);
+        out.put("hideContent", hideContent);
+        return out;
+    }
+
+    public JSONObject setConfig(Context context, Boolean newEnabled, Boolean newHideContent) throws Exception {
+        ensureLoaded(context);
+        Context ctx = context != null ? context.getApplicationContext() : appContext;
+        synchronized (lock) {
+            if (newEnabled != null) {
+                enabled = newEnabled;
+            }
+            if (newHideContent != null) {
+                hideContent = newHideContent;
+                if (hideContent && !entries.isEmpty()) {
+                    Iterator<JSONObject> it = entries.iterator();
+                    while (it.hasNext()) {
+                        JSONObject item = it.next();
+                        try {
+                            item.put("title", "");
+                            item.put("content", "");
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    scheduleFlushLocked();
+                }
+            }
+            if (ctx != null) {
+                try {
+                    ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean(KEY_ENABLED, enabled)
+                            .putBoolean(KEY_HIDE_CONTENT, hideContent)
+                            .apply();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("enabled", enabled);
+        out.put("hideContent", hideContent);
+        return out;
+    }
+
+    private void scheduleFlushLocked() {
+        Handler h = ensureIoHandler();
+        if (h == null) return;
+        h.removeCallbacks(flushTask);
+        h.postDelayed(flushTask, FLUSH_DEBOUNCE_MS);
+    }
+
+    private synchronized Handler ensureIoHandler() {
+        if (ioHandler != null) return ioHandler;
+        try {
+            HandlerThread ht = new HandlerThread("mmf-history-io", Thread.MIN_PRIORITY);
+            ht.setDaemon(true);
+            ht.start();
+            ioHandler = new Handler(ht.getLooper());
+        } catch (Throwable ignored) {
+        }
+        return ioHandler;
+    }
+
+    private void flushToDiskNow() {
+        Context ctx = appContext;
+        if (ctx == null) return;
+        String payload;
+        synchronized (lock) {
+            JSONArray arr = new JSONArray();
+            for (JSONObject item : entries) {
+                arr.put(item);
+            }
+            payload = arr.toString();
+        }
+        try {
+            File target = new File(ctx.getFilesDir(), fileName);
+            File tmp = new File(ctx.getFilesDir(), fileName + ".tmp");
+            try (FileOutputStream fos = new FileOutputStream(tmp, false)) {
+                fos.write(payload.getBytes(StandardCharsets.UTF_8));
+                fos.flush();
+            }
+            if (!tmp.renameTo(target)) {
+                try (FileOutputStream fos = new FileOutputStream(target, false)) {
+                    fos.write(payload.getBytes(StandardCharsets.UTF_8));
+                    fos.flush();
+                }
+                //noinspection ResultOfMethodCallIgnored
+                tmp.delete();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String readUtf8(File file) throws Exception {
+        StringBuilder sb = new StringBuilder();
+        try (BufferedReader br = new BufferedReader(
+                new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
+            String line;
+            while ((line = br.readLine()) != null) {
+                sb.append(line).append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String safeTrim(String s) {
+        return s != null ? s.trim() : "";
+    }
+
+    private static String truncate(String s, int maxLen) {
+        if (s.length() <= maxLen) return s;
+        return s.substring(0, maxLen) + "…";
+    }
+}

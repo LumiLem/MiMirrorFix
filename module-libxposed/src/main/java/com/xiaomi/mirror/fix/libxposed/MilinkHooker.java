@@ -59,8 +59,7 @@ public class MilinkHooker {
         );
         MainModule.runOrObserve(
                 "Milink.nativeAllApps",
-                () -> MilinkNotificationHelper.isNativeNotifyUnlockedForCurrentDevice()
-                        && FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true),
+                MilinkNotificationHelper::isNativeNotifyUnlockedForCurrentDevice,
                 () -> installAllAppsWhitelistHooks(module, cl)
         );
         MainModule.runOrObserve(
@@ -328,6 +327,7 @@ public class MilinkHooker {
                         Context ctx = (Context) ctxField.get(chain.getThisObject());
                         StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
                         String targetDeviceId = (String) chain.getArg(1);
+                        MilinkNotificationHelper.cacheDeviceNameFromTrustedInfo(targetDeviceId, chain.getArg(2));
                         MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(ctx, sbn);
                         Object builtMsg = chain.proceed();
                         MilinkNotificationHelper.cacheBuiltNotificationMessage(targetDeviceId, sbn, builtMsg);
@@ -353,7 +353,14 @@ public class MilinkHooker {
                             MainModule.log("Redirected non-whitelist notification to Continuity noti_post: " + pkgName);
                             return null;
                         }
-                        return chain.proceed();
+                        try {
+                            Object res = chain.proceed();
+                            MilinkNotificationHelper.recordOutgoingCloudMessage(ctx, targetDeviceId, pkgName, null);
+                            return res;
+                        } catch (Throwable t) {
+                            MilinkNotificationHelper.recordOutgoingCloudMessage(ctx, targetDeviceId, pkgName, t);
+                            throw t;
+                        }
                     });
             MainModule.log("Hooked NotificationToCloudClient.sendMessageToCloud");
         } catch (Throwable ignored) {
@@ -388,6 +395,31 @@ public class MilinkHooker {
                 MainModule.log("Hooked Continuity message handler in " + msgServerClsName);
             } catch (Throwable ignored) {
             }
+        }
+
+        try {
+            Class<?> mgrCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_MANAGER);
+            Class<?> msgCls = cl.loadClass("com.xiaomi.dist.notification.common.data.NotificationMessage");
+            Method transMethod = mgrCls.getDeclaredMethod("transNotification", String.class, msgCls);
+            transMethod.setAccessible(true);
+            module.hook(transMethod).setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
+                    .intercept(chain -> {
+                        String targetDeviceId = (String) chain.getArg(0);
+                        Object msg = chain.getArg(1);
+                        boolean redirect = MilinkNotificationHelper.isRedirectTransActive();
+                        try {
+                            Object res = chain.proceed();
+                            MilinkNotificationHelper.recordOutgoingTransFromHook(
+                                    chain.getThisObject(), targetDeviceId, msg, redirect, null);
+                            return res;
+                        } catch (Throwable t) {
+                            MilinkNotificationHelper.recordOutgoingTransFromHook(
+                                    chain.getThisObject(), targetDeviceId, msg, redirect, t);
+                            throw t;
+                        }
+                    });
+            MainModule.log("Hooked NotifTransManager.transNotification for history tracking");
+        } catch (Throwable ignored) {
         }
 
         // 7. 破除 6 应用白名单限制：防止查询退订自定义包名 & 接收端放行 UNKNOWN 包名 + 本机应用图标

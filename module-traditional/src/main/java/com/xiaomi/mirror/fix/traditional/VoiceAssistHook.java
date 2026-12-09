@@ -174,18 +174,38 @@ public class VoiceAssistHook {
             return 0;
         }
         int sendCount = 0;
+        final ThreadLocal<Object[]> pendingSendContext = new ThreadLocal<>();
         for (Method sendMethod : VoiceAssistBridgeHandler.findSendMessageMethods(deviceSvcCls)) {
             XposedBridge.hookMethod(sendMethod, new XC_MethodHook() {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam param) {
                     int extraIdx = VoiceAssistBridgeHandler.findNotifForwardDeviceExtraIndex(param.args);
                     if (extraIdx >= 0) {
-                        String updated = VoiceAssistBridgeHandler.enrichOutgoingNotifForward(
-                                (String) param.args[extraIdx]
-                        );
+                        String rawExtra = (String) param.args[extraIdx];
+                        String updated = VoiceAssistBridgeHandler.enrichOutgoingNotifForward(rawExtra);
+                        String effectiveExtra = updated != null ? updated : rawExtra;
                         if (updated != null) {
                             param.args[extraIdx] = updated;
                         }
+                        pendingSendContext.set(new Object[]{extraIdx, effectiveExtra});
+                    } else {
+                        pendingSendContext.remove();
+                    }
+                }
+
+                @Override
+                protected void afterHookedMethod(MethodHookParam param) {
+                    Object[] ctx = pendingSendContext.get();
+                    pendingSendContext.remove();
+                    if (ctx != null) {
+                        int extraIdx = (Integer) ctx[0];
+                        String effectiveExtra = (String) ctx[1];
+                        VoiceAssistBridgeHandler.recordOutgoingNotifSend(
+                                param.args,
+                                extraIdx,
+                                effectiveExtra,
+                                param.getThrowable()
+                        );
                     }
                 }
             });
@@ -224,8 +244,11 @@ public class VoiceAssistHook {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         if (param.args != null && param.args.length >= 2) {
+                            String fromDeviceId = param.args[0] instanceof String
+                                    ? (String) param.args[0]
+                                    : "";
                             Object rpcCall = param.args[1];
-                            if (VoiceAssistBridgeHandler.onIncomingRpcAndCheckBlocked(rpcCall)) {
+                            if (VoiceAssistBridgeHandler.onIncomingRpcAndCheckBlocked(fromDeviceId, rpcCall)) {
                                 param.setResult(null);
                                 return;
                             }
@@ -260,13 +283,15 @@ public class VoiceAssistHook {
                                         param.setResult(null);
                                         return;
                                     }
+                                    String renderMode = null;
                                     if (tag != null) {
-                                        FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                        renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
                                                 VoiceAssistBridgeHandler.getAppContext(),
                                                 tag,
                                                 notif
                                         );
                                     }
+                                    VoiceAssistBridgeHandler.recordIncomingPosted(tag, notif, renderMode);
                                 }
                             }
                         }
@@ -292,11 +317,12 @@ public class VoiceAssistHook {
                                     param.setResult(null);
                                     return;
                                 }
-                                FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                                String renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
                                         VoiceAssistBridgeHandler.getAppContext(),
                                         null,
                                         notif
                                 );
+                                VoiceAssistBridgeHandler.recordIncomingPosted(null, notif, renderMode);
                             }
                         }
                     }

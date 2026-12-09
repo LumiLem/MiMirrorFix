@@ -8,6 +8,7 @@ import android.os.Looper;
 import android.util.Log;
 
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+import com.xiaomi.mirror.fix.ui.theme.PredictiveBackHelper;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -35,6 +36,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
     @Override
     public void onCreate() {
         super.onCreate();
+        PredictiveBackHelper.init(this);
         localPrefs = getSharedPreferences(FeatureConfig.PREFS_NAME, Context.MODE_PRIVATE);
 
         FeatureConfig.setUiStore(new FeatureConfig.UiStore() {

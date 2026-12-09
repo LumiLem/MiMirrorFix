@@ -258,8 +258,10 @@ public class MilinkHook {
 
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
+                            String targetDeviceId = (String) param.args[1];
+                            MilinkNotificationHelper.cacheDeviceNameFromTrustedInfo(targetDeviceId, param.args[2]);
                             MilinkNotificationHelper.cacheBuiltNotificationMessage(
-                                    (String) param.args[1],
+                                    targetDeviceId,
                                     (StatusBarNotification) param.args[0],
                                     param.getResult());
                         }
@@ -271,6 +273,7 @@ public class MilinkHook {
             Field ctxField = cloudCls.getDeclaredField("mContext");
             ctxField.setAccessible(true);
             Class<?> cbCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.NetworkHelper$ResponseCallback");
+            final ThreadLocal<Boolean> redirected = new ThreadLocal<>();
             XposedHelpers.findAndHookMethod(cloudCls, "sendMessageToCloud",
                     String.class, String.class, String.class, String.class, cbCls, new XC_MethodHook() {
                         @Override
@@ -281,11 +284,54 @@ public class MilinkHook {
                             if (MilinkNotificationHelper.tryRedirectCloudNotifyToLocal(
                                     ctx, cl, targetDeviceId, pkgName)) {
                                 XposedBridge.log(TAG + "Redirected non-whitelist notification to Continuity noti_post: " + pkgName);
+                                redirected.set(Boolean.TRUE);
                                 param.setResult(null);
+                            } else {
+                                redirected.remove();
                             }
+                        }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                            if (Boolean.TRUE.equals(redirected.get())) {
+                                redirected.remove();
+                                return;
+                            }
+                            Context ctx = (Context) ctxField.get(param.thisObject);
+                            String targetDeviceId = (String) param.args[1];
+                            String pkgName = (String) param.args[3];
+                            MilinkNotificationHelper.recordOutgoingCloudMessage(
+                                    ctx, targetDeviceId, pkgName, param.getThrowable());
                         }
                     });
             XposedBridge.log(TAG + "Hooked NotificationToCloudClient.sendMessageToCloud");
+        } catch (Throwable ignored) {
+        }
+        try {
+            Class<?> mgrCls = cl.loadClass(MilinkNotificationHelper.CLS_NOTIF_TRANS_MANAGER);
+            Class<?> msgCls = cl.loadClass("com.xiaomi.dist.notification.common.data.NotificationMessage");
+            final ThreadLocal<Boolean> redirectFlag = new ThreadLocal<>();
+            XposedHelpers.findAndHookMethod(mgrCls, "transNotification",
+                    String.class, msgCls, new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            redirectFlag.set(MilinkNotificationHelper.isRedirectTransActive());
+                        }
+
+                        @Override
+                        protected void afterHookedMethod(MethodHookParam param) {
+                            boolean redirect = Boolean.TRUE.equals(redirectFlag.get());
+                            redirectFlag.remove();
+                            MilinkNotificationHelper.recordOutgoingTransFromHook(
+                                    param.thisObject,
+                                    (String) param.args[0],
+                                    param.args[1],
+                                    redirect,
+                                    param.getThrowable()
+                            );
+                        }
+                    });
+            XposedBridge.log(TAG + "Hooked NotifTransManager.transNotification for history tracking");
         } catch (Throwable ignored) {
         }
         for (String msgServerClsName : new String[]{

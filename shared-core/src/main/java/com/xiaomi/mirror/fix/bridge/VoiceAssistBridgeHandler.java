@@ -74,6 +74,8 @@ public final class VoiceAssistBridgeHandler {
     private static final String KEY_RECENT_INCOMING_APPS = "recent_incoming_apps_json";
     private static final int MAX_RECENT_INCOMING_APPS = 30;
     private static final int MAX_LOCAL_LABEL_CACHE = 128;
+    private static final long INCOMING_PEER_TTL_MS = 30_000L;
+    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_va_history_v1.json", 150);
 
     private static volatile String sCachedNativeDeviceName = "";
     private static final Object sPrefsLock = new Object();
@@ -82,6 +84,23 @@ public final class VoiceAssistBridgeHandler {
     private static final Set<String> sBlockedIncomingPackages = new LinkedHashSet<>();
     private static final Map<String, RecentIncomingApp> sRecentIncomingApps = new LinkedHashMap<>();
     private static final Map<String, String> sLocalAppLabelCache = new LinkedHashMap<>(32, 0.75f, true);
+    private static final Map<String, String> sDeviceNameCache = new LinkedHashMap<>();
+    private static final Map<String, String> sDeviceTransportCache = new LinkedHashMap<>();
+    private static final Map<String, RecentIncomingPeer> sRecentIncomingPeers = new LinkedHashMap<>(32, 0.75f, true);
+
+    private static final class RecentIncomingPeer {
+        final String peerId;
+        final String appName;
+        final String renderHint;
+        final long seenAtMs;
+
+        RecentIncomingPeer(String peerId, String appName, String renderHint, long seenAtMs) {
+            this.peerId = peerId != null ? peerId : "";
+            this.appName = appName != null ? appName : "";
+            this.renderHint = renderHint != null ? renderHint : "";
+            this.seenAtMs = seenAtMs;
+        }
+    }
 
     private static final class RecentIncomingApp {
         final String packageName;
@@ -103,6 +122,7 @@ public final class VoiceAssistBridgeHandler {
             sAppContext = context.getApplicationContext();
         }
         ensurePrefsLoaded(sAppContext);
+        sHistoryStore.ensureLoaded(sAppContext);
     }
 
     private static Context resolveBestContext() {
@@ -367,6 +387,10 @@ public final class VoiceAssistBridgeHandler {
     }
 
     public static boolean onIncomingRpcAndCheckBlocked(Object rpcCall) {
+        return onIncomingRpcAndCheckBlocked("", rpcCall);
+    }
+
+    public static boolean onIncomingRpcAndCheckBlocked(String fromDeviceId, Object rpcCall) {
         if (rpcCall == null) return false;
         try {
             Object methodObj = rpcCall.getClass().getMethod("getRpccallMethod").invoke(rpcCall);
@@ -382,12 +406,42 @@ public final class VoiceAssistBridgeHandler {
             if (appName.isEmpty()) {
                 appName = notifJson.optString("appName", "").trim();
             }
+            String title = notifJson.optString("title", "");
+            String content = notifJson.optString("content", "");
+            String verifyCode = notifJson.optString("verifyCode", "");
+            String renderHint = !verifyCode.isEmpty()
+                    ? "验证码超级岛"
+                    : (notifJson.has("mmfFocus") ? "超级岛样式" : "");
+            String peerId = fromDeviceId != null ? fromDeviceId.trim() : "";
+
             recordRecentIncomingApp(pkg, appName);
+            cacheIncomingPeer(peerId, pkg, appName, title, content, renderHint);
 
             ensurePrefsLoaded(null);
+            boolean blocked;
             synchronized (sPrefsLock) {
-                return sBlockedIncomingPackages.contains(pkg);
+                blocked = sBlockedIncomingPackages.contains(pkg);
             }
+            if (blocked) {
+                Context ctx = resolveBestContext();
+                String finalAppName = !appName.isEmpty() ? appName : resolveLocalPackageLabel(pkg);
+                sHistoryStore.record(
+                        ctx,
+                        NotifyHistoryStore.CHANNEL_VA,
+                        NotifyHistoryStore.DIR_INCOMING,
+                        pkg,
+                        finalAppName,
+                        peerId,
+                        lookupDeviceNameCached(peerId),
+                        title,
+                        content,
+                        "voiceassist",
+                        NotifyHistoryStore.STATUS_BLOCKED,
+                        "已在接收端应用拒收列表中拦截",
+                        renderHint
+                );
+            }
+            return blocked;
         } catch (Throwable ignored) {
             return false;
         }
@@ -409,9 +463,243 @@ public final class VoiceAssistBridgeHandler {
         String appName = extras.getString("hyperOs.appName", "");
         recordRecentIncomingApp(pkg, appName);
         ensurePrefsLoaded(null);
+        boolean blocked;
         synchronized (sPrefsLock) {
-            return sBlockedIncomingPackages.contains(pkg);
+            blocked = sBlockedIncomingPackages.contains(pkg);
         }
+        if (blocked && (tag == null || !tag.startsWith("nf_summary:"))) {
+            String title = charSequenceToString(extras.getCharSequence("android.title"));
+            String content = charSequenceToString(extras.getCharSequence("android.text"));
+            RecentIncomingPeer peer = findIncomingPeer(pkg, title, content);
+            String peerId = peer != null ? peer.peerId : "";
+            String finalAppName = !appName.trim().isEmpty()
+                    ? appName.trim()
+                    : (peer != null && !peer.appName.isEmpty() ? peer.appName : resolveLocalPackageLabel(pkg));
+            sHistoryStore.record(
+                    resolveBestContext(),
+                    NotifyHistoryStore.CHANNEL_VA,
+                    NotifyHistoryStore.DIR_INCOMING,
+                    pkg,
+                    finalAppName,
+                    peerId,
+                    lookupDeviceNameCached(peerId),
+                    title,
+                    content,
+                    "voiceassist",
+                    NotifyHistoryStore.STATUS_BLOCKED,
+                    "通知投递前已被接收端拦截",
+                    ""
+            );
+        }
+        return blocked;
+    }
+
+    public static void recordOutgoingNotifSend(Object[] args, int extraIdx, String deviceExtra, Throwable error) {
+        if (extraIdx < 0 || deviceExtra == null) return;
+        try {
+            JSONObject root = new JSONObject(deviceExtra);
+            JSONObject envelope = root.optJSONObject("envelope");
+            if (envelope == null) return;
+            JSONObject params = envelope.optJSONObject("params");
+            if (params == null || !"notif.forward".equals(params.optString("rpccallMethod"))) return;
+            JSONObject rpcParams = params.optJSONObject("rpccallParams");
+            if (rpcParams == null) return;
+            JSONObject notifJson = rpcParams.optJSONObject("notification");
+            if (notifJson == null) return;
+
+            String pkg = notifJson.optString("packageName", "").trim();
+            String appName = notifJson.optString("mmfAppName", "").trim();
+            if (appName.isEmpty()) {
+                appName = notifJson.optString("appName", "").trim();
+            }
+            if (appName.isEmpty() && !pkg.isEmpty()) {
+                appName = resolveLocalPackageLabel(pkg);
+            }
+            String title = notifJson.optString("title", "");
+            String content = notifJson.optString("content", "");
+            String verifyCode = notifJson.optString("verifyCode", "");
+            String targetDeviceId = resolveTargetDeviceIdFromArgs(args, extraIdx);
+
+            String modeDesc;
+            if (!verifyCode.isEmpty()) {
+                modeDesc = "验证码超级岛";
+            } else if (notifJson.has("mmfFocus")) {
+                JSONObject focusObj = notifJson.optJSONObject("mmfFocus");
+                boolean isFallback = focusObj != null && focusObj.optBoolean("fallback", false);
+                modeDesc = isFallback ? "通用超级岛降级" : "超级岛样式同步";
+            } else {
+                modeDesc = "普通通知";
+            }
+
+            String transport = lookupDeviceTransportCached(targetDeviceId);
+            String status = error == null ? NotifyHistoryStore.STATUS_SENT : NotifyHistoryStore.STATUS_FAILED;
+            String reason = error == null
+                    ? ("已发出 · " + modeDesc)
+                    : ("发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
+
+            sHistoryStore.record(
+                    resolveBestContext(),
+                    NotifyHistoryStore.CHANNEL_VA,
+                    NotifyHistoryStore.DIR_OUTGOING,
+                    pkg,
+                    appName,
+                    targetDeviceId,
+                    lookupDeviceNameCached(targetDeviceId),
+                    title,
+                    content,
+                    transport,
+                    status,
+                    reason,
+                    modeDesc
+            );
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void recordIncomingPosted(String tag, Notification notification, String renderMode) {
+        if (notification == null || notification.extras == null) return;
+        if (tag != null && tag.startsWith("nf_summary:")) return;
+        Bundle extras = notification.extras;
+        boolean isNfTag = tag != null && tag.startsWith("nf:");
+        String pkg = extras.getString("hyperOs.packageName", "");
+        pkg = pkg != null ? pkg.trim() : "";
+        if (!isNfTag && !(tag == null && !pkg.isEmpty())) {
+            return;
+        }
+        String appName = extras.getString("hyperOs.appName", "");
+        appName = appName != null ? appName.trim() : "";
+        String title = charSequenceToString(extras.getCharSequence("android.title"));
+        String content = charSequenceToString(extras.getCharSequence("android.text"));
+        RecentIncomingPeer peer = findIncomingPeer(pkg, title, content);
+        String peerId = peer != null ? peer.peerId : "";
+        if (appName.isEmpty() && peer != null && !peer.appName.isEmpty()) {
+            appName = peer.appName;
+        }
+        if (appName.isEmpty() && !pkg.isEmpty()) {
+            appName = resolveLocalPackageLabel(pkg);
+        }
+
+        String modeLabel;
+        if ("synced_island".equals(renderMode)) {
+            modeLabel = "超级岛样式还原";
+        } else if ("fallback_island".equals(renderMode)) {
+            modeLabel = "通用超级岛降级";
+        } else if ("native_island".equals(renderMode) || extras.containsKey("miui.focus.param")) {
+            modeLabel = "超级岛/验证码卡片";
+        } else {
+            modeLabel = "普通通知";
+        }
+
+        sHistoryStore.record(
+                resolveBestContext(),
+                NotifyHistoryStore.CHANNEL_VA,
+                NotifyHistoryStore.DIR_INCOMING,
+                pkg,
+                appName,
+                peerId,
+                lookupDeviceNameCached(peerId),
+                title,
+                content,
+                lookupDeviceTransportCached(peerId),
+                NotifyHistoryStore.STATUS_RECEIVED,
+                "已收妥 · " + modeLabel,
+                tag != null ? tag : ""
+        );
+    }
+
+    private static String resolveTargetDeviceIdFromArgs(Object[] args, int extraIdx) {
+        if (args == null) return "";
+        for (int i = 0; i < Math.min(args.length, extraIdx); i++) {
+            if (args[i] instanceof String) {
+                String s = ((String) args[i]).trim();
+                if (!s.isEmpty()) return s;
+            }
+        }
+        if (args.length > 1 && args[1] instanceof List) {
+            for (Object item : (List<?>) args[1]) {
+                if (item instanceof String && !((String) item).trim().isEmpty()) {
+                    return ((String) item).trim();
+                }
+            }
+        }
+        return "";
+    }
+
+    private static void cacheIncomingPeer(
+            String peerId,
+            String pkg,
+            String appName,
+            String title,
+            String content,
+            String renderHint
+    ) {
+        if (pkg == null || pkg.isEmpty()) return;
+        RecentIncomingPeer entry = new RecentIncomingPeer(peerId, appName, renderHint, System.currentTimeMillis());
+        synchronized (sRecentIncomingPeers) {
+            sRecentIncomingPeers.put(pkg + "\u0000" + safeStr(title) + "\u0000" + safeStr(content), entry);
+            if (title != null && !title.isEmpty()) {
+                sRecentIncomingPeers.put(pkg + "\u0000" + title, entry);
+            }
+            sRecentIncomingPeers.put("pkg:" + pkg, entry);
+            while (sRecentIncomingPeers.size() > 64) {
+                Iterator<String> it = sRecentIncomingPeers.keySet().iterator();
+                if (!it.hasNext()) break;
+                it.next();
+                it.remove();
+            }
+        }
+    }
+
+    private static RecentIncomingPeer findIncomingPeer(String pkg, String title, String content) {
+        long now = System.currentTimeMillis();
+        synchronized (sRecentIncomingPeers) {
+            RecentIncomingPeer hit = getValidPeerLocked(pkg + "\u0000" + safeStr(title) + "\u0000" + safeStr(content), now);
+            if (hit != null) return hit;
+            if (title != null && !title.isEmpty()) {
+                hit = getValidPeerLocked(pkg + "\u0000" + title, now);
+                if (hit != null) return hit;
+            }
+            if (pkg != null && !pkg.isEmpty()) {
+                return getValidPeerLocked("pkg:" + pkg, now);
+            }
+            return null;
+        }
+    }
+
+    private static RecentIncomingPeer getValidPeerLocked(String key, long now) {
+        RecentIncomingPeer p = sRecentIncomingPeers.get(key);
+        if (p == null) return null;
+        if (now - p.seenAtMs > INCOMING_PEER_TTL_MS) {
+            sRecentIncomingPeers.remove(key);
+            return null;
+        }
+        return p;
+    }
+
+    private static String lookupDeviceNameCached(String deviceId) {
+        if (deviceId == null || deviceId.trim().isEmpty()) return "";
+        synchronized (sDeviceNameCache) {
+            String v = sDeviceNameCache.get(deviceId.trim());
+            return v != null ? v : "";
+        }
+    }
+
+    private static String lookupDeviceTransportCached(String deviceId) {
+        if (deviceId != null && !deviceId.trim().isEmpty()) {
+            synchronized (sDeviceTransportCache) {
+                String v = sDeviceTransportCache.get(deviceId.trim());
+                if (v != null && !v.isEmpty()) return v;
+            }
+        }
+        return "voiceassist";
+    }
+
+    private static String charSequenceToString(CharSequence cs) {
+        return cs != null ? cs.toString() : "";
+    }
+
+    private static String safeStr(String s) {
+        return s != null ? s : "";
     }
 
     public static Context getAppContext() {
@@ -653,6 +941,15 @@ public final class VoiceAssistBridgeHandler {
                     return BridgeProtocol.okBundle(handleSetRulePaused(payload).toString());
                 case "set_incoming_blocked_packages":
                     return BridgeProtocol.okBundle(handleSetIncomingBlockedPackages(payload).toString());
+                case "list_history":
+                    return BridgeProtocol.okBundle(handleListHistory(context).toString());
+                case "clear_history":
+                    return BridgeProtocol.okBundle(sHistoryStore.clear(context).toString());
+                case "set_history_config": {
+                    Boolean enabled = payload.has("enabled") ? payload.optBoolean("enabled") : null;
+                    Boolean hideContent = payload.has("hideContent") ? payload.optBoolean("hideContent") : null;
+                    return BridgeProtocol.okBundle(sHistoryStore.setConfig(context, enabled, hideContent).toString());
+                }
                 default:
                     return BridgeProtocol.errorBundle("unknown voiceassist action: " + action);
             }
@@ -838,6 +1135,17 @@ public final class VoiceAssistBridgeHandler {
                 }
                 d.put("deviceId", id);
                 d.put("name", name);
+                if (!id.isEmpty() && !name.isEmpty()) {
+                    synchronized (sDeviceNameCache) {
+                        sDeviceNameCache.put(id, name);
+                    }
+                    String t = continuityReachable && !mitalkOnline
+                            ? "nearby"
+                            : (mitalkOnline && !continuityReachable ? "cloud" : "voiceassist");
+                    synchronized (sDeviceTransportCache) {
+                        sDeviceTransportCache.put(id, t);
+                    }
+                }
                 d.put("source", source);
                 d.put("continuityId", continuityId);
                 d.put("isCurrentDevice", current);
@@ -1173,6 +1481,58 @@ public final class VoiceAssistBridgeHandler {
         JSONObject out = new JSONObject();
         out.put("blockedIncomingPackages", resultArr);
         return out;
+    }
+
+    private static JSONObject handleListHistory(Context context) throws Exception {
+        ensureDeviceCacheWarm(context);
+        JSONObject res = sHistoryStore.exportJson(context);
+        JSONArray arr = res.optJSONArray("entries");
+        if (arr != null) {
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject item = arr.optJSONObject(i);
+                if (item == null) continue;
+                String peerId = item.optString("peerId", "").trim();
+                if (!peerId.isEmpty() && item.optString("peerName", "").trim().isEmpty()) {
+                    String resolvedPeer = lookupDeviceNameCached(peerId);
+                    if (!resolvedPeer.isEmpty()) {
+                        item.put("peerName", resolvedPeer);
+                    }
+                }
+                String pkg = item.optString("packageName", "").trim();
+                if (!pkg.isEmpty() && item.optString("appName", "").trim().isEmpty()) {
+                    String resolvedApp = resolveLocalPackageLabel(pkg);
+                    if (!resolvedApp.isEmpty()) {
+                        item.put("appName", resolvedApp);
+                    }
+                }
+            }
+        }
+        return res;
+    }
+
+    private static void ensureDeviceCacheWarm(Context context) {
+        if (context == null || sDeviceService == null) return;
+        synchronized (sDeviceNameCache) {
+            if (!sDeviceNameCache.isEmpty()) return;
+        }
+        try {
+            Method listMethod = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+            if (listMethod == null) return;
+            Object listObj = invokeSuspend(context.getClassLoader(), sDeviceService, listMethod);
+            if (listObj instanceof List) {
+                for (Object dev : (List<?>) listObj) {
+                    if (dev == null) continue;
+                    String id = callString(dev, "getDeviceId").trim();
+                    String name = callString(dev, "getName").trim();
+                    if (!id.isEmpty() && !name.isEmpty()) {
+                        synchronized (sDeviceNameCache) {
+                            sDeviceNameCache.put(id, name);
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void ensureStoreAvailable() {

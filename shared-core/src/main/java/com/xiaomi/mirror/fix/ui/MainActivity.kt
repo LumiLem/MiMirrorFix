@@ -30,12 +30,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -43,7 +46,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
@@ -59,6 +64,7 @@ import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarTitleAlpha
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
+import com.xiaomi.mirror.fix.ui.notifications.NotificationHistoryScreen
 import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_DENSITY_SCALE
@@ -66,6 +72,7 @@ import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.MiMirrorFixTheme
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
 import com.xiaomi.mirror.fix.ui.theme.PaletteStyleOption
+import com.xiaomi.mirror.fix.ui.theme.PredictiveBackHelper
 import com.xiaomi.mirror.fix.ui.theme.ThemeAccentPreset
 import com.xiaomi.mirror.fix.ui.theme.ThemeBaseMode
 import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
@@ -93,6 +100,13 @@ import top.yukonga.miuix.kmp.glass.GlassNavigationItem
 import top.yukonga.miuix.kmp.glass.GlassNavigationRail
 import top.yukonga.miuix.kmp.glass.GlassNavigationRailDefaults
 import top.yukonga.miuix.kmp.glass.rememberGlassNavigationRailState
+import top.yukonga.miuix.kmp.nav.core.NavBackStack
+import top.yukonga.miuix.kmp.nav.core.NavDisplay
+import top.yukonga.miuix.kmp.nav.core.NavDisplayEffects
+import top.yukonga.miuix.kmp.nav.core.NavKey
+import top.yukonga.miuix.kmp.nav.core.navBackStackOf
+import top.yukonga.miuix.kmp.nav.core.rememberNavSystemCornerRadius
+import top.yukonga.miuix.kmp.nav.transition.NavSwipeDirection
 import top.yukonga.miuix.kmp.theme.ColorSchemeMode
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import top.yukonga.miuix.kmp.utils.PagerGestureNestedScrollConnection
@@ -171,6 +185,8 @@ class MainActivity : ComponentActivity() {
             glassEffectsEnabled = prefs.getBoolean("ui_glass_enabled", true),
             barStyle = NavigationBarStyle.fromKey(prefs.getString("ui_bar_style", null)),
             squircleEnabled = prefs.getBoolean("ui_squircle_enabled", true),
+            predictiveBackEnabled = prefs.getBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, true),
+            swipeDismissEnabled = prefs.getBoolean("ui_swipe_dismiss_enabled", true),
             pagerInterceptionMode = initialGestureMode,
             densityScale = normalizeDensityScale(prefs.getFloat("ui_density_scale", DEFAULT_DENSITY_SCALE))
         )
@@ -222,6 +238,7 @@ class MainActivity : ComponentActivity() {
                     resumeTick = resumeTick,
                     appearance = appearance,
                     onUpdateAppearance = { updated ->
+                        val prevPredictive = appearance.predictiveBackEnabled
                         val normalized = updated.copy(densityScale = normalizeDensityScale(updated.densityScale))
                         appearance = normalized
                         prefs.edit()
@@ -236,9 +253,15 @@ class MainActivity : ComponentActivity() {
                             .putBoolean("ui_glass_enabled", normalized.glassEffectsEnabled)
                             .putString("ui_bar_style", normalized.barStyle.key)
                             .putBoolean("ui_squircle_enabled", normalized.squircleEnabled)
+                            .putBoolean(PredictiveBackHelper.KEY_PREDICTIVE_BACK, normalized.predictiveBackEnabled)
+                            .putBoolean("ui_swipe_dismiss_enabled", normalized.swipeDismissEnabled)
                             .putString("ui_pager_gesture_mode", normalized.pagerInterceptionMode.name)
                             .putFloat("ui_density_scale", normalized.densityScale)
                             .apply()
+                        if (normalized.predictiveBackEnabled != prevPredictive) {
+                            PredictiveBackHelper.applyPredictiveBack(applicationContext, normalized.predictiveBackEnabled)
+                            recreate()
+                        }
                     },
                     savedRailExpanded = savedRailExpanded,
                     onUpdateRailExpanded = { expanded ->
@@ -278,6 +301,11 @@ class MainActivity : ComponentActivity() {
             mode != NotificationSolutionMode.VOICEASSIST_ONLY
         )
     }
+}
+
+private sealed interface AppRoute : NavKey {
+    data object Main : AppRoute
+    data object History : AppRoute
 }
 
 @Composable
@@ -334,6 +362,18 @@ private fun ControlCenterApp(
     var updateStatusSummary by remember { mutableStateOf("点击检查是否有新版本") }
     var updateDialogState by remember { mutableStateOf<UpdateDialogState?>(null) }
     var latestAvailableUpdate by remember { mutableStateOf<UpdateDialogState.Available?>(null) }
+    var historySnapshot by remember { mutableStateOf(NotifyHistorySnapshot()) }
+    val backStack: NavBackStack = rememberSaveable(
+        saver = listSaver(
+            save = { stack -> stack.map { if (it is AppRoute.History) "history" else "main" } },
+            restore = { saved ->
+                val keys = saved.map { if (it == "history") AppRoute.History else AppRoute.Main }
+                if (keys.isEmpty()) navBackStackOf(AppRoute.Main) else navBackStackOf(*keys.toTypedArray())
+            }
+        )
+    ) {
+        navBackStackOf(AppRoute.Main)
+    }
 
     val moduleVersionLabel = remember { client.getModuleVersionLabel() }
     val vaInstalled = remember { client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE) }
@@ -388,6 +428,15 @@ private fun ControlCenterApp(
                 initialProbeDone = true
                 isRefreshing = false
             }
+        }
+    }
+
+    fun refreshHistory(silent: Boolean = false) {
+        scope.launch {
+            if (!silent) {
+                historySnapshot = historySnapshot.copy(loading = true)
+            }
+            historySnapshot = client.fetchNotifyHistory()
         }
     }
 
@@ -547,13 +596,21 @@ private fun ControlCenterApp(
     LaunchedEffect(resumeTick) {
         if (resumeTick > 0) {
             refreshAll()
+            if (backStack.lastOrNull() == AppRoute.History) {
+                refreshHistory(silent = true)
+            }
         }
     }
 
+    val isPagerBackEnabled by remember {
+        derivedStateOf {
+            backStack.size == 1 && backStack.lastOrNull() == AppRoute.Main && pagerState.currentPage != 0
+        }
+    }
     val backState = rememberNavigationEventState(NavigationEventInfo.None)
     NavigationBackHandler(
         state = backState,
-        isBackEnabled = pagerState.currentPage != 0,
+        isBackEnabled = isPagerBackEnabled,
         onBackCompleted = {
             scope.launch { pagerState.springAnimateToPage(0) }
         }
@@ -1038,7 +1095,13 @@ private fun ControlCenterApp(
                             forwardRules = pair.second
                         }
                     },
-                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
+                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) },
+                    onOpenHistory = {
+                        if (AppRoute.History !in backStack) {
+                            backStack.add(AppRoute.History)
+                        }
+                        refreshHistory()
+                    }
                 )
 
                 1 -> InterconnectTab(
@@ -1240,7 +1303,13 @@ private fun ControlCenterApp(
                     onSwitchTab = { tab -> selectTab(tab) },
                     onRefreshAll = { refreshAll() },
                     onRequestScope = { pkgs -> requestScopes(pkgs) },
-                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
+                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) },
+                    onOpenHistory = {
+                        if (AppRoute.History !in backStack) {
+                            backStack.add(AppRoute.History)
+                        }
+                        refreshHistory()
+                    }
                 )
             }
         }
@@ -1258,99 +1327,158 @@ private fun ControlCenterApp(
             containerColor = MiuixTheme.colorScheme.surface,
             contentWindowInsets = WindowInsets(0)
         ) {
+            val swipeDismiss = if (appearance.swipeDismissEnabled) {
+                if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+                    NavSwipeDirection.RightToLeft
+                } else {
+                    NavSwipeDirection.LeftToRight
+                }
+            } else {
+                NavSwipeDirection.None
+            }
+
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (overlayBackdrop != null) Modifier.layerBackdrop(overlayBackdrop) else Modifier)
             ) {
-                if (metrics.isWideScreen) {
-                    Row(modifier = Modifier.fillMaxSize()) {
-                        if (!useGlassRail) {
-                            NavigationRail(
-                                modifier = Modifier
-                                    .background(MiuixTheme.colorScheme.surface)
-                                    .windowInsetsPadding(pageInsets.windowInsets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
-                                defaultWindowInsetsPadding = false,
-                                state = classicRailState
-                            ) {
-                                navItems.forEachIndexed { index, item ->
-                                    NavigationRailItem(
-                                        selected = pagerState.currentPage == index,
-                                        onClick = { selectTab(index) },
-                                        icon = item.icon,
-                                        label = item.label
+                NavDisplay(
+                    backStack = backStack,
+                    effects = NavDisplayEffects(cornerClipRadius = rememberNavSystemCornerRadius()),
+                    onBack = {
+                        if (backStack.size > 1) {
+                            backStack.removeLastOrNull()
+                        }
+                    }
+                ) {
+                    entry<AppRoute.Main>(swipeDismiss = swipeDismiss) {
+                        if (metrics.isWideScreen) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                if (!useGlassRail) {
+                                    NavigationRail(
+                                        modifier = Modifier
+                                            .background(MiuixTheme.colorScheme.surface)
+                                            .windowInsetsPadding(pageInsets.windowInsets.only(WindowInsetsSides.Start + WindowInsetsSides.Vertical)),
+                                        defaultWindowInsetsPadding = false,
+                                        state = classicRailState
+                                    ) {
+                                        navItems.forEachIndexed { index, item ->
+                                            NavigationRailItem(
+                                                selected = pagerState.currentPage == index,
+                                                onClick = { selectTab(index) },
+                                                icon = item.icon,
+                                                label = item.label
+                                            )
+                                        }
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
+                                        .then(
+                                            if (!useGlassRail) {
+                                                Modifier.consumeWindowInsets(
+                                                    pageInsets.windowInsets.only(WindowInsetsSides.Start)
+                                                )
+                                            } else {
+                                                Modifier.background(MiuixTheme.colorScheme.surface)
+                                            }
+                                        )
+                                        .clipToBounds()
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
+                                    ) {
+                                        renderPager(pageInsets.safeInsets.asPaddingValues())
+                                    }
+                                    if (useGlassRail) {
+                                        GlassNavigationRail(
+                                            items = glassNavItems,
+                                            selectedIndex = pagerState.currentPage,
+                                            onSelect = { idx ->
+                                                if (idx < glassNavItems.size) {
+                                                    selectTab(idx)
+                                                }
+                                            },
+                                            backdrop = railOrBottomBackdrop,
+                                            modifier = Modifier.windowInsetsPadding(pageInsets.windowInsets),
+                                            state = glassRailState,
+                                            defaultWindowInsetsPadding = false
+                                        )
+                                    }
+                                    SnackbarHost(
+                                        state = snackbarHostState,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .windowInsetsPadding(pageInsets.contentInsets)
                                     )
                                 }
                             }
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .then(
-                                    if (!useGlassRail) {
-                                        Modifier.consumeWindowInsets(
-                                            pageInsets.windowInsets.only(WindowInsetsSides.Start)
-                                        )
-                                    } else {
-                                        Modifier.background(MiuixTheme.colorScheme.surface)
-                                    }
-                                )
-                                .clipToBounds()
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxSize()
-                                    .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
-                            ) {
-                                renderPager(pageInsets.safeInsets.asPaddingValues())
+                        } else {
+                            Scaffold(
+                                modifier = Modifier.fillMaxSize(),
+                                containerColor = Color.Transparent,
+                                contentWindowInsets = pageInsets.safeInsets,
+                                popupHost = {},
+                                snackbarHost = { SnackbarHost(state = snackbarHostState) },
+                                bottomBar = {
+                                    AdaptiveBottomNavigation(
+                                        items = navItems,
+                                        selectedIndex = pagerState.currentPage,
+                                        onSelect = selectTab,
+                                        backdrop = railOrBottomBackdrop
+                                    )
+                                }
+                            ) { innerPadding ->
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
+                                ) {
+                                    renderPager(innerPadding)
+                                }
                             }
-                            if (useGlassRail) {
-                                GlassNavigationRail(
-                                    items = glassNavItems,
-                                    selectedIndex = pagerState.currentPage,
-                                    onSelect = { idx ->
-                                        if (idx < glassNavItems.size) {
-                                            selectTab(idx)
-                                        }
-                                    },
-                                    backdrop = railOrBottomBackdrop,
-                                    modifier = Modifier.windowInsetsPadding(pageInsets.windowInsets),
-                                    state = glassRailState,
-                                    defaultWindowInsetsPadding = false
-                                )
-                            }
-                            SnackbarHost(
-                                state = snackbarHostState,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .windowInsetsPadding(pageInsets.contentInsets)
-                            )
                         }
                     }
-                } else {
-                    Scaffold(
-                        modifier = Modifier.fillMaxSize(),
-                        containerColor = Color.Transparent,
-                        contentWindowInsets = pageInsets.safeInsets,
-                        popupHost = {},
-                        snackbarHost = { SnackbarHost(state = snackbarHostState) },
-                        bottomBar = {
-                            AdaptiveBottomNavigation(
-                                items = navItems,
-                                selectedIndex = pagerState.currentPage,
-                                onSelect = selectTab,
-                                backdrop = railOrBottomBackdrop
-                            )
-                        }
-                    ) { innerPadding ->
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(if (railOrBottomBackdrop != null) Modifier.layerBackdrop(railOrBottomBackdrop) else Modifier)
-                        ) {
-                            renderPager(innerPadding)
-                        }
+
+                    entry<AppRoute.History>(swipeDismiss = swipeDismiss) {
+                        NotificationHistoryScreen(
+                            snapshot = historySnapshot,
+                            onBack = {
+                                if (backStack.size > 1) {
+                                    backStack.removeLastOrNull()
+                                }
+                            },
+                            onRefresh = { refreshHistory() },
+                            onClear = { channel ->
+                                scope.launch {
+                                    val (ok, err) = client.clearNotifyHistory(channel)
+                                    showStatus(
+                                        if (ok) "已清空收发历史" else "清空失败: $err",
+                                        longDuration = !ok
+                                    )
+                                    refreshHistory(silent = true)
+                                }
+                            },
+                            onUpdateConfig = { newEnabled, newHideContent ->
+                                scope.launch {
+                                    val prev = historySnapshot
+                                    historySnapshot = prev.copy(
+                                        enabled = newEnabled ?: prev.enabled,
+                                        hideContent = newHideContent ?: prev.hideContent
+                                    )
+                                    val (ok, err) = client.setHistoryConfig(newEnabled, newHideContent)
+                                    if (!ok) {
+                                        showStatus("保存设置失败: $err", longDuration = true)
+                                    }
+                                    refreshHistory(silent = true)
+                                }
+                            },
+                            onShowMessage = { msg -> showStatus(msg) }
+                        )
                     }
                 }
             }

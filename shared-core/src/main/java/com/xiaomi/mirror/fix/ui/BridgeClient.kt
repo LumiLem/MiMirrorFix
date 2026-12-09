@@ -14,6 +14,8 @@ import android.os.Bundle
 import android.provider.Settings
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -796,5 +798,111 @@ class BridgeClient(private val context: Context) {
         } catch (_: Throwable) {
             "v2.0"
         }
+    }
+
+    suspend fun fetchNotifyHistory(): NotifyHistorySnapshot = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val vaDeferred = async { callVoiceAssist("list_history") }
+            val milinkDeferred = async { callMilinkNotif("get_native_history") }
+            val vaRes = vaDeferred.await()
+            val milinkRes = milinkDeferred.await()
+
+            val entries = mutableListOf<NotifyHistoryEntry>()
+            if (vaRes.ok) {
+                entries += parseHistoryArray(vaRes.data.optJSONArray("entries"), defaultChannel = "voiceassist")
+            }
+            if (milinkRes.ok) {
+                entries += parseHistoryArray(milinkRes.data.optJSONArray("entries"), defaultChannel = "milink")
+            }
+
+            val enabled = when {
+                vaRes.ok -> vaRes.data.optBoolean("enabled", true)
+                milinkRes.ok -> milinkRes.data.optBoolean("enabled", true)
+                else -> true
+            }
+            val hideContent = when {
+                vaRes.ok -> vaRes.data.optBoolean("hideContent", false)
+                milinkRes.ok -> milinkRes.data.optBoolean("hideContent", false)
+                else -> false
+            }
+
+            NotifyHistorySnapshot(
+                loading = false,
+                enabled = enabled,
+                hideContent = hideContent,
+                entries = entries.sortedByDescending { it.timestampMs },
+                vaAlive = vaRes.ok,
+                vaError = if (vaRes.ok) null else vaRes.error,
+                milinkAlive = milinkRes.ok,
+                milinkError = if (milinkRes.ok) null else milinkRes.error
+            )
+        }
+    }
+
+    suspend fun clearNotifyHistory(channel: String? = null): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        coroutineScope {
+            val vaJob = if (channel == null || channel == "voiceassist") {
+                async { callVoiceAssist("clear_history") }
+            } else null
+            val milinkJob = if (channel == null || channel == "milink") {
+                async { callMilinkNotif("clear_native_history") }
+            } else null
+
+            val vaRes = vaJob?.await()
+            val milinkRes = milinkJob?.await()
+            val anyOk = (vaRes?.ok == true) || (milinkRes?.ok == true)
+            val err = listOfNotNull(
+                vaRes?.takeIf { !it.ok }?.let { "超级小爱: ${it.error}" },
+                milinkRes?.takeIf { !it.ok }?.let { "设备互联: ${it.error}" }
+            ).joinToString("；")
+            anyOk to err
+        }
+    }
+
+    suspend fun setHistoryConfig(enabled: Boolean?, hideContent: Boolean?): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            val payload = JSONObject().apply {
+                if (enabled != null) put("enabled", enabled)
+                if (hideContent != null) put("hideContent", hideContent)
+            }
+            coroutineScope {
+                val vaDeferred = async { callVoiceAssist("set_history_config", payload) }
+                val milinkDeferred = async { callMilinkNotif("set_native_history_config", payload) }
+                val vaRes = vaDeferred.await()
+                val milinkRes = milinkDeferred.await()
+                val anyOk = vaRes.ok || milinkRes.ok
+                val err = listOfNotNull(
+                    vaRes.takeIf { !it.ok }?.let { "超级小爱: ${it.error}" },
+                    milinkRes.takeIf { !it.ok }?.let { "设备互联: ${it.error}" }
+                ).joinToString("；")
+                anyOk to err
+            }
+        }
+
+    private fun parseHistoryArray(arr: JSONArray?, defaultChannel: String): List<NotifyHistoryEntry> {
+        if (arr == null || arr.length() == 0) return emptyList()
+        val list = ArrayList<NotifyHistoryEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            list.add(
+                NotifyHistoryEntry(
+                    id = obj.optString("id", "${defaultChannel}_$i"),
+                    timestampMs = obj.optLong("timestampMs", 0L),
+                    channel = obj.optString("channel", defaultChannel).ifBlank { defaultChannel },
+                    direction = obj.optString("direction", "outgoing"),
+                    packageName = obj.optString("packageName", ""),
+                    appName = obj.optString("appName", ""),
+                    peerId = obj.optString("peerId", ""),
+                    peerName = obj.optString("peerName", ""),
+                    title = obj.optString("title", ""),
+                    content = obj.optString("content", ""),
+                    transport = obj.optString("transport", ""),
+                    status = obj.optString("status", ""),
+                    reason = obj.optString("reason", ""),
+                    extra = obj.optString("extra", "")
+                )
+            )
+        }
+        return list
     }
 }
