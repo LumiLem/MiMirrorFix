@@ -289,7 +289,9 @@ private fun AboutBody(
     val density = LocalDensity.current
     val scrollPadding = pageContentPadding(innerPadding = innerPadding)
     val logoBlend = remember(isDark) { aboutLogoBlendColors(isDark) }
-    var logoHeightDp by remember { mutableStateOf(300.dp) }
+    val heroTopOffset = 64.dp
+    val heroBottomGap = 48.dp
+    var heroContentHeightDp by remember { mutableStateOf(200.dp) }
 
     val logoEffectModifier = if (logoBackdrop != null) {
         Modifier.textureBlur(
@@ -324,75 +326,80 @@ private fun AboutBody(
         effectBackground = true,
         alpha = { 1f - scrollProgress() }
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(
-                    top = scrollPadding.calculateTopPadding() + 92.dp,
+                    top = scrollPadding.calculateTopPadding() + heroTopOffset,
                     start = scrollPadding.calculateStartPadding(LocalLayoutDirection.current),
                     end = scrollPadding.calculateEndPadding(LocalLayoutDirection.current)
                 )
-                .onSizeChanged { size ->
-                    logoHeightDp = with(density) { size.height.toDp() }
-                },
-            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Box(
-                contentAlignment = Alignment.Center,
-                modifier = Modifier
-                    .size(100.dp)
-                    .clipToBounds()
-                    .graphicsLayer {
-                        val p = ((scrollProgress() - 0.35f) / 0.15f).coerceIn(0f, 1f)
-                        alpha = 1f - p
-                        val scale = 1f - p * 0.05f
-                        scaleX = scale
-                        scaleY = scale
-                    }
-            ) {
-                Image(
-                    modifier = Modifier
-                        .requiredSize(176.dp)
-                        .then(logoEffectModifier),
-                    painter = painterResource(R.drawable.ic_launcher_foreground),
-                    colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
-                    contentDescription = "MiMirrorFix"
-                )
-            }
-            Text(
-                modifier = Modifier
-                    .padding(top = 12.dp, bottom = 5.dp)
-                    .graphicsLayer {
-                        val p = ((scrollProgress() - 0.20f) / 0.15f).coerceIn(0f, 1f)
-                        alpha = 1f - p
-                        val scale = 1f - p * 0.05f
-                        scaleX = scale
-                        scaleY = scale
-                    }
-                    .then(titleEffectModifier),
-                text = "MiMirrorFix",
-                color = MiuixTheme.colorScheme.onBackground,
-                fontWeight = FontWeight.Bold,
-                fontSize = 35.sp,
-                textAlign = TextAlign.Center
-            )
-            Text(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp)
-                    .graphicsLayer {
-                        val p = ((scrollProgress() - 0.05f) / 0.15f).coerceIn(0f, 1f)
-                        alpha = 1f - p
-                        val scale = 1f - p * 0.05f
-                        scaleX = scale
-                        scaleY = scale
+                    .onSizeChanged { size ->
+                        heroContentHeightDp = with(density) { size.height.toDp() }
                     },
-                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
-                text = "小米跨设备通知增强 · $moduleVersionLabel\n$archLabel · 作者: 柠小芒",
-                fontSize = 14.sp,
-                lineHeight = 20.sp,
-                textAlign = TextAlign.Center
-            )
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Box(
+                    contentAlignment = Alignment.Center,
+                    modifier = Modifier
+                        .size(100.dp)
+                        .clipToBounds()
+                        .graphicsLayer {
+                            val p = ((scrollProgress() - 0.35f) / 0.15f).coerceIn(0f, 1f)
+                            alpha = 1f - p
+                            val scale = 1f - p * 0.05f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                ) {
+                    Image(
+                        modifier = Modifier
+                            .requiredSize(176.dp)
+                            .then(logoEffectModifier),
+                        painter = painterResource(R.drawable.ic_launcher_foreground),
+                        colorFilter = ColorFilter.tint(MiuixTheme.colorScheme.onBackground),
+                        contentDescription = "MiMirrorFix"
+                    )
+                }
+                Text(
+                    modifier = Modifier
+                        .padding(top = 12.dp, bottom = 5.dp)
+                        .graphicsLayer {
+                            val p = ((scrollProgress() - 0.20f) / 0.15f).coerceIn(0f, 1f)
+                            alpha = 1f - p
+                            val scale = 1f - p * 0.05f
+                            scaleX = scale
+                            scaleY = scale
+                        }
+                        .then(titleEffectModifier),
+                    text = "MiMirrorFix",
+                    color = MiuixTheme.colorScheme.onBackground,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 35.sp,
+                    textAlign = TextAlign.Center
+                )
+                Text(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp)
+                        .graphicsLayer {
+                            val p = ((scrollProgress() - 0.05f) / 0.15f).coerceIn(0f, 1f)
+                            alpha = 1f - p
+                            val scale = 1f - p * 0.05f
+                            scaleX = scale
+                            scaleY = scale
+                        },
+                    color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                    text = "小米跨设备通知增强 · $moduleVersionLabel\n$archLabel · 作者: 柠小芒",
+                    fontSize = 14.sp,
+                    lineHeight = 20.sp,
+                    textAlign = TextAlign.Center
+                )
+            }
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -416,7 +423,7 @@ private fun AboutBody(
                     override fun calculateBottomPadding(): Dp = 0.dp
                 }
             }
-            val spacerHeight = (logoHeightDp - scrollPadding.calculateTopPadding() + 96.dp).coerceAtLeast(0.dp)
+            val spacerHeight = heroTopOffset + heroContentHeightDp + heroBottomGap
             val cardColor = if (useGlassCards) GlassCardDefaults.color() else MiuixTheme.colorScheme.surfaceContainer
 
             LazyColumn(

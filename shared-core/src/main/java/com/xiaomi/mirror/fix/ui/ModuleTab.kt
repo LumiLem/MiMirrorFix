@@ -32,7 +32,6 @@ import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTabScaffold
 import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
-import com.xiaomi.mirror.fix.ui.theme.UiAppearanceConfig
 import top.yukonga.miuix.kmp.basic.BasicComponent
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.CardDefaults
@@ -65,10 +64,7 @@ fun ModuleTab(
     isInitializing: Boolean,
     scopeManagementSupported: Boolean,
     grantedScopes: Set<String>,
-    appearance: UiAppearanceConfig,
-    isCheckingUpdate: Boolean,
     hasAvailableUpdate: Boolean,
-    updateStatusSummary: String,
     onOpenAppearance: () -> Unit,
     onOpenAbout: () -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
@@ -443,7 +439,7 @@ fun ModuleTab(
             ) {
                 ArrowPreference(
                     title = "主题设置",
-                    summary = "${appearance.baseMode.label} · ${appearance.barStyle.label}",
+                    summary = "颜色、模糊、缩放与手势",
                     onClick = onOpenAppearance
                 )
                 SwitchPreference(
@@ -466,10 +462,10 @@ fun ModuleTab(
                 )
                 ArrowPreference(
                     title = "关于",
-                    summary = when {
-                        isCheckingUpdate -> "$moduleVersionLabel · 正在检查更新..."
-                        hasAvailableUpdate -> "$moduleVersionLabel · 发现新版本"
-                        else -> "$moduleVersionLabel · $updateStatusSummary"
+                    summary = if (hasAvailableUpdate) {
+                        "$moduleVersionLabel · 发现新版本"
+                    } else {
+                        moduleVersionLabel
                     },
                     onClick = onOpenAbout
                 )
