@@ -20,7 +20,7 @@ fun AppearanceSettingsScreen(
     )
 
     AdaptiveSubpageScaffold(
-        title = "外观与交互",
+        title = "主题设置",
         onBack = onBack,
         dialogs = {
             AppearanceDialogs(

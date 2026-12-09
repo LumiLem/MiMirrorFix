@@ -431,8 +431,8 @@ fun ModuleTab(
         }
     }
 
-    val renderEntryAndAbout: LazyListScope.() -> Unit = {
-        item(key = "entry_title") { SmallTitle(text = "入口与管理", modifier = Modifier.animateItem()) }
+    val renderGeneralSettings: LazyListScope.() -> Unit = {
+        item(key = "entry_title") { SmallTitle(text = "通用设置", modifier = Modifier.animateItem()) }
 
         item(key = "entry_card") {
             Card(
@@ -441,6 +441,11 @@ fun ModuleTab(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
+                ArrowPreference(
+                    title = "主题设置",
+                    summary = "${appearance.baseMode.label} · ${appearance.barStyle.label}",
+                    onClick = onOpenAppearance
+                )
                 SwitchPreference(
                     title = "在「设置 > 设备互联」显示入口",
                     summary = "在设备互联主页、手机跨设备通知收发页及平板通知通用页显示本控制台入口，重进设置页生效",
@@ -459,25 +464,8 @@ fun ModuleTab(
                     summary = "刷新各个系统应用中的模块运行与连接情况",
                     onClick = onRefreshAll
                 )
-            }
-        }
-
-        item(key = "about_title") { SmallTitle(text = "外观与关于", modifier = Modifier.animateItem()) }
-
-        item(key = "about_card") {
-            Card(
-                modifier = Modifier
-                    .animateItem()
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp)
-            ) {
                 ArrowPreference(
-                    title = "外观与交互",
-                    summary = "${appearance.baseMode.label} · ${appearance.barStyle.label}",
-                    onClick = onOpenAppearance
-                )
-                ArrowPreference(
-                    title = "关于与更新",
+                    title = "关于",
                     summary = when {
                         isCheckingUpdate -> "$moduleVersionLabel · 正在检查更新..."
                         hasAvailableUpdate -> "$moduleVersionLabel · 发现新版本"
@@ -494,7 +482,7 @@ fun ModuleTab(
         outerPadding = outerPadding,
         content = {
             renderOverviewFixesAndScopes()
-            renderEntryAndAbout()
+            renderGeneralSettings()
         }
     )
 }
