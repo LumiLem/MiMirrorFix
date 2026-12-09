@@ -252,8 +252,11 @@ class BridgeClient(private val context: Context) {
     }
 
     private fun isHostProcessStale(pingData: JSONObject): Boolean {
+        if (!pingData.has("processStartTimeMs")) {
+            return true
+        }
         val startMs = pingData.optLong("processStartTimeMs", 0L)
-        return startMs > 0L && moduleLastUpdateTimeMs > startMs + 3_000L
+        return startMs <= 0L || moduleLastUpdateTimeMs > startMs + 3_000L
     }
 
     suspend fun fetchMirrorStatus(): MirrorStatus = withContext(Dispatchers.IO) {

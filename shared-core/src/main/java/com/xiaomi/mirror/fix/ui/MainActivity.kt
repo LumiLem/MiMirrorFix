@@ -1151,7 +1151,6 @@ private fun ControlCenterApp(
                         onToggleAutoCheckUpdate(enabled)
                     },
                     onCheckUpdate = {
-                        latestAvailableUpdate = null
                         checkForUpdate(manual = true)
                     },
                     onOpenReleasesPage = { openExternalUrl(AppUpdateChecker.RELEASES_PAGE_URL) },
@@ -1281,11 +1280,11 @@ private fun ControlCenterApp(
                     }
                 }
             }
+            UpdateDialogHost(
+                state = updateDialogState,
+                onDismiss = { updateDialogState = null },
+                onOpenUrl = { url -> openExternalUrl(url) }
+            )
         }
-        UpdateDialogHost(
-            state = updateDialogState,
-            onDismiss = { updateDialogState = null },
-            onOpenUrl = { url -> openExternalUrl(url) }
-        )
     }
 }
