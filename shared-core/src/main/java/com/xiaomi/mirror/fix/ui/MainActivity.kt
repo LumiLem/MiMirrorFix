@@ -1303,13 +1303,7 @@ private fun ControlCenterApp(
                     onSwitchTab = { tab -> selectTab(tab) },
                     onRefreshAll = { refreshAll() },
                     onRequestScope = { pkgs -> requestScopes(pkgs) },
-                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) },
-                    onOpenHistory = {
-                        if (AppRoute.History !in backStack) {
-                            backStack.add(AppRoute.History)
-                        }
-                        refreshHistory()
-                    }
+                    onOpenAppDetails = { pkg -> client.openAppDetailsSettings(pkg) }
                 )
             }
         }
