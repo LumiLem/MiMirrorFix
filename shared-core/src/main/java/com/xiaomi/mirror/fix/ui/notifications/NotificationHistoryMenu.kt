@@ -31,7 +31,6 @@ internal class HistoryMenuActions(
     val onCopyAll: () -> Unit,
     val onShare: () -> Unit,
     val onSaveToFile: () -> Unit,
-    val onRefresh: () -> Unit,
     val onClearVoiceAssist: () -> Unit,
     val onClearNative: () -> Unit
 )
@@ -39,9 +38,11 @@ internal class HistoryMenuActions(
 /**
  * 从右上角按钮展开的历史页菜单。
  *
- * 分组顺序按「先看状态、再调视图、最后是破坏性操作」排列：记录开关 → 筛选 → 导出 → 刷新/清空。
- * 导出与清空各收进二级菜单（与 NetProxy 日志页、HyperIsland 规则页一致）：
- * 一级只有 6 行，破坏性操作还要多一次点击，既压缩了菜单高度也降低了误触概率。
+ * 分组顺序按「先看状态、再调视图、最后是破坏性操作」排列：记录开关 → 筛选 → 导出 → 清空。
+ * 导出与清空各收进二级菜单（与 NetProxy 日志页、HyperIsland 规则页一致）。
+ * 一级固定 5 行：miuix 弹层视口按内容的「有界内在高度」估算（只采样前 8 个可组合项），
+ * 行数再多就会把最后一行夹掉；刷新这类别处也能触发的动作因此不进菜单：
+ * 列表每 20 秒静默刷新一次，断开通道时页内横幅也带「立即刷新」。
  *
  * @param show 菜单是否展开
  * @param anchor 右上角按钮上报的锚点，用于弹出动画的起止位置
@@ -98,8 +99,7 @@ internal fun BoxScope.HistoryTopBarMenu(
                         DropdownItem(text = "系统分享…", onClick = actions.onShare),
                         DropdownItem(text = "另存为文件…", onClick = actions.onSaveToFile)
                     )
-                ),
-                DropdownItem(text = "立即刷新", onClick = actions.onRefresh)
+                )
             )
         ),
         DropdownEntry(

@@ -77,8 +77,9 @@ private data class HistoryClearRequest(val channel: String?, val label: String)
 /**
  * 通知收发历史页。
  *
- * 页面主体只保留记录列表，可调节项（记录开关、筛选与搜索、导出、刷新、清空）全部收进右上角菜单，
+ * 页面主体只保留列表与常驻搜索框；可调节项（记录开关、隐私脱敏、筛选、导出、清空）全部收进右上角菜单，
  * 与 KernelSU / InstallerX 的日志页保持一致：列表永远是视觉主体，设置不再挤占列表高度。
+ * 搜索框不进菜单——记录页最常用的动作就是找某一条，藏起来反而多一步。
  */
 @Composable
 fun NotificationHistoryScreen(
@@ -231,10 +232,6 @@ fun NotificationHistoryScreen(
         onSaveToFile = {
             menuOpen = false
             saveEntries()
-        },
-        onRefresh = {
-            menuOpen = false
-            onRefresh()
         },
         onClearVoiceAssist = {
             menuOpen = false
