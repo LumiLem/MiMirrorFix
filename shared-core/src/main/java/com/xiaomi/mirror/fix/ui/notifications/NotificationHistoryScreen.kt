@@ -311,6 +311,10 @@ fun NotificationHistoryScreen(
             }
         }
 
+        item(key = "history_filter_title") {
+            SmallTitle(text = "筛选与搜索")
+        }
+
         item(key = "history_filter_card") {
             Card(
                 modifier = Modifier
@@ -815,6 +819,7 @@ private fun HistoryDetailDialog(
     onBlock: (() -> Unit)? = null
 ) {
     val canBlock = entry != null &&
+        entry.channel == NotifyHistoryStore.CHANNEL_VA &&
         entry.direction == NotifyHistoryStore.DIR_INCOMING &&
         entry.packageName.isNotBlank() &&
         onBlock != null

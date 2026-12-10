@@ -1497,6 +1497,12 @@ private fun ControlCenterApp(
                                         if (res.ok) "已将 $pkg 加入本机拒收" else "加入拒收失败: ${res.error}",
                                         longDuration = !res.ok
                                     )
+                                    if (res.ok) {
+                                        val (vs, pair) = client.fetchVoiceAssistState()
+                                        vaStatus = vs
+                                        remoteDevices = pair.first
+                                        forwardRules = pair.second
+                                    }
                                 }
                             }
                         )
