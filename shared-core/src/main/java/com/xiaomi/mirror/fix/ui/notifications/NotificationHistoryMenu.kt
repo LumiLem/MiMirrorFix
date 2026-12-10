@@ -11,6 +11,7 @@ import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
+import top.yukonga.miuix.kmp.blur.Backdrop
 import top.yukonga.miuix.kmp.glass.GlassIconDropdownMenu
 import top.yukonga.miuix.kmp.glass.GlassPopupAnchor
 import top.yukonga.miuix.kmp.glass.GlassPopupDefaults
@@ -47,12 +48,14 @@ internal class HistoryMenuActions(
  * @param snapshot 当前历史快照，用于回显开关状态
  * @param filter 当前筛选状态，作为「筛选与搜索」条目的副标题回显
  * @param exportedCount 当前筛选结果条数，为 0 时禁用导出条目
+ * @param backdrop 菜单面板采样的图层，必须是不包含菜单自身的图层，否则会闪退
  */
 @Composable
 internal fun BoxScope.HistoryTopBarMenu(
     show: Boolean,
     onDismiss: () -> Unit,
     anchor: GlassPopupAnchor,
+    backdrop: Backdrop?,
     snapshot: NotifyHistorySnapshot,
     filter: HistoryFilterState,
     exportedCount: Int,
@@ -125,10 +128,9 @@ internal fun BoxScope.HistoryTopBarMenu(
             )
         },
         entries = entries,
-        // 不能传页面级 backdrop：菜单是内联渲染的（同窗口、在 layerBackdrop 录制范围内），
-        // 采样一个包含自己的图层会让小米 hwui 的背景模糊链递归，RenderThread 栈溢出闪退。
-        // null 会回退到按钮自身的表面，仍然可正常渲染。
-        backdrop = null,
+        // 采样「列表图层」而不是 Activity 图层：菜单内联渲染在 Activity 图层内，
+        // 采样一个包含自己的图层会让小米 hwui 的背景模糊链递归到栈溢出（点菜单闪退）。
+        backdrop = backdrop,
         visuals = GlassPopupDefaults.visuals(style = GlassDefaults.style(LocalAppDarkMode.current)),
         // 记录开关需要连续调整两次，选中后保持展开。
         collapseOnSelection = false

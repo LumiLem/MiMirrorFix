@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.components.liquid.IosLiquidGlassNavigationBar
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
+import com.xiaomi.mirror.fix.ui.theme.LocalPageContentBackdrop
 import com.xiaomi.mirror.fix.ui.theme.LocalPlatformDensity
 import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
@@ -605,11 +606,12 @@ fun AdaptiveTabScaffold(
     actions: @Composable RowScope.() -> Unit = {},
     expandableOverride: Boolean? = null,
     bottomContent: @Composable () -> Unit = {},
+    pageBackdrop: LayerBackdrop? = rememberBlurBackdrop(),
     dialogs: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
     val topBarScrollBehavior = MiuixScrollBehavior()
-    val backdrop = rememberBlurBackdrop()
+    val backdrop = pageBackdrop
     val listState = rememberLazyListState()
 
     val isScrolled by remember(listState) {
@@ -702,9 +704,13 @@ fun AdaptiveSubpageScaffold(
         startAlreadyReserved = false,
         overlayStart = { 0.dp }
     )
+    // 提到子页层创建：页内弹层（overlayContent）与列表是兄弟节点，
+    // 因此弹窗可以安全地采样这个图层（见 LocalPageContentBackdrop）。
+    val pageBackdrop = rememberBlurBackdrop()
     CompositionLocalProvider(
         LocalAppPageInsets provides subpageInsets,
-        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified }
+        LocalTopAppBarCenterObstructionStart provides { Dp.Unspecified },
+        LocalPageContentBackdrop provides pageBackdrop
     ) {
         Box(
             modifier = Modifier
@@ -719,7 +725,8 @@ fun AdaptiveSubpageScaffold(
                 },
                 actions = actions,
                 dialogs = dialogs,
-                bottomContent = bottomContent
+                bottomContent = bottomContent,
+                pageBackdrop = pageBackdrop
             ) {
                 content()
                 item(key = "subpage_bottom_spacer") {

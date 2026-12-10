@@ -149,6 +149,15 @@ val LocalAppMonetEnabled = staticCompositionLocalOf { false }
 val LocalPlatformDensity = staticCompositionLocalOf<Density?> { null }
 val LocalOverlayBackdrop = compositionLocalOf<Backdrop?> { null }
 
+/**
+ * 页面内容图层（列表区域）的 backdrop，用于页内内联渲染的玻璃弹层。
+ *
+ * 它与 [LocalOverlayBackdrop] 的区别：后者录制的是整个 Activity 内容（包含页内覆盖层），
+ * 内联弹窗采样它会采样到自己，小米 hwui 的背景模糊链会递归到栈溢出；
+ * 这里的图层只录制列表区域，页内弹层始终是它的兄弟节点，采样安全。
+ */
+val LocalPageContentBackdrop = compositionLocalOf<Backdrop?> { null }
+
 @Composable
 fun rememberBlurBackdrop(enabled: Boolean = LocalUiAppearance.current.glassEffectsEnabled): LayerBackdrop? {
     if (!enabled || !isRuntimeShaderSupported()) return null

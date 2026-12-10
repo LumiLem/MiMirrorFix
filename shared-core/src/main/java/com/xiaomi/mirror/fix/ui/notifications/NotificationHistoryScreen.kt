@@ -44,6 +44,7 @@ import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveSubpageScaffold
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
+import com.xiaomi.mirror.fix.ui.theme.LocalPageContentBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.SmallTitle
@@ -336,6 +337,7 @@ fun NotificationHistoryScreen(
                 show = menuOpen,
                 onDismiss = { menuOpen = false },
                 anchor = menuAnchor,
+                backdrop = LocalPageContentBackdrop.current,
                 snapshot = snapshot,
                 filter = filter,
                 exportedCount = filteredEntries.size,
