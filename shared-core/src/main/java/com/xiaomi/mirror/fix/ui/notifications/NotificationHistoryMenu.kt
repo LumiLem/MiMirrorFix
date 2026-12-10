@@ -22,7 +22,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 右上角菜单触发的全部动作。
  *
  * 页面主体只负责展示记录，所有可调节项（记录开关、筛选、导出、清空）都从这里进入，
- * 因此这里的每个回调都应在执行后自行关闭菜单，避免菜单与对话框/面板叠在一起。
+ * 因此这里的每个回调都应在执行后自行关闭菜单，避免菜单与对话框/确认框叠在一起。
  */
 internal class HistoryMenuActions(
     val onToggleRecording: () -> Unit,
@@ -39,8 +39,9 @@ internal class HistoryMenuActions(
 /**
  * 从右上角按钮展开的历史页菜单。
  *
- * 分组顺序按「先看状态、再调视图、最后是破坏性操作」排列：记录开关 → 筛选 → 导出 → 刷新/清空，
- * 这样清空永远不会紧挨着常用开关，减少误触。
+ * 分组顺序按「先看状态、再调视图、最后是破坏性操作」排列：记录开关 → 筛选 → 导出 → 刷新/清空。
+ * 导出与清空各收进二级菜单（与 NetProxy 日志页、HyperIsland 规则页一致）：
+ * 一级只有 6 行，破坏性操作还要多一次点击，既压缩了菜单高度也降低了误触概率。
  *
  * @param show 菜单是否展开
  * @param anchor 右上角按钮上报的锚点，用于弹出动画的起止位置
@@ -58,6 +59,7 @@ internal fun BoxScope.HistoryTopBarMenu(
     exportedCount: Int,
     actions: HistoryMenuActions
 ) {
+    val hasExportable = exportedCount > 0
     val entries = listOf(
         DropdownEntry(
             items = listOf(
@@ -86,27 +88,27 @@ internal fun BoxScope.HistoryTopBarMenu(
         DropdownEntry(
             items = listOf(
                 DropdownItem(
-                    text = "复制全部（$exportedCount 条）",
-                    enabled = exportedCount > 0,
-                    onClick = actions.onCopyAll
+                    text = "导出记录",
+                    summary = if (hasExportable) "当前 $exportedCount 条" else "暂无可导出记录",
+                    enabled = hasExportable,
+                    children = listOf(
+                        DropdownItem(text = "复制全部（$exportedCount 条）", onClick = actions.onCopyAll),
+                        DropdownItem(text = "系统分享…", onClick = actions.onShare),
+                        DropdownItem(text = "另存为文件…", onClick = actions.onSaveToFile)
+                    )
                 ),
-                DropdownItem(
-                    text = "系统分享…",
-                    enabled = exportedCount > 0,
-                    onClick = actions.onShare
-                ),
-                DropdownItem(
-                    text = "另存为文件…",
-                    enabled = exportedCount > 0,
-                    onClick = actions.onSaveToFile
-                )
+                DropdownItem(text = "立即刷新", onClick = actions.onRefresh)
             )
         ),
         DropdownEntry(
             items = listOf(
-                DropdownItem(text = "立即刷新", onClick = actions.onRefresh),
-                DropdownItem(text = "清空超级小爱历史…", onClick = actions.onClearVoiceAssist),
-                DropdownItem(text = "清空原生通知历史…", onClick = actions.onClearNative)
+                DropdownItem(
+                    text = "清空历史",
+                    children = listOf(
+                        DropdownItem(text = "超级小爱历史…", onClick = actions.onClearVoiceAssist),
+                        DropdownItem(text = "原生通知历史…", onClick = actions.onClearNative)
+                    )
+                )
             )
         )
     )

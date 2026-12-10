@@ -258,9 +258,11 @@ fun NotificationHistoryScreen(
                 imageVector = AppSymbols.Tune,
                 contentDescription = "记录设置、筛选与导出",
                 // 锚点让菜单从按钮位置展开，圆角与按钮尺寸一致，收起时能对上按钮轮廓。
+                // floating：顶栏按钮浮在滚动列表上方，弹出动画期间面板需要保持不透明（同 NetProxy/Melox）。
                 modifier = Modifier.glassPopupAnchor(
                     anchor = menuAnchor,
-                    cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2
+                    cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2,
+                    floating = true
                 )
             )
         },
