@@ -45,7 +45,7 @@ internal class HistoryMenuActions(
  * @param show 菜单是否展开
  * @param anchor 右上角按钮上报的锚点，用于弹出动画的起止位置
  * @param snapshot 当前历史快照，用于回显开关状态
- * @param filter 当前筛选状态，摘要直接拼进「筛选与搜索」条目
+ * @param filter 当前筛选状态，作为「筛选与搜索」条目的副标题回显
  * @param exportedCount 当前筛选结果条数，为 0 时禁用导出条目
  */
 @Composable
@@ -77,8 +77,8 @@ internal fun BoxScope.HistoryTopBarMenu(
         DropdownEntry(
             items = listOf(
                 DropdownItem(
-                    text = "筛选与搜索 · ${filter.summary}",
-                    summary = if (filter.hasActiveFilter) "点击调整筛选条件或关键词" else null,
+                    text = "筛选与搜索",
+                    summary = filter.summary,
                     onClick = actions.onOpenFilter
                 )
             )
