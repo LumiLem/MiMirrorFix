@@ -164,6 +164,7 @@ private fun HistoryInfoLine(
  * @param entry 已经过隐私脱敏的记录
  * @param hideContent 隐私模式是否开启，仅用于把「空白正文」的提示写准确
  */
+@Composable
 private fun detailRows(entry: NotifyHistoryEntry, hideContent: Boolean): List<Triple<String, String, Color>> {
     val errorColor = MiuixTheme.colorScheme.error
     val normalColor = MiuixTheme.colorScheme.onSurface
