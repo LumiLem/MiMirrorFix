@@ -69,7 +69,7 @@ internal fun BoxScope.HistoryTopBarMenu(
                 DropdownItem(
                     text = "隐藏标题与正文",
                     selected = snapshot.hideContent,
-                    enabled = snapshot.enabled,
+                    // 不受采集开关限制：该选项也会影响已有记录在列表中的展示，关闭采集后仍需可调。
                     onClick = actions.onToggleHideContent
                 )
             )

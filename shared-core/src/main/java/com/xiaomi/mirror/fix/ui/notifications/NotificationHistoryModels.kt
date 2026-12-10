@@ -156,18 +156,47 @@ internal fun historyTimestamp(tsMs: Long): String {
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(tsMs))
 }
 
-/** 列表分组标题：今天 / 昨天 / 具体日期。 */
+/**
+ * 列表分组标题：今天 / 昨天 / 具体日期。
+ *
+ * 「昨天」按自然日相差 1 天计算，而不是 DAY_OF_YEAR 相减——后者在跨年时（12-31 → 01-01）
+ * 会算出负值，导致元旦当天把昨天的记录标成「2025年12月31日」。
+ */
 internal fun historyDayLabel(tsMs: Long): String {
     if (tsMs <= 0L) return "更早"
     val today = Calendar.getInstance()
     val target = Calendar.getInstance().apply { timeInMillis = tsMs }
     val sameYear = today.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    val dayDiff = daysBetween(startOfDay(tsMs), startOfDay(today.timeInMillis))
     return when {
-        sameYear && today.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "今天"
-        sameYear && today.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1 -> "昨天"
+        dayDiff == 0L -> "今天"
+        dayDiff == 1L -> "昨天"
         sameYear -> SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(tsMs))
         else -> SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(Date(tsMs))
     }
+}
+
+/** 当天 00:00:00.000 的时间戳，用于按自然日比较而不是按 24 小时相减。 */
+private fun startOfDay(tsMs: Long): Long {
+    val calendar = Calendar.getInstance().apply {
+        timeInMillis = tsMs
+        set(Calendar.HOUR_OF_DAY, 0)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }
+    return calendar.timeInMillis
+}
+
+/**
+ * 两个自然日零点之间相差的天数（今天 - 目标）。
+ *
+ * 用「四舍五入到最近一天」而非整除：夏令时切换当天的自然日只有 23 或 25 小时，
+ * 直接整除会把 25 小时算成 2 天，让「昨天」变成具体日期。
+ */
+private fun daysBetween(fromMs: Long, toMs: Long): Long {
+    val diff = toMs - fromMs
+    return Math.floorDiv(diff + 43_200_000L, 86_400_000L)
 }
 
 internal fun historyFullTimestamp(tsMs: Long): String {
