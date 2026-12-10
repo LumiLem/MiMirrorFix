@@ -157,6 +157,7 @@ public class VoiceAssistHook {
                                     ? (Context) param.thisObject
                                     : VoiceAssistBridgeHandler.getAppContext();
                             FocusIslandSyncHelper.captureOutgoingFocus(ctx, (StatusBarNotification) sbnObj);
+                            VoiceAssistBridgeHandler.noteOutgoingCandidate(ctx, (StatusBarNotification) sbnObj);
                         }
                     }
                 });
@@ -175,6 +176,7 @@ public class VoiceAssistHook {
         }
         int sendCount = 0;
         final ThreadLocal<Object[]> pendingSendContext = new ThreadLocal<>();
+        final ThreadLocal<Boolean> pendingDeferred = new ThreadLocal<>();
         for (Method sendMethod : VoiceAssistBridgeHandler.findSendMessageMethods(deviceSvcCls)) {
             XposedBridge.hookMethod(sendMethod, new XC_MethodHook() {
                 @Override
@@ -187,9 +189,18 @@ public class VoiceAssistHook {
                         if (updated != null) {
                             param.args[extraIdx] = updated;
                         }
+                        Object wrapped = VoiceAssistBridgeHandler.wrapSendContinuation(
+                                param.args, extraIdx, effectiveExtra);
+                        if (wrapped != null && param.args.length > 0) {
+                            param.args[param.args.length - 1] = wrapped;
+                            pendingDeferred.set(Boolean.TRUE);
+                        } else {
+                            pendingDeferred.remove();
+                        }
                         pendingSendContext.set(new Object[]{extraIdx, effectiveExtra});
                     } else {
                         pendingSendContext.remove();
+                        pendingDeferred.remove();
                     }
                 }
 
@@ -197,15 +208,27 @@ public class VoiceAssistHook {
                 protected void afterHookedMethod(MethodHookParam param) {
                     Object[] ctx = pendingSendContext.get();
                     pendingSendContext.remove();
+                    boolean deferred = Boolean.TRUE.equals(pendingDeferred.get());
+                    pendingDeferred.remove();
                     if (ctx != null) {
                         int extraIdx = (Integer) ctx[0];
                         String effectiveExtra = (String) ctx[1];
-                        VoiceAssistBridgeHandler.recordOutgoingNotifSend(
-                                param.args,
-                                extraIdx,
-                                effectiveExtra,
-                                param.getThrowable()
-                        );
+                        if (deferred) {
+                            if (param.getThrowable() != null) {
+                                VoiceAssistBridgeHandler.recordOutgoingNotifSend(
+                                        param.args, extraIdx, effectiveExtra, param.getThrowable());
+                            } else if (!VoiceAssistBridgeHandler.isSuspendedResult(param.getResult())) {
+                                VoiceAssistBridgeHandler.recordOutgoingFromSyncResult(
+                                        param.args, extraIdx, effectiveExtra, param.getResult(), null);
+                            }
+                        } else {
+                            VoiceAssistBridgeHandler.recordOutgoingNotifSend(
+                                    param.args,
+                                    extraIdx,
+                                    effectiveExtra,
+                                    param.getThrowable()
+                            );
+                        }
                     }
                 }
             });

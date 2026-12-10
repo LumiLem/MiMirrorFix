@@ -29,6 +29,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -46,6 +48,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 
@@ -497,6 +500,106 @@ public final class MilinkNotificationHelper {
                 reason,
                 ""
         );
+    }
+
+    private static final long CLOUD_CALLBACK_TIMEOUT_MS = 20_000L;
+    private static volatile Handler sCloudTimeoutHandler;
+
+    private static Handler ensureCloudTimeoutHandler() {
+        Handler h = sCloudTimeoutHandler;
+        if (h != null) return h;
+        synchronized (MilinkNotificationHelper.class) {
+            if (sCloudTimeoutHandler == null) {
+                try {
+                    sCloudTimeoutHandler = new Handler(Looper.getMainLooper());
+                } catch (Throwable ignored) {
+                }
+            }
+            return sCloudTimeoutHandler;
+        }
+    }
+
+    /**
+     * 包一层云端发送回调：真实结果（成功/失败）返回后再写入历史，
+     * 避免异步 HTTP 失败被误记为「已通过小米云端发出」。
+     *
+     * @return 包装后的回调；若无法包装则返回 null，由调用方按原同步逻辑记录。
+     */
+    public static Object wrapCloudSendCallback(
+            Context context,
+            String targetDeviceId,
+            String pkgName,
+            Object callback
+    ) {
+        if (callback == null) return null;
+        Class<?> callbackIface = null;
+        try {
+            for (Class<?> itf : callback.getClass().getInterfaces()) {
+                if (itf != null && itf.getName().contains("ResponseCallback")) {
+                    callbackIface = itf;
+                    break;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (callbackIface == null) return null;
+
+        final Class<?> proxyIface = callbackIface;
+        final AtomicBoolean settled = new AtomicBoolean(false);
+
+        final Object proxyCallback;
+        try {
+            proxyCallback = Proxy.newProxyInstance(proxyIface.getClassLoader(), new Class<?>[]{proxyIface},
+                    (proxy, method, args) -> {
+                        try {
+                            String name = method != null && method.getName() != null ? method.getName() : "";
+                            String lower = name.toLowerCase(Locale.ROOT);
+                            if (lower.contains("success")) {
+                                if (settled.compareAndSet(false, true)) {
+                                    recordOutgoingCloudMessage(context, targetDeviceId, pkgName, null);
+                                }
+                            } else if (lower.contains("fail") || lower.contains("error")) {
+                                if (settled.compareAndSet(false, true)) {
+                                    recordOutgoingCloudMessage(context, targetDeviceId, pkgName,
+                                            new IllegalStateException(describeCloudCallbackArgs(args)));
+                                }
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                        try {
+                            return method.invoke(callback, args);
+                        } catch (InvocationTargetException ite) {
+                            throw ite.getCause() != null ? ite.getCause() : ite;
+                        }
+                    });
+        } catch (Throwable ignored) {
+            return null;
+        }
+
+        Handler timeoutHandler = ensureCloudTimeoutHandler();
+        if (timeoutHandler != null) {
+            try {
+                timeoutHandler.postDelayed(() -> {
+                    if (settled.compareAndSet(false, true)) {
+                        recordOutgoingCloudMessage(context, targetDeviceId, pkgName,
+                                new IllegalStateException("云端 " + (CLOUD_CALLBACK_TIMEOUT_MS / 1000L) + " 秒内未返回结果"));
+                    }
+                }, CLOUD_CALLBACK_TIMEOUT_MS);
+            } catch (Throwable ignored) {
+            }
+        }
+        return proxyCallback;
+    }
+
+    private static String describeCloudCallbackArgs(Object[] args) {
+        if (args == null || args.length == 0) return "未知错误";
+        StringBuilder sb = new StringBuilder();
+        for (Object arg : args) {
+            if (arg == null) continue;
+            if (sb.length() > 0) sb.append(", ");
+            sb.append(arg);
+        }
+        return sb.length() > 0 ? sb.toString() : "未知错误";
     }
 
     /**
@@ -2315,7 +2418,7 @@ public final class MilinkNotificationHelper {
                 "",
                 title,
                 content,
-                NotifyHistoryStore.TRANSPORT_NEARBY,
+                "",
                 NotifyHistoryStore.STATUS_SKIPPED,
                 reason,
                 ""

@@ -273,6 +273,7 @@ public class MilinkHook {
             ctxField.setAccessible(true);
             Class<?> cbCls = cl.loadClass("com.xiaomi.dist.notification.common.cloud.NetworkHelper$ResponseCallback");
             final ThreadLocal<Boolean> redirected = new ThreadLocal<>();
+            final ThreadLocal<Boolean> deferredCallback = new ThreadLocal<>();
             XposedHelpers.findAndHookMethod(cloudCls, "sendMessageToCloud",
                     String.class, String.class, String.class, String.class, cbCls, new XC_MethodHook() {
                         @Override
@@ -287,6 +288,16 @@ public class MilinkHook {
                                 param.setResult(null);
                             } else {
                                 redirected.remove();
+                                if (param.args.length > 4) {
+                                    Object wrapped = MilinkNotificationHelper.wrapCloudSendCallback(
+                                            ctx, targetDeviceId, pkgName, param.args[4]);
+                                    if (wrapped != null) {
+                                        param.args[4] = wrapped;
+                                        deferredCallback.set(Boolean.TRUE);
+                                    } else {
+                                        deferredCallback.remove();
+                                    }
+                                }
                             }
                         }
 
@@ -294,6 +305,12 @@ public class MilinkHook {
                         protected void afterHookedMethod(MethodHookParam param) throws Throwable {
                             if (Boolean.TRUE.equals(redirected.get())) {
                                 redirected.remove();
+                                deferredCallback.remove();
+                                return;
+                            }
+                            boolean deferred = Boolean.TRUE.equals(deferredCallback.get());
+                            deferredCallback.remove();
+                            if (deferred) {
                                 return;
                             }
                             Context ctx = (Context) ctxField.get(param.thisObject);

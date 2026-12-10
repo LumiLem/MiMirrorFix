@@ -352,9 +352,19 @@ public class MilinkHooker {
                             MainModule.log("Redirected non-whitelist notification to Continuity noti_post: " + pkgName);
                             return null;
                         }
+                        Object[] hookArgs = chain.getArgs().toArray();
+                        Object wrappedCallback = hookArgs.length > 4
+                                ? MilinkNotificationHelper.wrapCloudSendCallback(ctx, targetDeviceId, pkgName, hookArgs[4])
+                                : null;
+                        boolean deferred = wrappedCallback != null;
+                        if (deferred) {
+                            hookArgs[4] = wrappedCallback;
+                        }
                         try {
-                            Object res = chain.proceed();
-                            MilinkNotificationHelper.recordOutgoingCloudMessage(ctx, targetDeviceId, pkgName, null);
+                            Object res = deferred ? chain.proceed(hookArgs) : chain.proceed();
+                            if (!deferred) {
+                                MilinkNotificationHelper.recordOutgoingCloudMessage(ctx, targetDeviceId, pkgName, null);
+                            }
                             return res;
                         } catch (Throwable t) {
                             MilinkNotificationHelper.recordOutgoingCloudMessage(ctx, targetDeviceId, pkgName, t);

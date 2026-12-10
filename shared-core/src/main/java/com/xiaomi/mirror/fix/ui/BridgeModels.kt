@@ -762,7 +762,9 @@ data class NotifyHistoryEntry(
     val transport: String,
     val status: String,
     val reason: String,
-    val extra: String = ""
+    val extra: String = "",
+    val repeatCount: Int = 1,
+    val lastTimestampMs: Long = 0L
 )
 
 @Immutable

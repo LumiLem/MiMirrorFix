@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -62,7 +62,11 @@ import top.yukonga.miuix.kmp.glass.GlassDialogButton
 import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.preference.SwitchPreference
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -74,12 +78,28 @@ private enum class HistoryChannelFilter(val label: String, val key: String?) {
     MILINK("原生通知", NotifyHistoryStore.CHANNEL_MILINK)
 }
 
-private enum class HistoryOutcomeFilter(val label: String) {
-    ALL("全部状态"),
+private enum class HistoryDirectionFilter(val label: String) {
+    ALL("全部方向"),
     OUTGOING("发出"),
-    INCOMING("收到"),
-    ISSUES("拦截/异常")
+    INCOMING("收到")
 }
+
+private enum class HistoryStatusFilter(val label: String, val status: String?) {
+    ALL("全部状态", null),
+    FAILED("失败", NotifyHistoryStore.STATUS_FAILED),
+    BLOCKED("拦截", NotifyHistoryStore.STATUS_BLOCKED),
+    SKIPPED("跳过", NotifyHistoryStore.STATUS_SKIPPED),
+    SENT("已发出", NotifyHistoryStore.STATUS_SENT),
+    RECEIVED("已收到", NotifyHistoryStore.STATUS_RECEIVED)
+}
+
+private data class HistoryDeviceOption(
+    val key: String,
+    val label: String,
+    val count: Int
+)
+
+private const val SILENT_REFRESH_INTERVAL_MS = 20_000L
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -88,31 +108,57 @@ fun NotificationHistoryScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onClear: (channel: String?) -> Unit,
-    onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit
+    onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
+    onSilentRefresh: () -> Unit = {},
+    onBlockIncomingPackage: ((String) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val localSnackbar = remember { SnackbarHostState() }
 
     var channelFilter by remember { mutableStateOf(HistoryChannelFilter.ALL) }
-    var outcomeFilter by remember { mutableStateOf(HistoryOutcomeFilter.ALL) }
+    var directionFilter by remember { mutableStateOf(HistoryDirectionFilter.ALL) }
+    var statusFilter by remember { mutableStateOf(HistoryStatusFilter.ALL) }
+    var deviceFilter by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
+    var settingsExpanded by remember { mutableStateOf(false) }
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
 
-    val filteredEntries = remember(snapshot.entries, channelFilter, outcomeFilter, searchQuery) {
+    // 页面可见期间低频静默刷新，测试通知或对端消息到达后无需手动点刷新。
+    LaunchedEffect(Unit) {
+        while (true) {
+            delay(SILENT_REFRESH_INTERVAL_MS)
+            onSilentRefresh()
+        }
+    }
+
+    val availableDevices = remember(snapshot.entries) {
+        val counts = LinkedHashMap<String, Pair<String, Int>>()
+        snapshot.entries.forEach { item ->
+            val key = item.peerId.ifBlank { item.peerName }
+            if (key.isBlank()) return@forEach
+            val label = item.peerName.ifBlank { item.peerId }
+            val prev = counts[key]
+            counts[key] = if (prev == null) label to 1 else prev.first to (prev.second + 1)
+        }
+        counts.map { (key, value) -> HistoryDeviceOption(key, value.first, value.second) }
+    }
+
+    val filteredEntries = remember(
+        snapshot.entries, channelFilter, directionFilter, statusFilter, deviceFilter, searchQuery
+    ) {
         val q = searchQuery.trim().lowercase()
         snapshot.entries.filter { item ->
             val matchChannel = channelFilter.key == null || item.channel == channelFilter.key
-            val matchOutcome = when (outcomeFilter) {
-                HistoryOutcomeFilter.ALL -> true
-                HistoryOutcomeFilter.OUTGOING -> item.direction == NotifyHistoryStore.DIR_OUTGOING
-                HistoryOutcomeFilter.INCOMING -> item.direction == NotifyHistoryStore.DIR_INCOMING
-                HistoryOutcomeFilter.ISSUES ->
-                    item.status == NotifyHistoryStore.STATUS_BLOCKED ||
-                        item.status == NotifyHistoryStore.STATUS_SKIPPED ||
-                        item.status == NotifyHistoryStore.STATUS_FAILED
+            val matchDirection = when (directionFilter) {
+                HistoryDirectionFilter.ALL -> true
+                HistoryDirectionFilter.OUTGOING -> item.direction == NotifyHistoryStore.DIR_OUTGOING
+                HistoryDirectionFilter.INCOMING -> item.direction == NotifyHistoryStore.DIR_INCOMING
             }
+            val matchStatus = statusFilter.status == null || item.status == statusFilter.status
+            val matchDevice = deviceFilter == null ||
+                item.peerId.ifBlank { item.peerName } == deviceFilter
             val matchQuery = q.isEmpty() ||
                 item.appName.lowercase().contains(q) ||
                 item.packageName.lowercase().contains(q) ||
@@ -120,9 +166,20 @@ fun NotificationHistoryScreen(
                 item.peerId.lowercase().contains(q) ||
                 item.title.lowercase().contains(q) ||
                 item.content.lowercase().contains(q) ||
-                item.reason.lowercase().contains(q)
-            matchChannel && matchOutcome && matchQuery
+                item.reason.lowercase().contains(q) ||
+                item.extra.lowercase().contains(q) ||
+                channelLabelOf(item).contains(q)
+            matchChannel && matchDirection && matchStatus && matchDevice && matchQuery
         }
+    }
+
+    val groupedEntries = remember(filteredEntries) {
+        val groups = LinkedHashMap<String, MutableList<NotifyHistoryEntry>>()
+        filteredEntries.forEach { entry ->
+            val label = formatDayLabel(entry.timestampMs)
+            groups.getOrPut(label) { mutableListOf() }.add(entry)
+        }
+        groups.toList()
     }
 
     AdaptiveSubpageScaffold(
@@ -144,6 +201,15 @@ fun NotificationHistoryScreen(
             HistoryDetailDialog(
                 entry = inspectedEntry,
                 onDismiss = { inspectedEntry = null },
+                onBlock = onBlockIncomingPackage?.let { handler ->
+                    {
+                        val pkg = inspectedEntry?.packageName.orEmpty()
+                        if (pkg.isNotBlank()) {
+                            handler(pkg)
+                        }
+                        inspectedEntry = null
+                    }
+                },
                 onCopy = { detail ->
                     val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                     cm?.setPrimaryClip(ClipData.newPlainText("MiMirrorFix 通知记录", detail))
@@ -187,34 +253,64 @@ fun NotificationHistoryScreen(
             HistoryConnectionSummaryCard(snapshot = snapshot)
         }
 
-        item(key = "history_settings_title") {
-            SmallTitle(text = "记录设置")
-        }
         item(key = "history_settings_card") {
             Card(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                SwitchPreference(
-                    title = "记录通知收发历史",
-                    summary = "分别保存超级小爱与原生通知最近 150 条记录，仅保留在对应宿主私有目录中",
-                    checked = snapshot.enabled,
-                    onCheckedChange = { newVal -> onUpdateConfig(newVal, null) }
-                )
-                HorizontalDivider()
-                SwitchPreference(
-                    title = "隐藏通知标题与正文",
-                    summary = "开启后不记录通知文本并抹除已保存的标题/内容，仅保留应用、设备与状态用于排查",
-                    checked = snapshot.hideContent,
-                    onCheckedChange = { newVal -> onUpdateConfig(null, newVal) }
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { settingsExpanded = !settingsExpanded }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "记录设置",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MiuixTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = buildSettingsSummary(snapshot),
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    Icon(
+                        imageVector = AppSymbols.ChevronForward,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        modifier = Modifier
+                            .size(16.dp)
+                            .graphicsLayer { rotationZ = if (settingsExpanded) 90f else 0f }
+                    )
+                }
+                if (settingsExpanded) {
+                    HorizontalDivider()
+                    SwitchPreference(
+                        title = "记录通知收发历史",
+                        summary = "分别保存超级小爱与原生通知最近 150 条记录，仅保留在对应宿主私有目录中",
+                        checked = snapshot.enabled,
+                        onCheckedChange = { newVal -> onUpdateConfig(newVal, null) }
+                    )
+                    HorizontalDivider()
+                    SwitchPreference(
+                        title = "隐藏通知标题与正文",
+                        summary = "开启后不记录通知文本并抹除已保存的标题/内容，仅保留应用、设备与状态用于排查",
+                        checked = snapshot.hideContent,
+                        onCheckedChange = { newVal -> onUpdateConfig(null, newVal) }
+                    )
+                }
             }
         }
 
-        item(key = "history_filter_title") {
-            SmallTitle(text = "筛选与搜索")
-        }
         item(key = "history_filter_card") {
             Card(
                 modifier = Modifier
@@ -243,22 +339,67 @@ fun NotificationHistoryScreen(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        HistoryOutcomeFilter.entries.forEach { out ->
+                        HistoryDirectionFilter.entries.forEach { dir ->
                             FilterPillChip(
-                                text = out.label,
-                                selected = outcomeFilter == out,
-                                onClick = { outcomeFilter = out }
+                                text = dir.label,
+                                selected = directionFilter == dir,
+                                onClick = { directionFilter = dir }
                             )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        HistoryStatusFilter.entries.forEach { st ->
+                            FilterPillChip(
+                                text = st.label,
+                                selected = statusFilter == st,
+                                onClick = { statusFilter = st }
+                            )
+                        }
+                    }
+                    if (availableDevices.size > 1) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            FilterPillChip(
+                                text = "全部设备",
+                                selected = deviceFilter == null,
+                                onClick = { deviceFilter = null }
+                            )
+                            availableDevices.forEach { device ->
+                                FilterPillChip(
+                                    text = "${device.label} (${device.count})",
+                                    selected = deviceFilter == device.key,
+                                    onClick = {
+                                        deviceFilter = if (deviceFilter == device.key) null else device.key
+                                    }
+                                )
+                            }
                         }
                     }
                     TextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
-                        label = "搜索应用名、包名、设备名、标题或原因",
+                        label = "搜索应用、包名、设备、标题、原因或通道",
                         useLabelAsPlaceholder = true,
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
+                    if (searchQuery.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            FilterPillChip(
+                                text = "清除搜索词",
+                                selected = false,
+                                onClick = { searchQuery = "" }
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -266,6 +407,74 @@ fun NotificationHistoryScreen(
         item(key = "history_list_title") {
             val headerSuffix = if (snapshot.loading) " · 正在加载..." else ""
             SmallTitle(text = "记录列表 (${filteredEntries.size})$headerSuffix")
+        }
+
+        item(key = "history_export_row") {
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(enabled = filteredEntries.isNotEmpty()) {
+                            if (filteredEntries.isNotEmpty()) {
+                                val payload = buildExportText(filteredEntries, snapshot.hideContent)
+                                scope.launch {
+                                    val path = withContext(Dispatchers.IO) {
+                                        saveHistoryToFile(context, payload)
+                                    }
+                                    localSnackbar.newestSnackbarData()?.dismiss()
+                                    localSnackbar.showSnackbar(
+                                        message = if (path != null) {
+                                            "已导出 ${filteredEntries.size} 条记录到 $path"
+                                        } else {
+                                            "导出失败：无法写入文件"
+                                        },
+                                        withDismissAction = true,
+                                        duration = SnackbarDuration.Custom(4000L)
+                                    )
+                                }
+                            }
+                        }
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Text(
+                            text = "导出当前筛选结果",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = if (filteredEntries.isEmpty()) {
+                                MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            } else {
+                                MiuixTheme.colorScheme.onSurface
+                            }
+                        )
+                        Text(
+                            text = "保存为文本文件，便于反馈问题或离线排查${if (snapshot.hideContent) "（已按隐私模式脱敏）" else ""}",
+                            fontSize = 12.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    Text(
+                        text = "${filteredEntries.size} 条",
+                        fontSize = 12.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                    Icon(
+                        imageVector = AppSymbols.ChevronForward,
+                        contentDescription = null,
+                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+            }
         }
 
         if (filteredEntries.isEmpty()) {
@@ -312,23 +521,48 @@ fun NotificationHistoryScreen(
                 }
             }
         } else {
-            items(
-                items = filteredEntries,
-                key = { "${it.channel}_${it.id}" }
-            ) { entry ->
-                HistoryEntryCard(
-                    entry = entry,
-                    hideContent = snapshot.hideContent,
-                    onClick = { inspectedEntry = entry }
-                )
+            groupedEntries.forEach { (dayLabel, dayEntries) ->
+                item(key = "history_day_$dayLabel") {
+                    SmallTitle(text = dayLabel)
+                }
+                items(
+                    items = dayEntries,
+                    key = { "${it.channel}_${it.id}" }
+                ) { entry ->
+                    HistoryEntryCard(
+                        entry = entry,
+                        hideContent = snapshot.hideContent,
+                        onClick = { inspectedEntry = entry }
+                    )
+                }
             }
         }
     }
 }
 
+private fun buildSettingsSummary(snapshot: NotifyHistorySnapshot): String {
+    val state = if (snapshot.enabled) "正在记录" else "已关闭记录"
+    val privacy = if (snapshot.hideContent) " · 已隐藏正文" else ""
+    return "$state · 超级小爱 / 原生通知各保留最近 150 条$privacy"
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HistoryConnectionSummaryCard(snapshot: NotifyHistorySnapshot) {
+    val sent = remember(snapshot.entries) {
+        snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_SENT }
+    }
+    val received = remember(snapshot.entries) {
+        snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_RECEIVED }
+    }
+    val failed = remember(snapshot.entries) {
+        snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_FAILED }
+    }
+    val intercepted = remember(snapshot.entries) {
+        snapshot.entries.count {
+            it.status == NotifyHistoryStore.STATUS_BLOCKED || it.status == NotifyHistoryStore.STATUS_SKIPPED
+        }
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -358,10 +592,20 @@ private fun HistoryConnectionSummaryCard(snapshot: NotifyHistorySnapshot) {
                     text = if (snapshot.milinkAlive) "原生通知: 已连接" else "原生通知: 未连接",
                     tone = if (snapshot.milinkAlive) BadgeTone.SUCCESS else BadgeTone.WARNING
                 )
-                StatusBadge(
-                    text = "共 ${snapshot.entries.size} 条",
-                    tone = BadgeTone.PRIMARY
-                )
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                StatusBadge(text = "共 ${snapshot.entries.size} 条", tone = BadgeTone.PRIMARY)
+                StatusBadge(text = "发出 $sent", tone = BadgeTone.NEUTRAL)
+                StatusBadge(text = "收到 $received", tone = BadgeTone.NEUTRAL)
+                if (failed > 0) {
+                    StatusBadge(text = "失败 $failed", tone = BadgeTone.WARNING)
+                }
+                if (intercepted > 0) {
+                    StatusBadge(text = "拦截/跳过 $intercepted", tone = BadgeTone.WARNING)
+                }
             }
             if (!snapshot.vaAlive || !snapshot.milinkAlive) {
                 val hint = listOfNotNull(
@@ -421,7 +665,12 @@ private fun HistoryEntryCard(
     onClick: () -> Unit
 ) {
     val appDisplay = entry.appName.ifBlank { entry.packageName.ifBlank { "系统通知" } }
-    val timeText = remember(entry.timestampMs) { formatHistoryTimestamp(entry.timestampMs) }
+    val timeSource = if (entry.repeatCount > 1 && entry.lastTimestampMs > 0L) {
+        entry.lastTimestampMs
+    } else {
+        entry.timestampMs
+    }
+    val timeText = remember(timeSource) { formatHistoryTimestamp(timeSource) }
     val isOutgoing = entry.direction == NotifyHistoryStore.DIR_OUTGOING
 
     val (statusLabel, statusTone) = when (entry.status) {
@@ -433,7 +682,7 @@ private fun HistoryEntryCard(
         else -> (entry.status.ifBlank { "记录" }) to BadgeTone.NEUTRAL
     }
 
-    val channelLabel = if (entry.channel == NotifyHistoryStore.CHANNEL_VA) "超级小爱" else "原生通知"
+    val channelLabel = channelLabelOf(entry)
     val transportLabel = when (entry.transport) {
         NotifyHistoryStore.TRANSPORT_CLOUD -> "云端"
         NotifyHistoryStore.TRANSPORT_NEARBY -> "近场"
@@ -493,6 +742,9 @@ private fun HistoryEntryCard(
                     StatusBadge(text = statusLabel, tone = statusTone)
                     if (transportLabel.isNotEmpty()) {
                         StatusBadge(text = transportLabel, tone = BadgeTone.NEUTRAL)
+                    }
+                    if (entry.repeatCount > 1) {
+                        StatusBadge(text = "×${entry.repeatCount}", tone = BadgeTone.NEUTRAL)
                     }
                 }
 
@@ -559,8 +811,13 @@ private fun HistoryEntryCard(
 private fun HistoryDetailDialog(
     entry: NotifyHistoryEntry?,
     onDismiss: () -> Unit,
-    onCopy: (String) -> Unit
+    onCopy: (String) -> Unit,
+    onBlock: (() -> Unit)? = null
 ) {
+    val canBlock = entry != null &&
+        entry.direction == NotifyHistoryStore.DIR_INCOMING &&
+        entry.packageName.isNotBlank() &&
+        onBlock != null
     AdaptiveGlassDialog(
         show = entry != null,
         title = entry?.appName?.ifBlank { entry.packageName.ifBlank { "记录详情" } } ?: "记录详情",
@@ -596,10 +853,28 @@ private fun HistoryDetailDialog(
                     ) {
                         Text("复制详情", style = MiuixTheme.textStyles.button)
                     }
+                    if (canBlock) {
+                        GlassDialogButton(
+                            onClick = { onBlock?.invoke() },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("加入本机拒收", style = MiuixTheme.textStyles.button)
+                        }
+                    } else {
+                        GlassDialogButton(
+                            onClick = onDismiss,
+                            role = GlassDialogButtonRole.Primary,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("关闭", style = MiuixTheme.textStyles.button)
+                        }
+                    }
+                }
+                if (canBlock) {
                     GlassDialogButton(
                         onClick = onDismiss,
                         role = GlassDialogButtonRole.Primary,
-                        modifier = Modifier.weight(1f)
+                        modifier = Modifier.fillMaxWidth()
                     ) {
                         Text("关闭", style = MiuixTheme.textStyles.button)
                     }
@@ -609,11 +884,50 @@ private fun HistoryDetailDialog(
     }
 }
 
+private fun channelLabelOf(entry: NotifyHistoryEntry): String =
+    if (entry.channel == NotifyHistoryStore.CHANNEL_VA) "超级小爱" else "原生通知"
+
+private fun buildExportText(entries: List<NotifyHistoryEntry>, hideContent: Boolean): String = buildString {
+    appendLine("MiMirrorFix 通知收发历史导出")
+    appendLine("导出时间: ${formatFullTimestamp(System.currentTimeMillis())}")
+    appendLine("记录条数: ${entries.size}${if (hideContent) "（隐私模式：标题与正文已隐藏）" else ""}")
+    appendLine("----------------------------------------")
+    entries.forEach { entry ->
+        val direction = if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "发出" else "收到"
+        appendLine("[${formatFullTimestamp(entry.timestampMs)}] ${channelLabelOf(entry)} / $direction / ${entry.status}")
+        appendLine("  应用: ${entry.appName.ifBlank { entry.packageName }}")
+        if (entry.packageName.isNotBlank()) appendLine("  包名: ${entry.packageName}")
+        val peer = entry.peerName.ifBlank { entry.peerId }
+        if (peer.isNotBlank()) appendLine("  设备: $peer")
+        if (entry.transport.isNotBlank()) appendLine("  传输: ${entry.transport}")
+        if (entry.title.isNotBlank()) appendLine("  标题: ${entry.title}")
+        if (entry.content.isNotBlank()) appendLine("  正文: ${entry.content}")
+        if (entry.reason.isNotBlank()) appendLine("  说明: ${entry.reason}")
+        if (entry.extra.isNotBlank()) appendLine("  附加: ${entry.extra}")
+        if (entry.repeatCount > 1) appendLine("  重复: ${entry.repeatCount} 次，最近 ${formatFullTimestamp(entry.lastTimestampMs)}")
+    }
+}.trimEnd()
+
+private fun saveHistoryToFile(context: Context, payload: String): String? {
+    return try {
+        val dir = context.getExternalFilesDir(null) ?: context.filesDir
+        val name = "notify-history-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+        val file = File(dir, name)
+        file.writeText(payload)
+        file.absolutePath
+    } catch (_: Throwable) {
+        null
+    }
+}
+
 private fun buildDetailText(entry: NotifyHistoryEntry): String = buildString {
     appendLine("时间: ${formatFullTimestamp(entry.timestampMs)}")
-    appendLine("通道: ${if (entry.channel == NotifyHistoryStore.CHANNEL_VA) "超级小爱" else "原生通知"}")
+    appendLine("通道: ${channelLabelOf(entry)}")
     appendLine("方向: ${if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "本机发出" else "本机收到"}")
     appendLine("状态: ${entry.status}")
+    if (entry.repeatCount > 1) {
+        appendLine("重复: ${entry.repeatCount} 次，最近 ${formatFullTimestamp(entry.lastTimestampMs)}")
+    }
     if (entry.transport.isNotBlank()) {
         val tr = when (entry.transport) {
             NotifyHistoryStore.TRANSPORT_CLOUD -> "云端 (cloud)"
@@ -641,6 +955,19 @@ private fun formatHistoryTimestamp(tsMs: Long): String {
         nowCal.get(Calendar.DAY_OF_YEAR) == tsCal.get(Calendar.DAY_OF_YEAR)
     val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm:ss"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(tsMs))
+}
+
+private fun formatDayLabel(tsMs: Long): String {
+    if (tsMs <= 0L) return "更早"
+    val today = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val sameYear = today.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    return when {
+        sameYear && today.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "今天"
+        sameYear && today.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1 -> "昨天"
+        sameYear -> SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(tsMs))
+        else -> SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(Date(tsMs))
+    }
 }
 
 private fun formatFullTimestamp(tsMs: Long): String {

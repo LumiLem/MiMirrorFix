@@ -192,6 +192,7 @@ public class VoiceAssistHooker {
                                         ? (Context) self
                                         : VoiceAssistBridgeHandler.getAppContext();
                                 FocusIslandSyncHelper.captureOutgoingFocus(ctx, (StatusBarNotification) sbnObj);
+                                VoiceAssistBridgeHandler.noteOutgoingCandidate(ctx, (StatusBarNotification) sbnObj);
                             }
                             return chain.proceed();
                         });
@@ -225,12 +226,26 @@ public class VoiceAssistHooker {
                         if (updated != null) {
                             args[extraIdx] = updated;
                         }
+                        Object wrappedContinuation = VoiceAssistBridgeHandler.wrapSendContinuation(
+                                args, extraIdx, effectiveExtra);
+                        if (wrappedContinuation != null) {
+                            args[args.length - 1] = wrappedContinuation;
+                        }
                         try {
-                            Object res = (updated != null) ? chain.proceed(args) : chain.proceed();
-                            VoiceAssistBridgeHandler.recordOutgoingNotifSend(args, extraIdx, effectiveExtra, null);
+                            Object res = (updated != null || wrappedContinuation != null)
+                                    ? chain.proceed(args)
+                                    : chain.proceed();
+                            if (wrappedContinuation == null) {
+                                VoiceAssistBridgeHandler.recordOutgoingNotifSend(
+                                        args, extraIdx, effectiveExtra, null);
+                            } else if (!VoiceAssistBridgeHandler.isSuspendedResult(res)) {
+                                VoiceAssistBridgeHandler.recordOutgoingFromSyncResult(
+                                        args, extraIdx, effectiveExtra, res, null);
+                            }
                             return res;
                         } catch (Throwable t) {
-                            VoiceAssistBridgeHandler.recordOutgoingNotifSend(args, extraIdx, effectiveExtra, t);
+                            VoiceAssistBridgeHandler.recordOutgoingNotifSend(
+                                    args, extraIdx, effectiveExtra, t);
                             throw t;
                         }
                     });

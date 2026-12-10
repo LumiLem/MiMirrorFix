@@ -1485,6 +1485,19 @@ private fun ControlCenterApp(
                                     }
                                     refreshHistory(silent = true)
                                 }
+                            },
+                            onSilentRefresh = { refreshHistory(silent = true) },
+                            onBlockIncomingPackage = { pkg ->
+                                scope.launch {
+                                    val current = vaStatus.blockedIncomingPackages.toMutableList()
+                                    if (pkg !in current) current.add(pkg)
+                                    val payload = JSONObject().put("packages", org.json.JSONArray(current))
+                                    val res = client.callVoiceAssist("set_incoming_blocked_packages", payload)
+                                    showStatus(
+                                        if (res.ok) "已将 $pkg 加入本机拒收" else "加入拒收失败: ${res.error}",
+                                        longDuration = !res.ok
+                                    )
+                                }
                             }
                         )
                     }

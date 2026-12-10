@@ -49,6 +49,10 @@ public final class NotifyHistoryStore {
     private static final int MAX_TITLE_CHARS = 48;
     private static final int MAX_CONTENT_CHARS = 96;
     private static final long DEDUP_WINDOW_MS = 1500L;
+    /** 常驻/进度类「已跳过」记录去重窗口拉长，避免每 1~2 秒的进度刷新挤爆环形配额。 */
+    private static final long SKIP_DEDUP_WINDOW_MS = 5 * 60 * 1000L;
+    private static final int MAX_REPEAT_COUNT = 999;
+    private static final int DEDUP_SCAN_LIMIT = 12;
     private static final long FLUSH_DEBOUNCE_MS = 2500L;
 
     private final String fileName;
@@ -143,20 +147,35 @@ public final class NotifyHistoryStore {
         String safeTitle = hideContent ? "" : truncate(safeTrim(title), MAX_TITLE_CHARS);
         String safeContent = hideContent ? "" : truncate(safeTrim(content), MAX_CONTENT_CHARS);
 
+        // 去重比对使用未脱敏的原始文本，避免隐私模式下不同正文被误判为同一条。
+        String matchTitle = truncate(safeTrim(title), MAX_TITLE_CHARS);
+        String matchContent = truncate(safeTrim(content), MAX_CONTENT_CHARS);
+
         synchronized (lock) {
             if (!enabled) return;
             int checked = 0;
             for (JSONObject prev : entries) {
-                if (checked++ >= 4) break;
+                if (checked++ >= DEDUP_SCAN_LIMIT) break;
                 long prevTs = prev.optLong("timestampMs", 0L);
-                if (now - prevTs > DEDUP_WINDOW_MS) break;
+                long age = now - prevTs;
+                if (age > SKIP_DEDUP_WINDOW_MS) break;
+                boolean prevSkipped = STATUS_SKIPPED.equals(prev.optString("status", ""));
+                long window = prevSkipped ? SKIP_DEDUP_WINDOW_MS : DEDUP_WINDOW_MS;
+                if (age > window) continue;
                 if (safeChannel.equals(prev.optString("channel", ""))
                         && safeDir.equals(prev.optString("direction", ""))
                         && safePkg.equals(prev.optString("packageName", ""))
                         && safePeerId.equals(prev.optString("peerId", ""))
                         && safeStatus.equals(prev.optString("status", ""))
-                        && safeReason.equals(prev.optString("reason", ""))
-                        && safeTitle.equals(prev.optString("title", ""))) {
+                        && matchTitle.equals(prev.optString("title", ""))
+                        && (prevSkipped || (safeReason.equals(prev.optString("reason", ""))
+                        && matchContent.equals(prev.optString("content", ""))))) {
+                    try {
+                        prev.put("repeatCount", Math.min(MAX_REPEAT_COUNT, prev.optInt("repeatCount", 1) + 1));
+                        prev.put("lastTimestampMs", now);
+                    } catch (Throwable ignored) {
+                    }
+                    scheduleFlushLocked();
                     return;
                 }
             }
@@ -176,6 +195,8 @@ public final class NotifyHistoryStore {
                 item.put("transport", safeTransport);
                 item.put("status", safeStatus);
                 item.put("reason", safeReason);
+                item.put("repeatCount", 1);
+                item.put("lastTimestampMs", now);
                 if (!safeExtra.isEmpty()) {
                     item.put("extra", safeExtra);
                 }

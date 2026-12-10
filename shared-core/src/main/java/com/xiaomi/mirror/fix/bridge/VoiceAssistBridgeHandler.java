@@ -11,8 +11,11 @@ import android.content.pm.PackageManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
+import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -23,6 +26,7 @@ import java.io.FileInputStream;
 import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
@@ -34,12 +38,14 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -513,6 +519,10 @@ public final class VoiceAssistBridgeHandler {
             if (notifJson == null) return;
 
             String pkg = notifJson.optString("packageName", "").trim();
+            if (!pkg.isEmpty()) {
+                sForwardedPkgs.add(pkg);
+                clearPendingOutgoing(pkg);
+            }
             String appName = notifJson.optString("mmfAppName", "").trim();
             if (appName.isEmpty()) {
                 appName = notifJson.optString("appName", "").trim();
@@ -558,6 +568,194 @@ public final class VoiceAssistBridgeHandler {
                     modeDesc
             );
         } catch (Throwable ignored) {
+        }
+    }
+
+    /** 已成功转发过的包名：仅对这些应用做「未进入转发流程」的兜底诊断，避免误报。 */
+    private static final Set<String> sForwardedPkgs = new LinkedHashSet<>();
+    private static final long PRE_SEND_TIMEOUT_MS = 10_000L;
+    private static final Map<String, Long> sPendingPreSend = new LinkedHashMap<>();
+    private static volatile Handler sPreSendHandler;
+
+    private static Handler ensurePreSendHandler() {
+        Handler h = sPreSendHandler;
+        if (h != null) return h;
+        synchronized (VoiceAssistBridgeHandler.class) {
+            if (sPreSendHandler == null) {
+                try {
+                    sPreSendHandler = new Handler(Looper.getMainLooper());
+                } catch (Throwable ignored) {
+                }
+            }
+            return sPreSendHandler;
+        }
+    }
+
+    /**
+     * 记录一枚可能被转发的焦点/验证码通知；若 10 秒内仍无发送动作，则记一条「未转发」诊断。
+     * 仅对曾成功转发过的应用生效，降低把「本就没有订阅该应用」误报成异常的概率。
+     */
+    public static void noteOutgoingCandidate(Context context, StatusBarNotification sbn) {
+        try {
+            if (sbn == null || sbn.getNotification() == null) return;
+            Notification n = sbn.getNotification();
+            Bundle extras = n.extras;
+            if (extras == null) return;
+            String focusParam = extras.getString("miui.focus.param");
+            String verifyCode = extras.getString("verify_code");
+            if ((focusParam == null || focusParam.isEmpty()) && (verifyCode == null || verifyCode.isEmpty())) {
+                return;
+            }
+            final String pkg = sbn.getPackageName();
+            if (pkg == null || pkg.isEmpty()) return;
+            if (pkg.equals("android") || pkg.equals("com.android.systemui")
+                    || pkg.startsWith("com.xiaomi.mirror.fix")) {
+                return;
+            }
+            synchronized (sForwardedPkgs) {
+                if (!sForwardedPkgs.contains(pkg)) return;
+            }
+            CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence contentCs = extras.getCharSequence(Notification.EXTRA_TEXT);
+            final String title = titleCs != null ? titleCs.toString() : "";
+            final String content = contentCs != null ? contentCs.toString() : "";
+            final String key = pkg + "|" + title + "|" + content;
+            Handler h = ensurePreSendHandler();
+            synchronized (sPendingPreSend) {
+                if (sPendingPreSend.size() > 40) {
+                    Iterator<String> it = sPendingPreSend.keySet().iterator();
+                    if (it.hasNext()) {
+                        it.next();
+                        it.remove();
+                    }
+                }
+                sPendingPreSend.put(key, System.currentTimeMillis());
+            }
+            if (h == null) return;
+            h.postDelayed(() -> {
+                boolean pending;
+                synchronized (sPendingPreSend) {
+                    pending = sPendingPreSend.remove(key) != null;
+                }
+                if (!pending) return;
+                Context ctx = context != null ? context : resolveBestContext();
+                sHistoryStore.record(
+                        ctx,
+                        NotifyHistoryStore.CHANNEL_VA,
+                        NotifyHistoryStore.DIR_OUTGOING,
+                        pkg,
+                        resolveLocalPackageLabel(pkg),
+                        "",
+                        "",
+                        title,
+                        content,
+                        "",
+                        NotifyHistoryStore.STATUS_SKIPPED,
+                        "未进入转发流程：可能未命中转发规则、屏幕亮起或免打扰限制",
+                        "未转发"
+                );
+            }, PRE_SEND_TIMEOUT_MS);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void clearPendingOutgoing(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        synchronized (sPendingPreSend) {
+            Iterator<String> it = sPendingPreSend.keySet().iterator();
+            while (it.hasNext()) {
+                if (it.next().startsWith(pkg + "|")) {
+                    it.remove();
+                }
+            }
+        }
+    }
+
+    /**
+     * 包装 sendMessage 的 Continuation，使协程异步返回的 kotlin.Result 也能被真实记录。
+     * 返回 null 表示无法包装（调用方沿用同步记录）。
+     */
+    public static Object wrapSendContinuation(Object[] args, int extraIdx, String deviceExtra) {
+        if (args == null || args.length == 0) return null;
+        Object original = args[args.length - 1];
+        if (original == null) return null;
+        Class<?> continuationIface = null;
+        try {
+            for (Class<?> itf : original.getClass().getInterfaces()) {
+                if (itf != null && "kotlin.coroutines.Continuation".equals(itf.getName())) {
+                    continuationIface = itf;
+                    break;
+                }
+            }
+            if (continuationIface == null) {
+                Class<?> loaded = Class.forName("kotlin.coroutines.Continuation", false,
+                        original.getClass().getClassLoader());
+                if (loaded != null && loaded.isInstance(original)) {
+                    continuationIface = loaded;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (continuationIface == null) return null;
+
+        final Class<?> proxyIface = continuationIface;
+        final Object[] argsSnapshot = args.clone();
+        final AtomicBoolean settled = new AtomicBoolean(false);
+        try {
+            return Proxy.newProxyInstance(proxyIface.getClassLoader(), new Class<?>[]{proxyIface},
+                    (proxy, method, methodArgs) -> {
+                        if (method != null && "resumeWith".equals(method.getName())) {
+                            Object result = methodArgs != null && methodArgs.length > 0 ? methodArgs[0] : null;
+                            if (settled.compareAndSet(false, true)) {
+                                recordOutgoingNotifSend(argsSnapshot, extraIdx, deviceExtra,
+                                        extractContinuationFailure(result));
+                            }
+                        }
+                        try {
+                            return method.invoke(original, methodArgs);
+                        } catch (InvocationTargetException ite) {
+                            throw ite.getCause() != null ? ite.getCause() : ite;
+                        }
+                    });
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    /** 协程是否挂起（COROUTINE_SUSPENDED），挂起时真实结果稍后由 Continuation 回调。 */
+    public static boolean isSuspendedResult(Object res) {
+        if (res == null) return false;
+        try {
+            if (res.getClass().getName().contains("CoroutineSingletons")) return true;
+            return "COROUTINE_SUSPENDED".equals(String.valueOf(res));
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    public static void recordOutgoingFromSyncResult(
+            Object[] args, int extraIdx, String deviceExtra, Object res, Throwable error) {
+        recordOutgoingNotifSend(args, extraIdx, deviceExtra,
+                error != null ? error : extractContinuationFailure(res));
+    }
+
+    private static Throwable extractContinuationFailure(Object result) {
+        if (result == null) return null;
+        if (result instanceof Throwable) return (Throwable) result;
+        try {
+            if (!"kotlin.Result".equals(result.getClass().getName())) return null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+        try {
+            Class<?> kt = Class.forName("kotlin.ResultKt", false, result.getClass().getClassLoader());
+            Method m = kt.getMethod("throwOnFailure", Object.class);
+            m.invoke(null, result);
+            return null;
+        } catch (InvocationTargetException ite) {
+            return ite.getCause() != null ? ite.getCause() : ite;
+        } catch (Throwable ignored) {
+            return null;
         }
     }
 

@@ -22,6 +22,11 @@ import org.json.JSONObject
 
 class BridgeClient(private val context: Context) {
 
+    private companion object {
+        const val KEY_HISTORY_ENABLED = "history_enabled"
+        const val KEY_HISTORY_HIDE_CONTENT = "history_hide_content"
+    }
+
     data class BridgeResult(
         val ok: Boolean,
         val data: JSONObject = JSONObject(),
@@ -42,6 +47,10 @@ class BridgeClient(private val context: Context) {
         Triple("corp_phone", "通话共享", "允许在平板或电脑上接听和拨打手机来电"),
         Triple("connect_car", "车联互通", "允许连接支持 CarWith 的智能车机")
     )
+
+    private val historyConfigPrefs by lazy {
+        context.getSharedPreferences("mmf_ui_history_prefs", Context.MODE_PRIVATE)
+    }
 
     suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
         callProviderList(BridgeProtocol.MILINK_AUTHORITIES, action, payload)
@@ -815,15 +824,41 @@ class BridgeClient(private val context: Context) {
                 entries += parseHistoryArray(milinkRes.data.optJSONArray("entries"), defaultChannel = "milink")
             }
 
-            val enabled = when {
-                vaRes.ok -> vaRes.data.optBoolean("enabled", true)
-                milinkRes.ok -> milinkRes.data.optBoolean("enabled", true)
-                else -> true
+            val enabled: Boolean
+            val hideContent: Boolean
+            val prefs = historyConfigPrefs
+            if (prefs.contains(KEY_HISTORY_ENABLED)) {
+                enabled = prefs.getBoolean(KEY_HISTORY_ENABLED, true)
+                hideContent = prefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false)
+            } else {
+                enabled = when {
+                    vaRes.ok -> vaRes.data.optBoolean("enabled", true)
+                    milinkRes.ok -> milinkRes.data.optBoolean("enabled", true)
+                    else -> true
+                }
+                hideContent = when {
+                    vaRes.ok -> vaRes.data.optBoolean("hideContent", false)
+                    milinkRes.ok -> milinkRes.data.optBoolean("hideContent", false)
+                    else -> false
+                }
+                prefs.edit()
+                    .putBoolean(KEY_HISTORY_ENABLED, enabled)
+                    .putBoolean(KEY_HISTORY_HIDE_CONTENT, hideContent)
+                    .apply()
             }
-            val hideContent = when {
-                vaRes.ok -> vaRes.data.optBoolean("hideContent", false)
-                milinkRes.ok -> milinkRes.data.optBoolean("hideContent", false)
-                else -> false
+
+            // 以界面进程保存的配置为准，把未同步的宿主拉回一致状态，避免重启/重装后配置漂移。
+            val syncPayload = JSONObject().apply {
+                put("enabled", enabled)
+                put("hideContent", hideContent)
+            }
+            if (vaRes.ok && (vaRes.data.optBoolean("enabled", true) != enabled ||
+                        vaRes.data.optBoolean("hideContent", false) != hideContent)) {
+                callVoiceAssist("set_history_config", syncPayload)
+            }
+            if (milinkRes.ok && (milinkRes.data.optBoolean("enabled", true) != enabled ||
+                        milinkRes.data.optBoolean("hideContent", false) != hideContent)) {
+                callMilinkNotif("set_native_history_config", syncPayload)
             }
 
             NotifyHistorySnapshot(
@@ -865,6 +900,10 @@ class BridgeClient(private val context: Context) {
                 if (enabled != null) put("enabled", enabled)
                 if (hideContent != null) put("hideContent", hideContent)
             }
+            historyConfigPrefs.edit().apply {
+                if (enabled != null) putBoolean(KEY_HISTORY_ENABLED, enabled)
+                if (hideContent != null) putBoolean(KEY_HISTORY_HIDE_CONTENT, hideContent)
+            }.apply()
             coroutineScope {
                 val vaDeferred = async { callVoiceAssist("set_history_config", payload) }
                 val milinkDeferred = async { callMilinkNotif("set_native_history_config", payload) }
@@ -899,7 +938,9 @@ class BridgeClient(private val context: Context) {
                     transport = obj.optString("transport", ""),
                     status = obj.optString("status", ""),
                     reason = obj.optString("reason", ""),
-                    extra = obj.optString("extra", "")
+                    extra = obj.optString("extra", ""),
+                    repeatCount = obj.optInt("repeatCount", 1).coerceAtLeast(1),
+                    lastTimestampMs = obj.optLong("lastTimestampMs", 0L)
                 )
             )
         }
