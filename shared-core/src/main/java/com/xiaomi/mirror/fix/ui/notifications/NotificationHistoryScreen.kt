@@ -632,9 +632,11 @@ private fun HistoryEntryCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
-                } else if (hideContent) {
+                } else {
+                    // 正文为空有两种来源：当前开着隐私模式，或这条记录就是在隐私模式下写入的。
+                    // 两种情况都要给一行占位，否则卡片会空一格，看不出是「被隐藏」还是「加载失败」。
                     Text(
-                        text = "（隐私模式已隐藏标题与正文）",
+                        text = if (hideContent) "（隐私模式已隐藏标题与正文）" else "（记录时已隐藏标题与正文）",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary
                     )

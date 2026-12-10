@@ -16,7 +16,6 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
-import java.util.Iterator;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -284,19 +283,10 @@ public final class NotifyHistoryStore {
                 enabled = newEnabled;
             }
             if (newHideContent != null) {
+                // 隐私开关只影响「之后写入的内容」与「展示/导出时的可见性」，不再回头擦除已有记录：
+                // 旧实现会在开启时把所有条目的标题与正文清空并落盘，用户一旦误触就永久丢失历史正文，
+                // 关掉开关后列表还会出现既无正文也无占位文案的空洞行。
                 hideContent = newHideContent;
-                if (hideContent && !entries.isEmpty()) {
-                    Iterator<JSONObject> it = entries.iterator();
-                    while (it.hasNext()) {
-                        JSONObject item = it.next();
-                        try {
-                            item.put("title", "");
-                            item.put("content", "");
-                        } catch (Throwable ignored) {
-                        }
-                    }
-                    scheduleFlushLocked();
-                }
             }
             if (ctx != null) {
                 try {

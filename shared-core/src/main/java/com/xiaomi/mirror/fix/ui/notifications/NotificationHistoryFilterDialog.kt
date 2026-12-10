@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -33,6 +34,9 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 用对话框而非底部面板，是因为小米的底部面板不处理输入法遮挡；
  * 日后如果往这里加输入框，也不会被贴底布局遮住。
  *
+ * 「重置」「完成」固定在对话框底部，中间的条件区独立滚动：
+ * 维度多时按钮不会被滚出可视区，用户也不必猜「点空白处才能关闭」。
+ *
  * @param matchCount 当前条件匹配到的记录数，作为摘要即时回馈筛选效果
  * @param hasTransportData 宿主是否写过传输途径，没有数据时不展示该维度
  */
@@ -53,72 +57,86 @@ internal fun HistoryFilterDialog(
         summary = "当前匹配 $matchCount 条记录，调整后立即生效",
         maxWidth = 460.dp
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 420.dp)
-                .verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            HistoryFilterGroup(
-                title = "通道",
-                options = HistoryChannelFilter.entries.map { it.label to (filter.channel == it) },
-                onSelect = { index ->
-                    onFilterChange(filter.copy(channel = HistoryChannelFilter.entries[index]))
-                }
-            )
-
-            HistoryFilterGroup(
-                title = "方向",
-                options = HistoryDirectionFilter.entries.map { it.label to (filter.direction == it) },
-                onSelect = { index ->
-                    onFilterChange(filter.copy(direction = HistoryDirectionFilter.entries[index]))
-                }
-            )
-
-            HistoryFilterGroup(
-                title = "状态",
-                options = HistoryStatusFilter.entries.map { it.label to (filter.status == it) },
-                onSelect = { index ->
-                    onFilterChange(filter.copy(status = HistoryStatusFilter.entries[index]))
-                }
-            )
-
-            if (hasTransportData) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 380.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
                 HistoryFilterGroup(
-                    title = "传输途径",
-                    options = HistoryTransportFilter.entries.map { it.label to (filter.transport == it) },
+                    title = "通道",
+                    options = HistoryChannelFilter.entries.map { it.label to (filter.channel == it) },
                     onSelect = { index ->
-                        onFilterChange(filter.copy(transport = HistoryTransportFilter.entries[index]))
+                        onFilterChange(filter.copy(channel = HistoryChannelFilter.entries[index]))
                     }
                 )
-            }
 
-            if (devices.size > 1) {
-                val options = buildList {
-                    add("全部设备" to (filter.deviceKey == null))
-                    devices.forEach { add("${it.label}（${it.count}）" to (filter.deviceKey == it.key)) }
-                }
                 HistoryFilterGroup(
-                    title = "对端设备",
-                    options = options,
+                    title = "方向",
+                    options = HistoryDirectionFilter.entries.map { it.label to (filter.direction == it) },
                     onSelect = { index ->
-                        if (index == 0) {
-                            onFilterChange(filter.copy(deviceKey = null, deviceLabel = null))
-                        } else {
-                            val device = devices[index - 1]
-                            onFilterChange(filter.copy(deviceKey = device.key, deviceLabel = device.label))
+                        onFilterChange(filter.copy(direction = HistoryDirectionFilter.entries[index]))
+                    }
+                )
+
+                HistoryFilterGroup(
+                    title = "状态",
+                    options = HistoryStatusFilter.entries.map { it.label to (filter.status == it) },
+                    onSelect = { index ->
+                        onFilterChange(filter.copy(status = HistoryStatusFilter.entries[index]))
+                    }
+                )
+
+                if (hasTransportData) {
+                    HistoryFilterGroup(
+                        title = "传输途径",
+                        options = HistoryTransportFilter.entries.map { it.label to (filter.transport == it) },
+                        onSelect = { index ->
+                            onFilterChange(filter.copy(transport = HistoryTransportFilter.entries[index]))
                         }
+                    )
+                }
+
+                if (devices.size > 1) {
+                    val options = buildList {
+                        add("全部设备" to (filter.deviceKey == null))
+                        devices.forEach { add("${it.label}（${it.count}）" to (filter.deviceKey == it.key)) }
                     }
-                )
+                    HistoryFilterGroup(
+                        title = "对端设备",
+                        options = options,
+                        onSelect = { index ->
+                            if (index == 0) {
+                                onFilterChange(filter.copy(deviceKey = null, deviceLabel = null))
+                            } else {
+                                val device = devices[index - 1]
+                                onFilterChange(filter.copy(deviceKey = device.key, deviceLabel = device.label))
+                            }
+                        }
+                    )
+                }
             }
 
-            TextButton(
-                text = "重置全部筛选",
-                onClick = { onFilterChange(HistoryFilterState()) },
-                enabled = filter.hasActiveFilter,
-                modifier = Modifier.fillMaxWidth()
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                TextButton(
+                    text = "重置",
+                    onClick = { onFilterChange(HistoryFilterState()) },
+                    enabled = filter.hasActiveFilter,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    text = "完成",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                )
+            }
         }
     }
 }
