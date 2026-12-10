@@ -185,11 +185,20 @@ public final class MilinkNotificationHelper {
     private static final Map<String, Long> RECENT_NEARBY_SENDERS = new ConcurrentHashMap<>();
     private static volatile Set<String> sSubscribedTransPkgs = Collections.emptySet();
     private static volatile long sSubscribedPkgsLoadedAtMs = 0L;
+    private static volatile long sDeviceNamesWarmedAtMs = 0L;
+    private static volatile String sLocalDeviceId = "";
+    private static volatile String sLocalDeviceName = "";
+    private static volatile ClassLoader sHostClassLoader;
     private static volatile Context sAppContext;
 
     public static void captureAppContext(Context context) {
-        if (context != null && sAppContext == null) {
-            sAppContext = context.getApplicationContext();
+        if (context != null) {
+            if (sAppContext == null) {
+                sAppContext = context.getApplicationContext();
+            }
+            if (sHostClassLoader == null && context.getClassLoader() != null) {
+                sHostClassLoader = context.getClassLoader();
+            }
         }
         sHistoryStore.ensureLoaded(sAppContext);
     }
@@ -369,17 +378,6 @@ public final class MilinkNotificationHelper {
         }
     }
 
-    public static void cacheDeviceNameFromTrustedInfo(String deviceId, Object trustedDeviceInfo) {
-        if (TextUtils.isEmpty(deviceId) || trustedDeviceInfo == null) return;
-        try {
-            String name = safeStr(trustedDeviceInfo.getClass().getMethod("getDeviceName").invoke(trustedDeviceInfo)).trim();
-            if (!name.isEmpty()) {
-                DEVICE_NAME_CACHE.put(deviceId.trim(), name);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
     public static boolean isRedirectTransActive() {
         return Boolean.TRUE.equals(IN_REDIRECT_TRANS.get());
     }
@@ -433,6 +431,8 @@ public final class MilinkNotificationHelper {
             }
 
             Context bestCtx = context != null ? context : sAppContext;
+            ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
+            String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
             sHistoryStore.record(
                     bestCtx,
                     NotifyHistoryStore.CHANNEL_MILINK,
@@ -440,7 +440,7 @@ public final class MilinkNotificationHelper {
                     pkg,
                     resolveAppLabel(bestCtx, pkg),
                     targetDeviceId,
-                    lookupDeviceName(targetDeviceId),
+                    peerName,
                     title,
                     content,
                     transport,
@@ -480,6 +480,8 @@ public final class MilinkNotificationHelper {
                 : ("云端发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
 
         Context bestCtx = context != null ? context : sAppContext;
+        ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
+        String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
         sHistoryStore.record(
                 bestCtx,
                 NotifyHistoryStore.CHANNEL_MILINK,
@@ -487,7 +489,7 @@ public final class MilinkNotificationHelper {
                 pkg,
                 resolveAppLabel(bestCtx, pkg),
                 targetDeviceId,
-                lookupDeviceName(targetDeviceId),
+                peerName,
                 title,
                 content,
                 NotifyHistoryStore.TRANSPORT_CLOUD,
@@ -2163,17 +2165,25 @@ public final class MilinkNotificationHelper {
 
     public static JSONObject handleGetHistory(Context context, ClassLoader cl) throws Exception {
         captureAppContext(context);
-        warmDeviceNameCache(context, cl);
+        if (cl != null) {
+            sHostClassLoader = cl;
+        }
+        warmDeviceNameCache(context, cl, true);
         JSONObject res = sHistoryStore.exportJson(context);
         JSONArray arr = res.optJSONArray("entries");
+        String localId = sLocalDeviceId;
+        String localName = sLocalDeviceName;
         if (arr != null) {
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject item = arr.optJSONObject(i);
                 if (item == null) continue;
                 String peerId = item.optString("peerId", "").trim();
-                if (!peerId.isEmpty() && item.optString("peerName", "").trim().isEmpty()) {
+                String currentPeerName = item.optString("peerName", "").trim();
+                if (!peerId.isEmpty() && !peerId.equals(localId)) {
                     String resolvedPeer = lookupDeviceName(peerId);
-                    if (!resolvedPeer.isEmpty()) {
+                    boolean poisonedAsLocal = !localName.isEmpty() && currentPeerName.equals(localName)
+                            && !resolvedPeer.isEmpty() && !resolvedPeer.equals(localName);
+                    if (!resolvedPeer.isEmpty() && (currentPeerName.isEmpty() || poisonedAsLocal)) {
                         item.put("peerName", resolvedPeer);
                     }
                 }
@@ -2344,24 +2354,68 @@ public final class MilinkNotificationHelper {
         return sSubscribedTransPkgs.contains(pkg);
     }
 
-    private static void warmDeviceNameCache(Context context, ClassLoader cl) {
-        if (context == null || cl == null || !DEVICE_NAME_CACHE.isEmpty()) return;
+    private static void warmDeviceNameCache(Context context, ClassLoader cl, boolean force) {
+        if (context == null) return;
+        ClassLoader effectiveCl = cl != null ? cl : (sHostClassLoader != null ? sHostClassLoader : context.getClassLoader());
+        if (effectiveCl == null) return;
+        long now = System.currentTimeMillis();
+        if (!force && (now - sDeviceNamesWarmedAtMs) < 30_000L && !DEVICE_NAME_CACHE.isEmpty()) {
+            return;
+        }
+        sDeviceNamesWarmedAtMs = now;
         try {
-            Class<?> nmCls = cl.loadClass("com.xiaomi.continuity.networking.NetworkingManager");
+            Class<?> nmCls = effectiveCl.loadClass("com.xiaomi.continuity.networking.NetworkingManager");
             Object nm = nmCls.getMethod("getInstance", Context.class).invoke(null, context);
+            Object localInfo = nm != null ? nmCls.getMethod("getLocalDeviceInfo").invoke(nm) : null;
+            if (localInfo != null) {
+                String lid = safeStr(localInfo.getClass().getMethod("getDeviceId").invoke(localInfo)).trim();
+                String lname = safeStr(localInfo.getClass().getMethod("getDeviceName").invoke(localInfo)).trim();
+                if (!lid.isEmpty()) sLocalDeviceId = lid;
+                if (!lname.isEmpty()) sLocalDeviceName = lname;
+            }
             Object listObj = nm != null ? nmCls.getMethod("getTrustedDeviceList").invoke(nm) : null;
             if (listObj instanceof Collection) {
                 for (Object td : (Collection<?>) listObj) {
                     if (td == null) continue;
                     String id = safeStr(td.getClass().getMethod("getDeviceId").invoke(td)).trim();
                     String name = safeStr(td.getClass().getMethod("getDeviceName").invoke(td)).trim();
-                    if (!id.isEmpty() && !name.isEmpty()) {
+                    if (!id.isEmpty() && !name.isEmpty() && !id.equals(sLocalDeviceId)) {
                         DEVICE_NAME_CACHE.put(id, name);
                     }
                 }
             }
         } catch (Throwable ignored) {
         }
+        // 离线已订阅设备（如已关机/断网的 Redmi K40）不在 getTrustedDeviceList() 中，需补充从 SubscriptionManager 缓存名称
+        try {
+            Class<?> smCls = effectiveCl.loadClass(CLS_SUBSCRIPTION_MANAGER);
+            Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
+            Object sm = ctor.newInstance(context, FEATURE_TRANS);
+            Object listObj = smCls.getMethod("getSubDeviceAppList").invoke(sm);
+            if (listObj instanceof Collection) {
+                for (Object info : (Collection<?>) listObj) {
+                    if (info == null) continue;
+                    String id = safeStr(info.getClass().getMethod("getDeviceId").invoke(info)).trim();
+                    String name = safeStr(info.getClass().getMethod("getDeviceName").invoke(info)).trim();
+                    if (!id.isEmpty() && !name.isEmpty() && !id.equals(sLocalDeviceId)) {
+                        DEVICE_NAME_CACHE.putIfAbsent(id, name);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String resolveDeviceName(Context context, ClassLoader cl, String deviceId) {
+        if (deviceId == null || deviceId.trim().isEmpty()) return "";
+        String cleanId = deviceId.trim();
+        String cached = DEVICE_NAME_CACHE.get(cleanId);
+        if (cached != null && !cached.isEmpty() && (!cached.equals(sLocalDeviceName) || cleanId.equals(sLocalDeviceId))) {
+            return cached;
+        }
+        warmDeviceNameCache(context, cl, true);
+        String resolved = DEVICE_NAME_CACHE.get(cleanId);
+        return resolved != null ? resolved : "";
     }
 
     private static String lookupDeviceName(String deviceId) {

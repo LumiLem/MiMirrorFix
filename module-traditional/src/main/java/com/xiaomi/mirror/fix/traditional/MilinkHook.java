@@ -259,7 +259,6 @@ public class MilinkHook {
                         @Override
                         protected void afterHookedMethod(MethodHookParam param) {
                             String targetDeviceId = (String) param.args[1];
-                            MilinkNotificationHelper.cacheDeviceNameFromTrustedInfo(targetDeviceId, param.args[2]);
                             MilinkNotificationHelper.cacheBuiltNotificationMessage(
                                     targetDeviceId,
                                     (StatusBarNotification) param.args[0],

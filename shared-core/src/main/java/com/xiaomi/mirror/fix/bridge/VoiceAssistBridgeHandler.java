@@ -37,6 +37,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -84,6 +86,9 @@ public final class VoiceAssistBridgeHandler {
     private static final Set<String> sBlockedIncomingPackages = new LinkedHashSet<>();
     private static final Map<String, RecentIncomingApp> sRecentIncomingApps = new LinkedHashMap<>();
     private static final Map<String, String> sLocalAppLabelCache = new LinkedHashMap<>(32, 0.75f, true);
+    private static final long DEVICE_CACHE_TTL_MS = 30_000L;
+    private static volatile long sDeviceCacheWarmedAtMs = 0L;
+    private static final ExecutorService sBgWarmExecutor = Executors.newSingleThreadExecutor();
     private static final Map<String, String> sDeviceNameCache = new LinkedHashMap<>();
     private static final Map<String, String> sDeviceTransportCache = new LinkedHashMap<>();
     private static final Map<String, RecentIncomingPeer> sRecentIncomingPeers = new LinkedHashMap<>(32, 0.75f, true);
@@ -435,7 +440,7 @@ public final class VoiceAssistBridgeHandler {
                         lookupDeviceNameCached(peerId),
                         title,
                         content,
-                        "voiceassist",
+                        lookupDeviceTransportCached(peerId),
                         NotifyHistoryStore.STATUS_BLOCKED,
                         "已在接收端应用拒收列表中拦截",
                         renderHint
@@ -485,7 +490,7 @@ public final class VoiceAssistBridgeHandler {
                     lookupDeviceNameCached(peerId),
                     title,
                     content,
-                    "voiceassist",
+                    lookupDeviceTransportCached(peerId),
                     NotifyHistoryStore.STATUS_BLOCKED,
                     "通知投递前已被接收端拦截",
                     ""
@@ -684,10 +689,71 @@ public final class VoiceAssistBridgeHandler {
         }
     }
 
+    private static boolean isContinuityOnlyPeer(String peerId) {
+        if (MilinkNotificationHelper.isPadBuild()) {
+            return true;
+        }
+        if (peerId == null) return false;
+        String norm = peerId.trim().toLowerCase();
+        if (norm.isEmpty()) return false;
+        return norm.startsWith("v1:1:") || norm.startsWith("pad_")
+                || norm.startsWith("v1:3:") || norm.startsWith("mac_")
+                || norm.startsWith("v1:4:") || norm.startsWith("pc_");
+    }
+
+    private static String resolveDeviceTransport(
+            String peerId,
+            boolean continuityReachable,
+            boolean mitalkOnline
+    ) {
+        if (isContinuityOnlyPeer(peerId)) {
+            return NotifyHistoryStore.TRANSPORT_NEARBY;
+        }
+        if (continuityReachable) {
+            return NotifyHistoryStore.TRANSPORT_NEARBY;
+        }
+        if (mitalkOnline) {
+            return NotifyHistoryStore.TRANSPORT_CLOUD;
+        }
+        return "voiceassist";
+    }
+
+    private static void cacheDeviceMetadata(Object dev) {
+        if (dev == null) return;
+        String id = callString(dev, "getDeviceId").trim();
+        String name = callString(dev, "getName").trim();
+        if (id.isEmpty()) return;
+        if (!name.isEmpty()) {
+            synchronized (sDeviceNameCache) {
+                sDeviceNameCache.put(id, name);
+            }
+        }
+        boolean mitalkOnline = false;
+        boolean continuityReachable = false;
+        Object status = callObj(dev, "getStatus");
+        if (status != null) {
+            mitalkOnline = callBool(status, "getMitalkOnline");
+            continuityReachable = callBool(status, "getContinuityReachable");
+        }
+        String t = resolveDeviceTransport(id, continuityReachable, mitalkOnline);
+        synchronized (sDeviceTransportCache) {
+            sDeviceTransportCache.put(id, t);
+        }
+    }
+
     private static String lookupDeviceTransportCached(String deviceId) {
-        if (deviceId != null && !deviceId.trim().isEmpty()) {
+        String cleanId = deviceId != null ? deviceId.trim() : "";
+        if (!cleanId.isEmpty()) {
+            if (isContinuityOnlyPeer(cleanId)) {
+                return NotifyHistoryStore.TRANSPORT_NEARBY;
+            }
             synchronized (sDeviceTransportCache) {
-                String v = sDeviceTransportCache.get(deviceId.trim());
+                String v = sDeviceTransportCache.get(cleanId);
+                if (v != null && !v.isEmpty() && !"voiceassist".equals(v)) return v;
+            }
+            warmDeviceCacheAsync(false);
+            synchronized (sDeviceTransportCache) {
+                String v = sDeviceTransportCache.get(cleanId);
                 if (v != null && !v.isEmpty()) return v;
             }
         }
@@ -823,7 +889,14 @@ public final class VoiceAssistBridgeHandler {
         if (service != null) {
             sDeviceService = service;
             maybeRegisterDeviceServiceHooks(service.getClass());
+            warmDeviceCacheAsync(false);
         }
+    }
+
+    private static void warmDeviceCacheAsync(boolean force) {
+        final Context ctx = resolveBestContext();
+        if (ctx == null || sDeviceService == null) return;
+        sBgWarmExecutor.execute(() -> ensureDeviceCacheWarm(ctx, force));
     }
 
     public static void onManageToolCreated(Object tool, Object[] args) {
@@ -1135,17 +1208,7 @@ public final class VoiceAssistBridgeHandler {
                 }
                 d.put("deviceId", id);
                 d.put("name", name);
-                if (!id.isEmpty() && !name.isEmpty()) {
-                    synchronized (sDeviceNameCache) {
-                        sDeviceNameCache.put(id, name);
-                    }
-                    String t = continuityReachable && !mitalkOnline
-                            ? "nearby"
-                            : (mitalkOnline && !continuityReachable ? "cloud" : "voiceassist");
-                    synchronized (sDeviceTransportCache) {
-                        sDeviceTransportCache.put(id, t);
-                    }
-                }
+                cacheDeviceMetadata(dev);
                 d.put("source", source);
                 d.put("continuityId", continuityId);
                 d.put("isCurrentDevice", current);
@@ -1484,7 +1547,7 @@ public final class VoiceAssistBridgeHandler {
     }
 
     private static JSONObject handleListHistory(Context context) throws Exception {
-        ensureDeviceCacheWarm(context);
+        ensureDeviceCacheWarm(context, true);
         JSONObject res = sHistoryStore.exportJson(context);
         JSONArray arr = res.optJSONArray("entries");
         if (arr != null) {
@@ -1498,6 +1561,10 @@ public final class VoiceAssistBridgeHandler {
                         item.put("peerName", resolvedPeer);
                     }
                 }
+                String transport = item.optString("transport", "").trim();
+                if ((transport.isEmpty() || "voiceassist".equals(transport)) && isContinuityOnlyPeer(peerId)) {
+                    item.put("transport", NotifyHistoryStore.TRANSPORT_NEARBY);
+                }
                 String pkg = item.optString("packageName", "").trim();
                 if (!pkg.isEmpty() && item.optString("appName", "").trim().isEmpty()) {
                     String resolvedApp = resolveLocalPackageLabel(pkg);
@@ -1510,25 +1577,24 @@ public final class VoiceAssistBridgeHandler {
         return res;
     }
 
-    private static void ensureDeviceCacheWarm(Context context) {
+    private static void ensureDeviceCacheWarm(Context context, boolean force) {
         if (context == null || sDeviceService == null) return;
+        long now = System.currentTimeMillis();
+        boolean cacheEmpty;
         synchronized (sDeviceNameCache) {
-            if (!sDeviceNameCache.isEmpty()) return;
+            cacheEmpty = sDeviceNameCache.isEmpty();
         }
+        if (!force && !cacheEmpty && (now - sDeviceCacheWarmedAtMs) < DEVICE_CACHE_TTL_MS) {
+            return;
+        }
+        sDeviceCacheWarmedAtMs = now;
         try {
             Method listMethod = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
             if (listMethod == null) return;
             Object listObj = invokeSuspend(context.getClassLoader(), sDeviceService, listMethod);
             if (listObj instanceof List) {
                 for (Object dev : (List<?>) listObj) {
-                    if (dev == null) continue;
-                    String id = callString(dev, "getDeviceId").trim();
-                    String name = callString(dev, "getName").trim();
-                    if (!id.isEmpty() && !name.isEmpty()) {
-                        synchronized (sDeviceNameCache) {
-                            sDeviceNameCache.put(id, name);
-                        }
-                    }
+                    cacheDeviceMetadata(dev);
                 }
             }
         } catch (Throwable ignored) {

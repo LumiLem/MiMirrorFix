@@ -327,7 +327,6 @@ public class MilinkHooker {
                         Context ctx = (Context) ctxField.get(chain.getThisObject());
                         StatusBarNotification sbn = (StatusBarNotification) chain.getArg(0);
                         String targetDeviceId = (String) chain.getArg(1);
-                        MilinkNotificationHelper.cacheDeviceNameFromTrustedInfo(targetDeviceId, chain.getArg(2));
                         MilinkNotificationHelper.ensureNotificationBuildExtrasSafe(ctx, sbn);
                         Object builtMsg = chain.proceed();
                         MilinkNotificationHelper.cacheBuiltNotificationMessage(targetDeviceId, sbn, builtMsg);
