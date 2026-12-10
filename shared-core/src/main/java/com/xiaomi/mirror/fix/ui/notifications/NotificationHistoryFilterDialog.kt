@@ -22,19 +22,18 @@ import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
-import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
- * 筛选与搜索对话框。
+ * 筛选对话框。
  *
- * 从右上角菜单进入，承载所有「视图」维度的调节项，因此页面主体可以只保留记录列表。
+ * 搜索词已经在顶栏常驻输入（[HistorySearchField]），这里只放无法常驻的维度条件：
  * 每次改动立即回调，列表在对话框背后同步刷新，不需要「应用」按钮。
  *
- * 这里用对话框而非底部面板，是因为面板内要放搜索输入框：对话框由宿主窗口承载，
- * 键盘弹出时不会被底部面板的贴底布局遮挡。
+ * 用对话框而非底部面板，是因为小米的底部面板不处理输入法遮挡；
+ * 日后如果往这里加输入框，也不会被贴底布局遮住。
  *
- * @param matchCount 当前条件匹配到的记录数，作为摘要即时反馈筛选效果
+ * @param matchCount 当前条件匹配到的记录数，作为摘要即时回馈筛选效果
  * @param hasTransportData 宿主是否写过传输途径，没有数据时不展示该维度
  */
 @Composable
@@ -50,7 +49,7 @@ internal fun HistoryFilterDialog(
     AdaptiveGlassDialog(
         show = show,
         onDismissRequest = onDismiss,
-        title = "筛选与搜索",
+        title = "筛选",
         summary = "当前匹配 $matchCount 条记录，调整后立即生效",
         maxWidth = 460.dp
     ) {
@@ -61,15 +60,6 @@ internal fun HistoryFilterDialog(
                 .verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            TextField(
-                value = filter.query,
-                onValueChange = { onFilterChange(filter.copy(query = it)) },
-                label = "搜索应用、包名、设备、标题或诊断说明",
-                useLabelAsPlaceholder = true,
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
             HistoryFilterGroup(
                 title = "通道",
                 options = HistoryChannelFilter.entries.map { it.label to (filter.channel == it) },

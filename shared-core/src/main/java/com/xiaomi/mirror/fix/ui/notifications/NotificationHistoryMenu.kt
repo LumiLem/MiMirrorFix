@@ -8,7 +8,6 @@ import androidx.compose.ui.unit.dp
 import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
-import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import top.yukonga.miuix.kmp.basic.DropdownEntry
 import top.yukonga.miuix.kmp.basic.DropdownItem
 import top.yukonga.miuix.kmp.basic.Icon
@@ -79,7 +78,7 @@ internal fun BoxScope.HistoryTopBarMenu(
         DropdownEntry(
             items = listOf(
                 DropdownItem(
-                    text = "筛选与搜索",
+                    text = "筛选",
                     summary = filter.summary,
                     onClick = actions.onOpenFilter
                 )
@@ -126,7 +125,10 @@ internal fun BoxScope.HistoryTopBarMenu(
             )
         },
         entries = entries,
-        backdrop = LocalOverlayBackdrop.current,
+        // 不能传页面级 backdrop：菜单是内联渲染的（同窗口、在 layerBackdrop 录制范围内），
+        // 采样一个包含自己的图层会让小米 hwui 的背景模糊链递归，RenderThread 栈溢出闪退。
+        // null 会回退到按钮自身的表面，仍然可正常渲染。
+        backdrop = null,
         visuals = GlassPopupDefaults.visuals(style = GlassDefaults.style(LocalAppDarkMode.current)),
         // 记录开关需要连续调整两次，选中后保持展开。
         collapseOnSelection = false

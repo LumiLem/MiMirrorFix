@@ -96,6 +96,7 @@ fun NotificationHistoryScreen(
     val menuAnchor = rememberGlassPopupAnchor()
 
     var filter by remember { mutableStateOf(HistoryFilterState()) }
+    var searchExpanded by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var filterDialogOpen by remember { mutableStateOf(false) }
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
@@ -264,6 +265,16 @@ fun NotificationHistoryScreen(
                     cornerRadius = GlassTopAppBarDefaults.ButtonSize / 2,
                     floating = true
                 )
+            )
+        },
+        bottomContent = {
+            // 搜索框常驻顶栏下方：查找是记录页最常用的动作，不值得藏在菜单里。
+            HistorySearchField(
+                query = filter.query,
+                onQueryChange = { filter = filter.copy(query = it) },
+                expanded = searchExpanded,
+                onExpandedChange = { searchExpanded = it },
+                modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             )
         },
         dialogs = {
@@ -487,7 +498,7 @@ private fun HistoryEmptyCard(
         !snapshot.enabled -> "通知历史记录已关闭" to "在右上角菜单中重新开启，之后新的收发记录会自动出现在这里。"
         snapshot.entries.isEmpty() -> "暂无收发历史记录" to
             "更新模块后需强行停止或重启一次「超级小爱」和「设备互联」，之后新的通知发送、接收与拦截都会自动记录。"
-        else -> "没有符合当前筛选条件的记录" to "在右上角菜单中调整筛选条件或清空搜索词。"
+        else -> "没有符合当前条件的记录" to "在搜索框里换个关键词，或在右上角菜单中调整筛选条件。"
     }
     Card(
         modifier = Modifier

@@ -267,7 +267,8 @@ fun AdaptivePageTopBar(
     backdrop: LayerBackdrop?,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
-    expandableOverride: Boolean? = null
+    expandableOverride: Boolean? = null,
+    bottomContent: @Composable () -> Unit = {}
 ) {
     val appearance = LocalUiAppearance.current
     val isWideScreen = LocalIsWideScreen.current
@@ -291,7 +292,8 @@ fun AdaptivePageTopBar(
             scrollBehavior = scrollBehavior,
             defaultWindowInsetsPadding = false,
             titleAlpha = titleAlpha,
-            centerObstructionStart = centerObstructionStart
+            centerObstructionStart = centerObstructionStart,
+            bottomContent = bottomContent
         )
     } else {
         val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
@@ -322,7 +324,8 @@ fun AdaptivePageTopBar(
                 color = Color.Transparent,
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
-                centerObstructionStart = centerObstructionStart
+                centerObstructionStart = centerObstructionStart,
+                bottomContent = bottomContent
             )
         }
     }
@@ -601,6 +604,7 @@ fun AdaptiveTabScaffold(
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {},
     expandableOverride: Boolean? = null,
+    bottomContent: @Composable () -> Unit = {},
     dialogs: @Composable () -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
@@ -621,7 +625,8 @@ fun AdaptiveTabScaffold(
                 backdrop = backdrop,
                 navigationIcon = navigationIcon,
                 actions = actions,
-                expandableOverride = expandableOverride
+                expandableOverride = expandableOverride,
+                bottomContent = bottomContent
             )
         },
         popupHost = {},
@@ -689,6 +694,7 @@ fun AdaptiveSubpageScaffold(
     onBack: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
     dialogs: @Composable () -> Unit = {},
+    bottomContent: @Composable () -> Unit = {},
     overlayContent: @Composable BoxScope.() -> Unit = {},
     content: LazyListScope.() -> Unit
 ) {
@@ -712,7 +718,8 @@ fun AdaptiveSubpageScaffold(
                     AdaptiveBackNavigationIcon(onClick = onBack)
                 },
                 actions = actions,
-                dialogs = dialogs
+                dialogs = dialogs,
+                bottomContent = bottomContent
             ) {
                 content()
                 item(key = "subpage_bottom_spacer") {
