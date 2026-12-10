@@ -88,7 +88,13 @@ internal data class HistoryFilterState(
             return if (parts.isEmpty()) "全部记录" else parts.joinToString(" · ")
         }
 
-    fun matches(entry: NotifyHistoryEntry): Boolean {
+    /**
+     * 当前筛选条件是否命中某条记录。
+     *
+     * @param entry 要判断的记录（隐私模式下调用方应传入已脱敏的副本）
+     * @param appLabels 包名 → 应用名兑底表；记录里没写应用名时，用户看到的和能搜到的必须是同一个名字
+     */
+    fun matches(entry: NotifyHistoryEntry, appLabels: Map<String, String> = emptyMap()): Boolean {
         if (channel.key != null && entry.channel != channel.key) return false
         if (direction.key != null && entry.direction != direction.key) return false
         if (status.key != null && entry.status != status.key) return false
@@ -96,7 +102,7 @@ internal data class HistoryFilterState(
         if (deviceKey != null && entry.deviceKey() != deviceKey) return false
         if (query.isBlank()) return true
         val needle = query.trim().lowercase()
-        return entry.appName.lowercase().contains(needle) ||
+        return entry.displayAppName(appLabels).lowercase().contains(needle) ||
             entry.packageName.lowercase().contains(needle) ||
             entry.peerName.lowercase().contains(needle) ||
             entry.peerId.lowercase().contains(needle) ||
@@ -121,6 +127,21 @@ internal fun NotifyHistoryEntry.deviceKey(): String = peerId.ifBlank { peerName 
  */
 internal fun NotifyHistoryEntry.maskedForDisplay(hideContent: Boolean): NotifyHistoryEntry =
     if (hideContent) copy(title = "", content = "") else this
+
+/**
+ * 卡片标题用的应用名。
+ *
+ * 记录里的 appName 由宿主进程解析，宿主拿不到 PackageManager 时会退回包名（或为空）；
+ * 因此当 appName 为空或与包名相同时，再用调用方传入的标签表兜一层，最后才显示包名。
+ * 完整包名仍保留在详情面板里，卡片只展示用户认得的东西。
+ *
+ * @param labels 包名 → 应用名，由页面按本机应用表与预置表构建
+ */
+internal fun NotifyHistoryEntry.displayAppName(labels: Map<String, String>): String {
+    val recorded = appName.trim()
+    if (recorded.isNotEmpty() && recorded != packageName) return recorded
+    return labels[packageName]?.takeIf { it.isNotBlank() } ?: packageName.ifBlank { "系统通知" }
+}
 
 /** 重复记录被折叠后应以最近一次的时间参与排序与分组。 */
 internal fun effectiveTimeMs(entry: NotifyHistoryEntry): Long =

@@ -43,6 +43,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.computedStateOf
 import androidx.compose.runtime.getValue
@@ -608,11 +609,18 @@ fun AdaptiveTabScaffold(
     bottomContent: @Composable () -> Unit = {},
     pageBackdrop: LayerBackdrop? = rememberBlurBackdrop(),
     dialogs: @Composable () -> Unit = {},
+    scrollToTopKey: Any? = null,
     content: LazyListScope.() -> Unit
 ) {
     val topBarScrollBehavior = MiuixScrollBehavior()
     val backdrop = pageBackdrop
     val listState = rememberLazyListState()
+
+    // 搜索/筛选条件变化后回到顶部：LazyColumn 会按旧首项键把新结果锚定到中段，
+    // 用户取消搜索后常停在一个看不出所以然的位置（同 KernelSU 的 ScrollToTopOnChange）。
+    LaunchedEffect(scrollToTopKey) {
+        if (scrollToTopKey != null) listState.scrollToItem(0)
+    }
 
     val isScrolled by remember(listState) {
         computedStateOf { listState.canScrollBackward }
@@ -698,6 +706,7 @@ fun AdaptiveSubpageScaffold(
     dialogs: @Composable () -> Unit = {},
     bottomContent: @Composable () -> Unit = {},
     overlayContent: @Composable BoxScope.() -> Unit = {},
+    scrollToTopKey: Any? = null,
     content: LazyListScope.() -> Unit
 ) {
     val subpageInsets = rememberAppPageInsets(
@@ -726,7 +735,8 @@ fun AdaptiveSubpageScaffold(
                 actions = actions,
                 dialogs = dialogs,
                 bottomContent = bottomContent,
-                pageBackdrop = pageBackdrop
+                pageBackdrop = pageBackdrop,
+                scrollToTopKey = scrollToTopKey
             ) {
                 content()
                 item(key = "subpage_bottom_spacer") {

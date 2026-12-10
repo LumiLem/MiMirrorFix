@@ -77,9 +77,10 @@ private data class HistoryClearRequest(val channel: String?, val label: String)
 /**
  * 通知收发历史页。
  *
- * 页面主体只保留列表与常驻搜索框；可调节项（记录开关、隐私脱敏、筛选、导出、清空）全部收进右上角菜单，
+ * 页面主体只保留列表与顶栏搜索入口；可调节项（记录开关、隐私模式、筛选、导出、清空）全部收进右上角菜单，
  * 与 KernelSU / InstallerX 的日志页保持一致：列表永远是视觉主体，设置不再挤占列表高度。
- * 搜索框不进菜单——记录页最常用的动作就是找某一条，藏起来反而多一步。
+ * 搜索不藏在菜单里：点击顶栏胶囊后进入覆盖式搜索页（同 KernelSU / YumeBox 的 SearchPager），
+ * 搜索框上移、原页面淡出为空白页，命中后才显示结果。
  */
 @Composable
 fun NotificationHistoryScreen(
@@ -90,7 +91,8 @@ fun NotificationHistoryScreen(
     onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
     onSilentRefresh: () -> Unit = {},
     blockedIncomingPackages: Set<String> = emptySet(),
-    onToggleBlockIncomingPackage: ((String, Boolean) -> Unit)? = null
+    onToggleBlockIncomingPackage: ((String, Boolean) -> Unit)? = null,
+    appLabels: Map<String, String> = emptyMap()
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -98,7 +100,11 @@ fun NotificationHistoryScreen(
     val menuAnchor = rememberGlassPopupAnchor()
 
     var filter by remember { mutableStateOf(HistoryFilterState()) }
+    // 展开状态与 filter 一起放在 remember 里：两者必须同生共死，
+    // 否则重建后会出现「搜索页开着、关键词却已丢失」的空白页。
     var searchExpanded by remember { mutableStateOf(false) }
+    // 收起态搜索框在窗口中的 Y，覆盖层用它作为上移动画的起点。
+    var collapsedBarTop by remember { mutableStateOf(0.dp) }
     var menuOpen by remember { mutableStateOf(false) }
     var filterDialogOpen by remember { mutableStateOf(false) }
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
@@ -152,10 +158,11 @@ fun NotificationHistoryScreen(
         snapshot.entries.any { it.transport.isNotBlank() }
     }
 
-    val filteredEntries = remember(snapshot.entries, filter, snapshot.hideContent) {
+    val filteredEntries = remember(snapshot.entries, filter, snapshot.hideContent, appLabels) {
         // 隐私模式下按脱敏后的文本匹配，避免搜索命中被隐藏的正文（否则等于把正文内容当检索预言机）。
+        // 应用名可能只存在于 appLabels 里（记录没写 appName），卡片显示的就是它，所以一并参与匹配。
         snapshot.entries
-            .filter { filter.matches(it.maskedForDisplay(snapshot.hideContent)) }
+            .filter { filter.matches(it.maskedForDisplay(snapshot.hideContent), appLabels) }
     }
 
     val groupedEntries = remember(filteredEntries) {
@@ -268,12 +275,12 @@ fun NotificationHistoryScreen(
             )
         },
         bottomContent = {
-            // 搜索框常驻顶栏下方：查找是记录页最常用的动作，不值得藏在菜单里。
-            HistorySearchField(
-                query = filter.query,
-                onQueryChange = { filter = filter.copy(query = it) },
+            // 收起态只是入口：点击后真输入框在覆盖层里从同一位置向上移动（见 HistorySearchOverlay）。
+            HistorySearchCollapsedBar(
+                label = "搜索应用、包名、设备或内容",
                 expanded = searchExpanded,
-                onExpandedChange = { searchExpanded = it },
+                onExpand = { searchExpanded = true },
+                onTopPositioned = { collapsedBarTop = it },
                 modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp)
             )
         },
@@ -333,6 +340,17 @@ fun NotificationHistoryScreen(
             )
         },
         overlayContent = {
+            HistorySearchOverlay(
+                expanded = searchExpanded,
+                onExpandedChange = { searchExpanded = it },
+                query = filter.query,
+                onQueryChange = { filter = filter.copy(query = it) },
+                collapsedBarTop = collapsedBarTop,
+                resultCount = filteredEntries.size,
+                results = {
+                    historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+                }
+            )
             HistoryTopBarMenu(
                 show = menuOpen,
                 onDismiss = { menuOpen = false },
@@ -349,7 +367,9 @@ fun NotificationHistoryScreen(
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
             )
-        }
+        },
+        // 进出搜索或清空关键词后回到列表顶部，避免取消搜索后停在结果中段。
+        scrollToTopKey = searchExpanded
     ) {
         if (!snapshot.enabled) {
             item(key = "history_banner_disabled") {
@@ -398,21 +418,41 @@ fun NotificationHistoryScreen(
                 )
             }
         } else {
-            groupedEntries.forEach { (dayLabel, dayEntries) ->
-                item(key = "history_day_$dayLabel") {
-                    SmallTitle(text = dayLabel)
-                }
-                items(
-                    items = dayEntries,
-                    key = { "${it.channel}_${it.id}" }
-                ) { entry ->
-                    HistoryEntryCard(
-                        entry = entry.maskedForDisplay(snapshot.hideContent),
-                        hideContent = snapshot.hideContent,
-                        onClick = { inspectedEntry = entry }
-                    )
-                }
-            }
+            historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+        }
+    }
+}
+
+/**
+ * 页面列表与搜索覆盖层共用的一套记录渲染：分日分组标题 + 记录卡片。
+ *
+ * 两处必须是同一个函数，否则搜索结果的卡片样式会和主页列表慢慢分叉。
+ *
+ * @param groupedEntries 已按日期分组、且已应用筛选与搜索词的记录
+ * @param hideContent 是否处于隐私模式，决定卡片正文显示脱敏占位
+ * @param appLabels 包名 → 应用名兜底表
+ * @param onClick 点击某条记录，打开详情面板
+ */
+private fun LazyListScope.historyEntryItems(
+    groupedEntries: List<Pair<String, List<NotifyHistoryEntry>>>,
+    hideContent: Boolean,
+    appLabels: Map<String, String>,
+    onClick: (NotifyHistoryEntry) -> Unit
+) {
+    groupedEntries.forEach { (dayLabel, dayEntries) ->
+        item(key = "history_day_$dayLabel") {
+            SmallTitle(text = dayLabel)
+        }
+        items(
+            items = dayEntries,
+            key = { "${it.channel}_${it.id}" }
+        ) { entry ->
+            HistoryEntryCard(
+                entry = entry.maskedForDisplay(hideContent),
+                hideContent = hideContent,
+                appLabels = appLabels,
+                onClick = { onClick(entry) }
+            )
         }
     }
 }
@@ -553,9 +593,10 @@ private fun HistoryEmptyCard(
 private fun HistoryEntryCard(
     entry: NotifyHistoryEntry,
     hideContent: Boolean,
+    appLabels: Map<String, String>,
     onClick: () -> Unit
 ) {
-    val appDisplay = entry.appName.ifBlank { entry.packageName.ifBlank { "系统通知" } }
+    val appDisplay = entry.displayAppName(appLabels)
     val timeSource = effectiveTimeMs(entry)
     val timeText = remember(timeSource) { historyTimestamp(timeSource) }
     val isOutgoing = entry.direction == NotifyHistoryStore.DIR_OUTGOING
@@ -647,13 +688,8 @@ private fun HistoryEntryCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val peerDisplay = entry.peerName.ifBlank { entry.peerId.ifBlank { "未标识设备" } }
-                    val pkgPart = if (entry.packageName.isNotBlank() && entry.packageName != appDisplay) {
-                        " · ${entry.packageName}"
-                    } else {
-                        ""
-                    }
                     Text(
-                        text = "${if (isOutgoing) "发往" else "来自"}: $peerDisplay$pkgPart",
+                        text = "${if (isOutgoing) "发往" else "来自"}: $peerDisplay",
                         fontSize = 12.sp,
                         color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                         maxLines = 1,

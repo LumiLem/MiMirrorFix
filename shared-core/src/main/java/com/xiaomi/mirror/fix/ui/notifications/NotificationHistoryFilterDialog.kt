@@ -28,7 +28,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 /**
  * 筛选对话框。
  *
- * 搜索词已经在顶栏常驻输入（[HistorySearchField]），这里只放无法常驻的维度条件：
+ * 搜索词走顶栏的覆盖式搜索页（[HistorySearchOverlay]），这里只放无法常驻的维度条件：
  * 每次改动立即回调，列表在对话框背后同步刷新，不需要「应用」按钮。
  *
  * 用对话框而非底部面板，是因为小米的底部面板不处理输入法遮挡；

@@ -383,6 +383,8 @@ private fun ControlCenterApp(
     var updateDialogState by remember { mutableStateOf<UpdateDialogState?>(null) }
     var latestAvailableUpdate by remember { mutableStateOf<UpdateDialogState.Available?>(null) }
     var historySnapshot by remember { mutableStateOf(NotifyHistorySnapshot()) }
+    // 历史卡片展示应用名而不是包名：记录里的 appName 缺失时用本机应用表兜底。
+    val historyAppLabels = remember(installedApps) { PresetAppCatalog.buildAppLabelMap(installedApps) }
     val backStack: NavBackStack = rememberSaveable(
         saver = listSaver(
             save = { stack -> stack.map { (it as? AppRoute)?.routeKey() ?: "main" } },
@@ -1488,6 +1490,7 @@ private fun ControlCenterApp(
                             },
                             onSilentRefresh = { refreshHistory(silent = true) },
                             blockedIncomingPackages = vaStatus.blockedIncomingPackages.toSet(),
+                            appLabels = historyAppLabels,
                             onToggleBlockIncomingPackage = { pkg, shouldBlock ->
                                 scope.launch {
                                     val current = vaStatus.blockedIncomingPackages.toMutableList()

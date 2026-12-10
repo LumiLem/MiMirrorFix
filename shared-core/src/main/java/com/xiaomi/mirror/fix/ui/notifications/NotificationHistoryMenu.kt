@@ -67,12 +67,14 @@ internal fun BoxScope.HistoryTopBarMenu(
         DropdownEntry(
             items = listOf(
                 DropdownItem(
-                    text = if (snapshot.enabled) "记录通知收发历史（已开启）" else "记录通知收发历史（已关闭）",
+                    text = "记录历史",
+                    summary = if (snapshot.enabled) "已开启" else "已关闭",
                     selected = snapshot.enabled,
                     onClick = actions.onToggleRecording
                 ),
                 DropdownItem(
-                    text = "隐藏标题与正文",
+                    text = "隐私模式",
+                    summary = "隐藏标题与正文",
                     selected = snapshot.hideContent,
                     // 不受采集开关限制：该选项也会影响已有记录在列表中的展示，关闭采集后仍需可调。
                     onClick = actions.onToggleHideContent
