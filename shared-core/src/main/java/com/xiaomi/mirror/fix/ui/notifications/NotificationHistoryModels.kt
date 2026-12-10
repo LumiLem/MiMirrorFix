@@ -1,0 +1,223 @@
+package com.xiaomi.mirror.fix.ui.notifications
+
+import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
+import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
+import com.xiaomi.mirror.fix.ui.components.BadgeTone
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/** 通道筛选：key 直接对应宿主写入历史文件的 channel 字段。 */
+internal enum class HistoryChannelFilter(val label: String, val key: String?) {
+    ALL("全部通道", null),
+    VOICE_ASSIST("超级小爱", NotifyHistoryStore.CHANNEL_VA),
+    NATIVE("原生通知", NotifyHistoryStore.CHANNEL_MILINK)
+}
+
+internal enum class HistoryDirectionFilter(val label: String, val key: String?) {
+    ALL("全部方向", null),
+    OUTGOING("发出", NotifyHistoryStore.DIR_OUTGOING),
+    INCOMING("收到", NotifyHistoryStore.DIR_INCOMING)
+}
+
+internal enum class HistoryStatusFilter(val label: String, val key: String?) {
+    ALL("全部状态", null),
+    FAILED("失败", NotifyHistoryStore.STATUS_FAILED),
+    BLOCKED("拦截", NotifyHistoryStore.STATUS_BLOCKED),
+    SKIPPED("跳过", NotifyHistoryStore.STATUS_SKIPPED),
+    SENT("已发出", NotifyHistoryStore.STATUS_SENT),
+    RECEIVED("已收到", NotifyHistoryStore.STATUS_RECEIVED)
+}
+
+internal enum class HistoryTransportFilter(val label: String, val key: String?) {
+    ALL("全部途径", null),
+    NEARBY("近场", NotifyHistoryStore.TRANSPORT_NEARBY),
+    CLOUD("云端", NotifyHistoryStore.TRANSPORT_CLOUD),
+    REDIRECT("云端转近场", NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL)
+}
+
+/**
+ * 对端设备筛选项。
+ *
+ * @param key 用于匹配记录的 peerId（缺失时退化为 peerName）
+ * @param label 展示给用户的设备名
+ * @param count 该设备当前记录条数，用于让用户判断是否值得筛选
+ */
+internal data class HistoryDeviceOption(
+    val key: String,
+    val label: String,
+    val count: Int
+)
+
+/**
+ * 历史页的全部可调节视图状态。
+ *
+ * 单一数据类承载所有筛选维度，菜单摘要、筛选面板与列表过滤共用同一份状态，
+ * 避免出现「面板显示已筛选、列表却按另一份状态过滤」这类不一致。
+ */
+internal data class HistoryFilterState(
+    val channel: HistoryChannelFilter = HistoryChannelFilter.ALL,
+    val direction: HistoryDirectionFilter = HistoryDirectionFilter.ALL,
+    val status: HistoryStatusFilter = HistoryStatusFilter.ALL,
+    val transport: HistoryTransportFilter = HistoryTransportFilter.ALL,
+    val deviceKey: String? = null,
+    val deviceLabel: String? = null,
+    val query: String = ""
+) {
+    /** 是否有任何维度偏离默认值；用于控制「重置筛选」入口是否出现。 */
+    val hasActiveFilter: Boolean
+        get() = channel != HistoryChannelFilter.ALL ||
+            direction != HistoryDirectionFilter.ALL ||
+            status != HistoryStatusFilter.ALL ||
+            transport != HistoryTransportFilter.ALL ||
+            deviceKey != null ||
+            query.isNotBlank()
+
+    /** 供右上角菜单第二行与空状态提示使用的一句话摘要。 */
+    val summary: String
+        get() {
+            val parts = buildList {
+                if (channel != HistoryChannelFilter.ALL) add(channel.label)
+                if (direction != HistoryDirectionFilter.ALL) add(direction.label)
+                if (status != HistoryStatusFilter.ALL) add(status.label)
+                if (transport != HistoryTransportFilter.ALL) add(transport.label)
+                if (deviceKey != null) add(deviceLabel?.takeIf { it.isNotBlank() } ?: "指定设备")
+                if (query.isNotBlank()) add("搜索「$query」")
+            }
+            return if (parts.isEmpty()) "全部记录" else parts.joinToString(" · ")
+        }
+
+    fun matches(entry: NotifyHistoryEntry): Boolean {
+        if (channel.key != null && entry.channel != channel.key) return false
+        if (direction.key != null && entry.direction != direction.key) return false
+        if (status.key != null && entry.status != status.key) return false
+        if (transport.key != null && entry.transport != transport.key) return false
+        if (deviceKey != null && entry.deviceKey() != deviceKey) return false
+        if (query.isBlank()) return true
+        val needle = query.trim().lowercase()
+        return entry.appName.lowercase().contains(needle) ||
+            entry.packageName.lowercase().contains(needle) ||
+            entry.peerName.lowercase().contains(needle) ||
+            entry.peerId.lowercase().contains(needle) ||
+            entry.title.lowercase().contains(needle) ||
+            entry.content.lowercase().contains(needle) ||
+            entry.reason.lowercase().contains(needle) ||
+            entry.extra.lowercase().contains(needle) ||
+            channelLabelOf(entry).contains(needle) ||
+            statusLabelOf(entry.status).contains(needle) ||
+            transportLabelOf(entry.transport).contains(needle)
+    }
+}
+
+/** 记录归属的设备键；peerId 与 peerName 都缺失时返回空串。 */
+internal fun NotifyHistoryEntry.deviceKey(): String = peerId.ifBlank { peerName }
+
+/** 重复记录被折叠后应以最近一次的时间参与排序与分组。 */
+internal fun effectiveTimeMs(entry: NotifyHistoryEntry): Long =
+    maxOf(entry.timestampMs, entry.lastTimestampMs)
+
+internal fun channelLabelOf(entry: NotifyHistoryEntry): String =
+    if (entry.channel == NotifyHistoryStore.CHANNEL_VA) "超级小爱" else "原生通知"
+
+internal fun directionLabelOf(entry: NotifyHistoryEntry): String =
+    if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "发出" else "收到"
+
+internal fun statusLabelOf(status: String): String = when (status) {
+    NotifyHistoryStore.STATUS_SENT -> "已发出"
+    NotifyHistoryStore.STATUS_RECEIVED -> "已收到"
+    NotifyHistoryStore.STATUS_BLOCKED -> "已拦截"
+    NotifyHistoryStore.STATUS_SKIPPED -> "已跳过"
+    NotifyHistoryStore.STATUS_FAILED -> "失败"
+    else -> status.ifBlank { "记录" }
+}
+
+internal fun statusToneOf(status: String): BadgeTone = when (status) {
+    NotifyHistoryStore.STATUS_SENT, NotifyHistoryStore.STATUS_RECEIVED -> BadgeTone.SUCCESS
+    NotifyHistoryStore.STATUS_BLOCKED, NotifyHistoryStore.STATUS_FAILED -> BadgeTone.WARNING
+    else -> BadgeTone.NEUTRAL
+}
+
+internal fun transportLabelOf(transport: String): String = when (transport) {
+    NotifyHistoryStore.TRANSPORT_CLOUD -> "云端"
+    NotifyHistoryStore.TRANSPORT_NEARBY -> "近场"
+    NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL -> "云端转近场"
+    else -> ""
+}
+
+/** 同时刻内展示用：当天只显示时分秒，跨天补上日期。 */
+internal fun historyTimestamp(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    val now = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val sameDay = now.get(Calendar.YEAR) == target.get(Calendar.YEAR) &&
+        now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
+    val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm:ss"
+    return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(tsMs))
+}
+
+/** 列表分组标题：今天 / 昨天 / 具体日期。 */
+internal fun historyDayLabel(tsMs: Long): String {
+    if (tsMs <= 0L) return "更早"
+    val today = Calendar.getInstance()
+    val target = Calendar.getInstance().apply { timeInMillis = tsMs }
+    val sameYear = today.get(Calendar.YEAR) == target.get(Calendar.YEAR)
+    return when {
+        sameYear && today.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR) -> "今天"
+        sameYear && today.get(Calendar.DAY_OF_YEAR) - target.get(Calendar.DAY_OF_YEAR) == 1 -> "昨天"
+        sameYear -> SimpleDateFormat("M月d日", Locale.getDefault()).format(Date(tsMs))
+        else -> SimpleDateFormat("yyyy年M月d日", Locale.getDefault()).format(Date(tsMs))
+    }
+}
+
+internal fun historyFullTimestamp(tsMs: Long): String {
+    if (tsMs <= 0L) return ""
+    return SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date(tsMs))
+}
+
+/** 导出/分享用纯文本；隐私模式下标题与正文本来就不会被记录，这里只补一行说明。 */
+internal fun buildHistoryExport(entries: List<NotifyHistoryEntry>, hideContent: Boolean): String = buildString {
+    appendLine("MiMirrorFix 通知收发历史导出")
+    appendLine("导出时间: ${historyFullTimestamp(System.currentTimeMillis())}")
+    appendLine("记录条数: ${entries.size}${if (hideContent) "（隐私模式：标题与正文已隐藏）" else ""}")
+    appendLine("----------------------------------------")
+    entries.forEach { entry ->
+        val time = historyFullTimestamp(effectiveTimeMs(entry))
+        appendLine("[$time] ${channelLabelOf(entry)} / ${directionLabelOf(entry)} / ${statusLabelOf(entry.status)}")
+        appendLine("  应用: ${entry.appName.ifBlank { entry.packageName }}")
+        if (entry.packageName.isNotBlank()) appendLine("  包名: ${entry.packageName}")
+        val peer = entry.peerName.ifBlank { entry.peerId }
+        if (peer.isNotBlank()) appendLine("  设备: $peer")
+        if (entry.transport.isNotBlank()) appendLine("  传输: ${transportLabelOf(entry.transport)}")
+        if (entry.title.isNotBlank()) appendLine("  标题: ${entry.title}")
+        if (entry.content.isNotBlank()) appendLine("  正文: ${entry.content}")
+        if (entry.reason.isNotBlank()) appendLine("  说明: ${entry.reason}")
+        if (entry.extra.isNotBlank()) appendLine("  附加: ${entry.extra}")
+        if (entry.repeatCount > 1) {
+            appendLine("  重复: ${entry.repeatCount} 次，最近 ${historyFullTimestamp(entry.lastTimestampMs)}")
+        }
+    }
+}.trimEnd()
+
+/** 单条记录的可复制文本，用于详情面板的「复制详情」。 */
+internal fun buildHistoryDetailText(entry: NotifyHistoryEntry): String = buildString {
+    appendLine("时间: ${historyFullTimestamp(effectiveTimeMs(entry))}")
+    if (entry.repeatCount > 1) {
+        appendLine("首次: ${historyFullTimestamp(entry.timestampMs)}")
+    }
+    appendLine("通道: ${channelLabelOf(entry)}")
+    appendLine("方向: ${directionLabelOf(entry)}")
+    appendLine("状态: ${statusLabelOf(entry.status)}")
+    if (entry.repeatCount > 1) {
+        appendLine("重复: ${entry.repeatCount} 次，最近 ${historyFullTimestamp(entry.lastTimestampMs)}")
+    }
+    if (entry.transport.isNotBlank()) appendLine("传输: ${transportLabelOf(entry.transport)}")
+    if (entry.appName.isNotBlank()) appendLine("应用名: ${entry.appName}")
+    if (entry.packageName.isNotBlank()) appendLine("包名: ${entry.packageName}")
+    if (entry.peerName.isNotBlank()) appendLine("对端设备: ${entry.peerName}")
+    if (entry.peerId.isNotBlank()) appendLine("对端 ID: ${entry.peerId}")
+    if (entry.title.isNotBlank()) appendLine("标题: ${entry.title}")
+    if (entry.content.isNotBlank()) appendLine("正文: ${entry.content}")
+    if (entry.reason.isNotBlank()) appendLine("诊断说明: ${entry.reason}")
+    if (entry.extra.isNotBlank()) append("附加信息: ${entry.extra}")
+}.trim()

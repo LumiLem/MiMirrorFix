@@ -14,6 +14,7 @@ import top.yukonga.miuix.kmp.icon.symbol.PadDevice
 import top.yukonga.miuix.kmp.icon.symbol.Phone
 import top.yukonga.miuix.kmp.icon.symbol.Refresh as SymbolRefresh
 import top.yukonga.miuix.kmp.icon.symbol.Search
+import top.yukonga.miuix.kmp.icon.symbol.Tune
 import top.yukonga.miuix.kmp.icon.symbol.Waiting
 import top.yukonga.miuix.kmp.icon.symbol.XiaomiOneFingerLink
 import top.yukonga.miuix.kmp.symbol.SymbolWeights
@@ -45,4 +46,5 @@ object AppSymbols {
     val ChevronBackward: ImageVector get() = vectorOf(MiuixIcons.Symbol.ChevronBackward)
     val Refresh: ImageVector get() = vectorOf(MiuixIcons.Symbol.SymbolRefresh)
     val History: ImageVector get() = vectorOf(MiuixIcons.Symbol.Waiting)
+    val Tune: ImageVector get() = vectorOf(MiuixIcons.Symbol.Tune)
 }

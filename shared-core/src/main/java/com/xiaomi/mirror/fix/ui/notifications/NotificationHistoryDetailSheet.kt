@@ -1,0 +1,192 @@
+package com.xiaomi.mirror.fix.ui.notifications
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
+import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
+import com.xiaomi.mirror.fix.ui.components.BadgeTone
+import com.xiaomi.mirror.fix.ui.components.StatusBadge
+import com.xiaomi.mirror.fix.ui.layout.AdaptiveSheetOrDialog
+import top.yukonga.miuix.kmp.basic.ButtonDefaults
+import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.theme.MiuixTheme
+
+/**
+ * 单条记录的详情面板。
+ *
+ * 用「字段名 + 字段值」的信息行替代原先整段等宽文本：字段可以逐行长按选中复制，
+ * 也能在窄屏底部面板里滚动查看，不必在一个固定高度的小窗里翻找。
+ *
+ * @param entry 选中的记录，为 null 时面板关闭；关闭动画期间沿用上一次内容避免闪空
+ * @param isPackageBlocked 该应用是否已在本机拒收名单中，决定按钮文案
+ * @param onToggleBlock 传 null 表示当前记录不支持本机拒收（仅超级小爱收到的通知可操作）
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun HistoryDetailSheet(
+    entry: NotifyHistoryEntry?,
+    isPackageBlocked: Boolean,
+    onDismiss: () -> Unit,
+    onCopy: (String) -> Unit,
+    onToggleBlock: ((Boolean) -> Unit)? = null
+) {
+    var lastEntry by remember { mutableStateOf(entry) }
+    if (entry != null) lastEntry = entry
+    val display = lastEntry ?: return
+
+    val canBlock = display.channel == NotifyHistoryStore.CHANNEL_VA &&
+        display.direction == NotifyHistoryStore.DIR_INCOMING &&
+        display.packageName.isNotBlank() &&
+        onToggleBlock != null
+
+    AdaptiveSheetOrDialog(
+        show = entry != null,
+        onDismissRequest = onDismiss,
+        title = display.appName.ifBlank { display.packageName.ifBlank { "记录详情" } },
+        summary = historyFullTimestamp(effectiveTimeMs(display))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 24.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                val isOutgoing = display.direction == NotifyHistoryStore.DIR_OUTGOING
+                StatusBadge(
+                    text = if (isOutgoing) "发出 ↑" else "收到 ↓",
+                    tone = if (isOutgoing) BadgeTone.PRIMARY else BadgeTone.SUCCESS
+                )
+                StatusBadge(text = channelLabelOf(display), tone = BadgeTone.NEUTRAL)
+                StatusBadge(text = statusLabelOf(display.status), tone = statusToneOf(display.status))
+                val transport = transportLabelOf(display.transport)
+                if (transport.isNotEmpty()) {
+                    StatusBadge(text = transport, tone = BadgeTone.NEUTRAL)
+                }
+                if (display.repeatCount > 1) {
+                    StatusBadge(text = "×${display.repeatCount}", tone = BadgeTone.NEUTRAL)
+                }
+            }
+
+            SelectionContainer {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    detailRows(display).forEach { (label, value, color) ->
+                        HistoryInfoLine(label = label, value = value, valueColor = color)
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                TextButton(
+                    text = "复制详情",
+                    onClick = { onCopy(buildHistoryDetailText(display)) },
+                    modifier = Modifier.weight(1f)
+                )
+                if (canBlock) {
+                    TextButton(
+                        text = if (isPackageBlocked) "移出本机拒收" else "加入本机拒收",
+                        onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
+                        colors = ButtonDefaults.textButtonColorsPrimary(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** 「字段名 + 字段值」的信息行，值可长按选中复制。 */
+@Composable
+private fun HistoryInfoLine(
+    label: String,
+    value: String,
+    valueColor: Color = MiuixTheme.colorScheme.onSurface
+) {
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+        )
+        Text(
+            text = value,
+            fontSize = 14.sp,
+            color = valueColor
+        )
+    }
+}
+
+/**
+ * 详情面板要展示的字段（跳过空值）。
+ *
+ * 失败记录的诊断说明用错误色，方便在长字段列表里一眼定位原因。
+ */
+@Composable
+private fun detailRows(entry: NotifyHistoryEntry): List<Triple<String, String, Color>> {
+    val errorColor = MiuixTheme.colorScheme.error
+    val normalColor = MiuixTheme.colorScheme.onSurface
+    return buildList {
+        add(Triple("时间", historyFullTimestamp(effectiveTimeMs(entry)), normalColor))
+        if (entry.repeatCount > 1) {
+            add(
+                Triple(
+                    "重复",
+                    "×${entry.repeatCount}，最近 ${historyFullTimestamp(entry.lastTimestampMs)}，" +
+                        "首次 ${historyFullTimestamp(entry.timestampMs)}",
+                    normalColor
+                )
+            )
+        }
+        if (entry.appName.isNotBlank()) add(Triple("应用名", entry.appName, normalColor))
+        if (entry.packageName.isNotBlank()) add(Triple("包名", entry.packageName, normalColor))
+        if (entry.peerName.isNotBlank()) add(Triple("对端设备", entry.peerName, normalColor))
+        if (entry.peerId.isNotBlank()) add(Triple("对端 ID", entry.peerId, normalColor))
+        val transport = transportLabelOf(entry.transport)
+        if (transport.isNotEmpty()) add(Triple("传输途径", transport, normalColor))
+        if (entry.title.isNotBlank()) add(Triple("标题", entry.title, normalColor))
+        if (entry.content.isNotBlank()) add(Triple("正文", entry.content, normalColor))
+        if (entry.title.isBlank() && entry.content.isBlank()) {
+            add(Triple("正文", "未记录（已开启隐私模式，或该通知本身不携带文本）", normalColor))
+        }
+        if (entry.reason.isNotBlank()) {
+            add(Triple("诊断说明", entry.reason, if (entry.status == NotifyHistoryStore.STATUS_FAILED) errorColor else normalColor))
+        }
+        if (entry.extra.isNotBlank()) add(Triple("附加信息", entry.extra, normalColor))
+    }
+}
