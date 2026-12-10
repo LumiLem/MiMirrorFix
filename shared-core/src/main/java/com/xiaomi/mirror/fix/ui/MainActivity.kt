@@ -1487,14 +1487,20 @@ private fun ControlCenterApp(
                                 }
                             },
                             onSilentRefresh = { refreshHistory(silent = true) },
-                            onBlockIncomingPackage = { pkg ->
+                            blockedIncomingPackages = vaStatus.blockedIncomingPackages.toSet(),
+                            onToggleBlockIncomingPackage = { pkg, shouldBlock ->
                                 scope.launch {
                                     val current = vaStatus.blockedIncomingPackages.toMutableList()
-                                    if (pkg !in current) current.add(pkg)
+                                    if (shouldBlock) {
+                                        if (pkg !in current) current.add(pkg)
+                                    } else {
+                                        current.removeAll { it == pkg }
+                                    }
                                     val payload = JSONObject().put("packages", org.json.JSONArray(current))
                                     val res = client.callVoiceAssist("set_incoming_blocked_packages", payload)
+                                    val actionLabel = if (shouldBlock) "加入本机拒收" else "移出本机拒收"
                                     showStatus(
-                                        if (res.ok) "已将 $pkg 加入本机拒收" else "加入拒收失败: ${res.error}",
+                                        if (res.ok) "已将 $pkg $actionLabel" else "${actionLabel}失败: ${res.error}",
                                         longDuration = !res.ok
                                     )
                                     if (res.ok) {

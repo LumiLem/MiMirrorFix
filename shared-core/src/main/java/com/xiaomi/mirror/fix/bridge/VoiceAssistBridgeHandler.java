@@ -520,7 +520,9 @@ public final class VoiceAssistBridgeHandler {
 
             String pkg = notifJson.optString("packageName", "").trim();
             if (!pkg.isEmpty()) {
-                sForwardedPkgs.add(pkg);
+                synchronized (sForwardedPkgs) {
+                    sForwardedPkgs.add(pkg);
+                }
                 clearPendingOutgoing(pkg);
             }
             String appName = notifJson.optString("mmfAppName", "").trim();
@@ -742,21 +744,49 @@ public final class VoiceAssistBridgeHandler {
     private static Throwable extractContinuationFailure(Object result) {
         if (result == null) return null;
         if (result instanceof Throwable) return (Throwable) result;
+
+        Object current = result;
         try {
-            if (!"kotlin.Result".equals(result.getClass().getName())) return null;
+            // Continuation.resumeWith 传入装箱后的 kotlin.Result，需先拆箱再判 Result$Failure；
+            // sendMessage-yxL6bBk 同步返回失败时则直接是未装箱的 kotlin.Result$Failure。
+            if ("kotlin.Result".equals(current.getClass().getName())) {
+                Object unboxed = null;
+                boolean resolved = false;
+                try {
+                    Method unbox = current.getClass().getMethod("unbox-impl");
+                    unboxed = unbox.invoke(current);
+                    resolved = true;
+                } catch (Throwable ignored) {
+                }
+                if (!resolved) {
+                    try {
+                        Field valueField = current.getClass().getDeclaredField("value");
+                        valueField.setAccessible(true);
+                        unboxed = valueField.get(current);
+                        resolved = true;
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!resolved || unboxed == null) return null;
+                current = unboxed;
+                if (current instanceof Throwable) return (Throwable) current;
+            }
+
+            if ("kotlin.Result$Failure".equals(current.getClass().getName())) {
+                try {
+                    Field exField = current.getClass().getDeclaredField("exception");
+                    exField.setAccessible(true);
+                    Object ex = exField.get(current);
+                    if (ex instanceof Throwable) {
+                        return (Throwable) ex;
+                    }
+                } catch (Throwable ignored) {
+                }
+                return new IllegalStateException(current.toString());
+            }
         } catch (Throwable ignored) {
-            return null;
         }
-        try {
-            Class<?> kt = Class.forName("kotlin.ResultKt", false, result.getClass().getClassLoader());
-            Method m = kt.getMethod("throwOnFailure", Object.class);
-            m.invoke(null, result);
-            return null;
-        } catch (InvocationTargetException ite) {
-            return ite.getCause() != null ? ite.getCause() : ite;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return null;
     }
 
     public static void recordIncomingPosted(String tag, Notification notification, String renderMode) {

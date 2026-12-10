@@ -3,6 +3,9 @@ package com.xiaomi.mirror.fix.ui.notifications
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -93,6 +96,13 @@ private enum class HistoryStatusFilter(val label: String, val status: String?) {
     RECEIVED("已收到", NotifyHistoryStore.STATUS_RECEIVED)
 }
 
+private enum class HistoryTransportFilter(val label: String, val key: String?) {
+    ALL("全部途径", null),
+    NEARBY("近场", NotifyHistoryStore.TRANSPORT_NEARBY),
+    CLOUD("云端", NotifyHistoryStore.TRANSPORT_CLOUD),
+    REDIRECT("云端转近场", NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL)
+}
+
 private data class HistoryDeviceOption(
     val key: String,
     val label: String,
@@ -110,7 +120,8 @@ fun NotificationHistoryScreen(
     onClear: (channel: String?) -> Unit,
     onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
     onSilentRefresh: () -> Unit = {},
-    onBlockIncomingPackage: ((String) -> Unit)? = null
+    blockedIncomingPackages: Set<String> = emptySet(),
+    onToggleBlockIncomingPackage: ((String, Boolean) -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -119,11 +130,38 @@ fun NotificationHistoryScreen(
     var channelFilter by remember { mutableStateOf(HistoryChannelFilter.ALL) }
     var directionFilter by remember { mutableStateOf(HistoryDirectionFilter.ALL) }
     var statusFilter by remember { mutableStateOf(HistoryStatusFilter.ALL) }
+    var transportFilter by remember { mutableStateOf(HistoryTransportFilter.ALL) }
     var deviceFilter by remember { mutableStateOf<String?>(null) }
     var searchQuery by remember { mutableStateOf("") }
     var settingsExpanded by remember { mutableStateOf(false) }
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
     var showClearConfirm by remember { mutableStateOf(false) }
+    var pendingSavePayload by remember { mutableStateOf<String?>(null) }
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        val payload = pendingSavePayload
+        pendingSavePayload = null
+        if (uri != null && payload != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { os ->
+                            os.write(payload.toByteArray(Charsets.UTF_8))
+                            os.flush()
+                        } ?: error("无法打开输出流")
+                    }.isSuccess
+                }
+                localSnackbar.newestSnackbarData()?.dismiss()
+                localSnackbar.showSnackbar(
+                    message = if (ok) "已保存历史记录到所选文件" else "保存失败：无法写入所选位置",
+                    withDismissAction = true,
+                    duration = SnackbarDuration.Custom(3000L)
+                )
+            }
+        }
+    }
 
     // 页面可见期间低频静默刷新，测试通知或对端消息到达后无需手动点刷新。
     LaunchedEffect(Unit) {
@@ -145,8 +183,12 @@ fun NotificationHistoryScreen(
         counts.map { (key, value) -> HistoryDeviceOption(key, value.first, value.second) }
     }
 
+    val hasTransportData = remember(snapshot.entries) {
+        snapshot.entries.any { it.transport.isNotBlank() }
+    }
+
     val filteredEntries = remember(
-        snapshot.entries, channelFilter, directionFilter, statusFilter, deviceFilter, searchQuery
+        snapshot.entries, channelFilter, directionFilter, statusFilter, transportFilter, deviceFilter, searchQuery
     ) {
         val q = searchQuery.trim().lowercase()
         snapshot.entries.filter { item ->
@@ -157,6 +199,7 @@ fun NotificationHistoryScreen(
                 HistoryDirectionFilter.INCOMING -> item.direction == NotifyHistoryStore.DIR_INCOMING
             }
             val matchStatus = statusFilter.status == null || item.status == statusFilter.status
+            val matchTransport = transportFilter.key == null || item.transport == transportFilter.key
             val matchDevice = deviceFilter == null ||
                 item.peerId.ifBlank { item.peerName } == deviceFilter
             val matchQuery = q.isEmpty() ||
@@ -169,14 +212,14 @@ fun NotificationHistoryScreen(
                 item.reason.lowercase().contains(q) ||
                 item.extra.lowercase().contains(q) ||
                 channelLabelOf(item).contains(q)
-            matchChannel && matchDirection && matchStatus && matchDevice && matchQuery
+            matchChannel && matchDirection && matchStatus && matchTransport && matchDevice && matchQuery
         }
     }
 
     val groupedEntries = remember(filteredEntries) {
         val groups = LinkedHashMap<String, MutableList<NotifyHistoryEntry>>()
         filteredEntries.forEach { entry ->
-            val label = formatDayLabel(entry.timestampMs)
+            val label = formatDayLabel(effectiveTimeMs(entry))
             groups.getOrPut(label) { mutableListOf() }.add(entry)
         }
         groups.toList()
@@ -200,12 +243,13 @@ fun NotificationHistoryScreen(
         dialogs = {
             HistoryDetailDialog(
                 entry = inspectedEntry,
+                isPackageBlocked = inspectedEntry?.packageName?.let { it in blockedIncomingPackages } ?: false,
                 onDismiss = { inspectedEntry = null },
-                onBlock = onBlockIncomingPackage?.let { handler ->
-                    {
+                onToggleBlock = onToggleBlockIncomingPackage?.let { handler ->
+                    { shouldBlock ->
                         val pkg = inspectedEntry?.packageName.orEmpty()
                         if (pkg.isNotBlank()) {
-                            handler(pkg)
+                            handler(pkg, shouldBlock)
                         }
                         inspectedEntry = null
                     }
@@ -363,6 +407,20 @@ fun NotificationHistoryScreen(
                             )
                         }
                     }
+                    if (hasTransportData) {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            HistoryTransportFilter.entries.forEach { tr ->
+                                FilterPillChip(
+                                    text = tr.label,
+                                    selected = transportFilter == tr,
+                                    onClick = { transportFilter = tr }
+                                )
+                            }
+                        }
+                    }
                     if (availableDevices.size > 1) {
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -392,15 +450,35 @@ fun NotificationHistoryScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    if (searchQuery.isNotEmpty()) {
+                    val hasAnyFilter = channelFilter != HistoryChannelFilter.ALL ||
+                        directionFilter != HistoryDirectionFilter.ALL ||
+                        statusFilter != HistoryStatusFilter.ALL ||
+                        transportFilter != HistoryTransportFilter.ALL ||
+                        deviceFilter != null ||
+                        searchQuery.isNotEmpty()
+                    if (hasAnyFilter) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
+                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End)
                         ) {
+                            if (searchQuery.isNotEmpty()) {
+                                FilterPillChip(
+                                    text = "清除搜索词",
+                                    selected = false,
+                                    onClick = { searchQuery = "" }
+                                )
+                            }
                             FilterPillChip(
-                                text = "清除搜索词",
+                                text = "重置筛选",
                                 selected = false,
-                                onClick = { searchQuery = "" }
+                                onClick = {
+                                    channelFilter = HistoryChannelFilter.ALL
+                                    directionFilter = HistoryDirectionFilter.ALL
+                                    statusFilter = HistoryStatusFilter.ALL
+                                    transportFilter = HistoryTransportFilter.ALL
+                                    deviceFilter = null
+                                    searchQuery = ""
+                                }
                             )
                         }
                     }
@@ -419,64 +497,115 @@ fun NotificationHistoryScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp)
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(enabled = filteredEntries.isNotEmpty()) {
-                            if (filteredEntries.isNotEmpty()) {
-                                val payload = buildExportText(filteredEntries, snapshot.hideContent)
-                                scope.launch {
-                                    val path = withContext(Dispatchers.IO) {
-                                        saveHistoryToFile(context, payload)
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "导出当前筛选结果 (${filteredEntries.size} 条)",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (filteredEntries.isEmpty()) {
+                                    MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                } else {
+                                    MiuixTheme.colorScheme.onSurface
+                                }
+                            )
+                            Text(
+                                text = "支持系统分享、复制或另存为文件${if (snapshot.hideContent) "（已按隐私模式脱敏）" else ""}",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                            )
+                        }
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilterPillChip(
+                            text = "复制全部",
+                            selected = filteredEntries.isNotEmpty(),
+                            onClick = {
+                                if (filteredEntries.isNotEmpty()) {
+                                    val payload = buildExportText(filteredEntries, snapshot.hideContent)
+                                    val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    cm?.setPrimaryClip(ClipData.newPlainText("MiMirrorFix 收发历史", payload))
+                                    scope.launch {
+                                        localSnackbar.newestSnackbarData()?.dismiss()
+                                        localSnackbar.showSnackbar(
+                                            message = "已复制 ${filteredEntries.size} 条记录到剪贴板",
+                                            withDismissAction = true,
+                                            duration = SnackbarDuration.Custom(2500L)
+                                        )
                                     }
-                                    localSnackbar.newestSnackbarData()?.dismiss()
-                                    localSnackbar.showSnackbar(
-                                        message = if (path != null) {
-                                            "已导出 ${filteredEntries.size} 条记录到 $path"
-                                        } else {
-                                            "导出失败：无法写入文件"
-                                        },
-                                        withDismissAction = true,
-                                        duration = SnackbarDuration.Custom(4000L)
-                                    )
                                 }
                             }
-                        }
-                        .padding(horizontal = 16.dp, vertical = 14.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        Text(
-                            text = "导出当前筛选结果",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = if (filteredEntries.isEmpty()) {
-                                MiuixTheme.colorScheme.onSurfaceVariantSummary
-                            } else {
-                                MiuixTheme.colorScheme.onSurface
+                        )
+                        FilterPillChip(
+                            text = "系统分享",
+                            selected = false,
+                            onClick = {
+                                if (filteredEntries.isNotEmpty()) {
+                                    val raw = buildExportText(filteredEntries, snapshot.hideContent)
+                                    val shareText = if (raw.length > 150_000) {
+                                        raw.take(150_000) + "\n\n...（内容过长已截断，完整日志请使用「另存为」）"
+                                    } else {
+                                        raw
+                                    }
+                                    runCatching {
+                                        val send = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_SUBJECT, "MiMirrorFix 通知收发历史")
+                                            putExtra(Intent.EXTRA_TEXT, shareText)
+                                        }
+                                        context.startActivity(Intent.createChooser(send, "分享收发历史"))
+                                    }
+                                }
                             }
                         )
-                        Text(
-                            text = "保存为文本文件，便于反馈问题或离线排查${if (snapshot.hideContent) "（已按隐私模式脱敏）" else ""}",
-                            fontSize = 12.sp,
-                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        FilterPillChip(
+                            text = "另存为文件",
+                            selected = false,
+                            onClick = {
+                                if (filteredEntries.isNotEmpty()) {
+                                    val payload = buildExportText(filteredEntries, snapshot.hideContent)
+                                    pendingSavePayload = payload
+                                    val name = "notify-history-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
+                                    runCatching {
+                                        saveDocumentLauncher.launch(name)
+                                    }.onFailure {
+                                        pendingSavePayload = null
+                                        scope.launch {
+                                            val path = withContext(Dispatchers.IO) {
+                                                saveHistoryToFile(context, payload)
+                                            }
+                                            localSnackbar.newestSnackbarData()?.dismiss()
+                                            localSnackbar.showSnackbar(
+                                                message = if (path != null) {
+                                                    "已保存到 $path"
+                                                } else {
+                                                    "导出失败：无法写入文件"
+                                                },
+                                                withDismissAction = true,
+                                                duration = SnackbarDuration.Custom(4000L)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
                         )
                     }
-                    Text(
-                        text = "${filteredEntries.size} 条",
-                        fontSize = 12.sp,
-                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
-                    )
-                    Icon(
-                        imageVector = AppSymbols.ChevronForward,
-                        contentDescription = null,
-                        tint = MiuixTheme.colorScheme.onSurfaceVariantActions,
-                        modifier = Modifier.size(16.dp)
-                    )
                 }
             }
         }
@@ -669,11 +798,7 @@ private fun HistoryEntryCard(
     onClick: () -> Unit
 ) {
     val appDisplay = entry.appName.ifBlank { entry.packageName.ifBlank { "系统通知" } }
-    val timeSource = if (entry.repeatCount > 1 && entry.lastTimestampMs > 0L) {
-        entry.lastTimestampMs
-    } else {
-        entry.timestampMs
-    }
+    val timeSource = effectiveTimeMs(entry)
     val timeText = remember(timeSource) { formatHistoryTimestamp(timeSource) }
     val isOutgoing = entry.direction == NotifyHistoryStore.DIR_OUTGOING
 
@@ -814,19 +939,20 @@ private fun HistoryEntryCard(
 @Composable
 private fun HistoryDetailDialog(
     entry: NotifyHistoryEntry?,
+    isPackageBlocked: Boolean,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
-    onBlock: (() -> Unit)? = null
+    onToggleBlock: ((Boolean) -> Unit)? = null
 ) {
     val canBlock = entry != null &&
         entry.channel == NotifyHistoryStore.CHANNEL_VA &&
         entry.direction == NotifyHistoryStore.DIR_INCOMING &&
         entry.packageName.isNotBlank() &&
-        onBlock != null
+        onToggleBlock != null
     AdaptiveGlassDialog(
         show = entry != null,
         title = entry?.appName?.ifBlank { entry.packageName.ifBlank { "记录详情" } } ?: "记录详情",
-        summary = entry?.let { formatFullTimestamp(it.timestampMs) },
+        summary = entry?.let { formatFullTimestamp(effectiveTimeMs(it)) },
         maxWidth = 480.dp,
         onDismissRequest = onDismiss
     ) {
@@ -860,10 +986,13 @@ private fun HistoryDetailDialog(
                     }
                     if (canBlock) {
                         GlassDialogButton(
-                            onClick = { onBlock?.invoke() },
+                            onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
                             modifier = Modifier.weight(1f)
                         ) {
-                            Text("加入本机拒收", style = MiuixTheme.textStyles.button)
+                            Text(
+                                if (isPackageBlocked) "移出本机拒收" else "加入本机拒收",
+                                style = MiuixTheme.textStyles.button
+                            )
                         }
                     } else {
                         GlassDialogButton(
@@ -889,6 +1018,9 @@ private fun HistoryDetailDialog(
     }
 }
 
+private fun effectiveTimeMs(entry: NotifyHistoryEntry): Long =
+    maxOf(entry.timestampMs, entry.lastTimestampMs)
+
 private fun channelLabelOf(entry: NotifyHistoryEntry): String =
     if (entry.channel == NotifyHistoryStore.CHANNEL_VA) "超级小爱" else "原生通知"
 
@@ -899,7 +1031,7 @@ private fun buildExportText(entries: List<NotifyHistoryEntry>, hideContent: Bool
     appendLine("----------------------------------------")
     entries.forEach { entry ->
         val direction = if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "发出" else "收到"
-        appendLine("[${formatFullTimestamp(entry.timestampMs)}] ${channelLabelOf(entry)} / $direction / ${entry.status}")
+        appendLine("[${formatFullTimestamp(effectiveTimeMs(entry))}] ${channelLabelOf(entry)} / $direction / ${entry.status}")
         appendLine("  应用: ${entry.appName.ifBlank { entry.packageName }}")
         if (entry.packageName.isNotBlank()) appendLine("  包名: ${entry.packageName}")
         val peer = entry.peerName.ifBlank { entry.peerId }

@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Iterator;
+import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -59,6 +60,8 @@ public final class NotifyHistoryStore {
     private final int maxEntries;
     private final Object lock = new Object();
     private final Deque<JSONObject> entries = new ArrayDeque<>();
+    /** 仅在内存保存的去重指纹，避免开启隐藏正文时既不能明文落盘又无法准确去重。 */
+    private final WeakHashMap<JSONObject, String> matchSignatures = new WeakHashMap<>();
     private final AtomicLong seq = new AtomicLong(1L);
 
     private volatile boolean loaded = false;
@@ -150,34 +153,53 @@ public final class NotifyHistoryStore {
         // 去重比对使用未脱敏的原始文本，避免隐私模式下不同正文被误判为同一条。
         String matchTitle = truncate(safeTrim(title), MAX_TITLE_CHARS);
         String matchContent = truncate(safeTrim(content), MAX_CONTENT_CHARS);
+        String matchSig = safeChannel + "\u0001" + safeDir + "\u0001" + safePkg + "\u0001"
+                + safePeerId + "\u0001" + safeStatus + "\u0001"
+                + (STATUS_SKIPPED.equals(safeStatus) ? "" : safeReason) + "\u0001"
+                + matchTitle + "\u0001"
+                + (STATUS_SKIPPED.equals(safeStatus) ? "" : matchContent);
 
         synchronized (lock) {
             if (!enabled) return;
             int checked = 0;
+            JSONObject matchedPrev = null;
             for (JSONObject prev : entries) {
                 if (checked++ >= DEDUP_SCAN_LIMIT) break;
-                long prevTs = prev.optLong("timestampMs", 0L);
+                long prevTs = Math.max(prev.optLong("timestampMs", 0L), prev.optLong("lastTimestampMs", 0L));
                 long age = now - prevTs;
                 if (age > SKIP_DEDUP_WINDOW_MS) break;
                 boolean prevSkipped = STATUS_SKIPPED.equals(prev.optString("status", ""));
                 long window = prevSkipped ? SKIP_DEDUP_WINDOW_MS : DEDUP_WINDOW_MS;
                 if (age > window) continue;
-                if (safeChannel.equals(prev.optString("channel", ""))
-                        && safeDir.equals(prev.optString("direction", ""))
-                        && safePkg.equals(prev.optString("packageName", ""))
-                        && safePeerId.equals(prev.optString("peerId", ""))
-                        && safeStatus.equals(prev.optString("status", ""))
-                        && matchTitle.equals(prev.optString("title", ""))
-                        && (prevSkipped || (safeReason.equals(prev.optString("reason", ""))
-                        && matchContent.equals(prev.optString("content", ""))))) {
-                    try {
-                        prev.put("repeatCount", Math.min(MAX_REPEAT_COUNT, prev.optInt("repeatCount", 1) + 1));
-                        prev.put("lastTimestampMs", now);
-                    } catch (Throwable ignored) {
-                    }
-                    scheduleFlushLocked();
-                    return;
+                String prevSig = matchSignatures.get(prev);
+                boolean matched = prevSig != null
+                        ? matchSig.equals(prevSig)
+                        : (!hideContent
+                                && safeChannel.equals(prev.optString("channel", ""))
+                                && safeDir.equals(prev.optString("direction", ""))
+                                && safePkg.equals(prev.optString("packageName", ""))
+                                && safePeerId.equals(prev.optString("peerId", ""))
+                                && safeStatus.equals(prev.optString("status", ""))
+                                && matchTitle.equals(prev.optString("title", ""))
+                                && (prevSkipped || (safeReason.equals(prev.optString("reason", ""))
+                                && matchContent.equals(prev.optString("content", "")))));
+                if (matched) {
+                    matchedPrev = prev;
+                    break;
                 }
+            }
+            if (matchedPrev != null) {
+                try {
+                    matchedPrev.put("repeatCount",
+                            Math.min(MAX_REPEAT_COUNT, matchedPrev.optInt("repeatCount", 1) + 1));
+                    matchedPrev.put("lastTimestampMs", now);
+                    entries.remove(matchedPrev);
+                    entries.addFirst(matchedPrev);
+                    matchSignatures.put(matchedPrev, matchSig);
+                } catch (Throwable ignored) {
+                }
+                scheduleFlushLocked();
+                return;
             }
 
             try {
@@ -201,8 +223,10 @@ public final class NotifyHistoryStore {
                     item.put("extra", safeExtra);
                 }
                 entries.addFirst(item);
+                matchSignatures.put(item, matchSig);
                 while (entries.size() > maxEntries) {
-                    entries.removeLast();
+                    JSONObject removed = entries.removeLast();
+                    matchSignatures.remove(removed);
                 }
                 scheduleFlushLocked();
             } catch (Throwable ignored) {
@@ -229,6 +253,7 @@ public final class NotifyHistoryStore {
         ensureLoaded(context);
         synchronized (lock) {
             entries.clear();
+            matchSignatures.clear();
             if (ioHandler != null) {
                 ioHandler.removeCallbacks(flushTask);
             }

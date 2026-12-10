@@ -865,7 +865,7 @@ class BridgeClient(private val context: Context) {
                 loading = false,
                 enabled = enabled,
                 hideContent = hideContent,
-                entries = entries.sortedByDescending { it.timestampMs },
+                entries = entries.sortedByDescending { maxOf(it.timestampMs, it.lastTimestampMs) },
                 vaAlive = vaRes.ok,
                 vaError = if (vaRes.ok) null else vaRes.error,
                 milinkAlive = milinkRes.ok,
