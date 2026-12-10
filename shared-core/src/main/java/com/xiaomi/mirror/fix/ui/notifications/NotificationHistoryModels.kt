@@ -113,6 +113,15 @@ internal data class HistoryFilterState(
 /** 记录归属的设备键；peerId 与 peerName 都缺失时返回空串。 */
 internal fun NotifyHistoryEntry.deviceKey(): String = peerId.ifBlank { peerName }
 
+/**
+ * 隐私模式（「隐藏标题与正文」）的展示脱敏：只抹掉用于展示/导出/检索的副本，不动存储里的原记录。
+ *
+ * 之所以在展示层做而不是在开关切换时清库：清库是单向的，误触一次就把历史正文永久删掉，
+ * 关掉开关后也只剩空洞行；展示层脱敏则开关来回切换都能恢复。
+ */
+internal fun NotifyHistoryEntry.maskedForDisplay(hideContent: Boolean): NotifyHistoryEntry =
+    if (hideContent) copy(title = "", content = "") else this
+
 /** 重复记录被折叠后应以最近一次的时间参与排序与分组。 */
 internal fun effectiveTimeMs(entry: NotifyHistoryEntry): Long =
     maxOf(entry.timestampMs, entry.lastTimestampMs)
@@ -204,13 +213,18 @@ internal fun historyFullTimestamp(tsMs: Long): String {
     return SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.getDefault()).format(Date(tsMs))
 }
 
-/** 导出/分享用纯文本；隐私模式下标题与正文本来就不会被记录，这里只补一行说明。 */
+/**
+ * 导出/分享用纯文本。
+ *
+ * 隐私模式打开时这里逐条脱敏，而不是依赖「记录时本来就没写正文」：
+ * 已有记录是带着正文存下来的，不做展示层脱敏就会从导出文件里泄露出去。
+ */
 internal fun buildHistoryExport(entries: List<NotifyHistoryEntry>, hideContent: Boolean): String = buildString {
     appendLine("MiMirrorFix 通知收发历史导出")
     appendLine("导出时间: ${historyFullTimestamp(System.currentTimeMillis())}")
     appendLine("记录条数: ${entries.size}${if (hideContent) "（隐私模式：标题与正文已隐藏）" else ""}")
     appendLine("----------------------------------------")
-    entries.forEach { entry ->
+    entries.map { it.maskedForDisplay(hideContent) }.forEach { entry ->
         val time = historyFullTimestamp(effectiveTimeMs(entry))
         appendLine("[$time] ${channelLabelOf(entry)} / ${directionLabelOf(entry)} / ${statusLabelOf(entry.status)}")
         appendLine("  应用: ${entry.appName.ifBlank { entry.packageName }}")

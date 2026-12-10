@@ -151,8 +151,10 @@ fun NotificationHistoryScreen(
         snapshot.entries.any { it.transport.isNotBlank() }
     }
 
-    val filteredEntries = remember(snapshot.entries, filter) {
-        snapshot.entries.filter { filter.matches(it) }
+    val filteredEntries = remember(snapshot.entries, filter, snapshot.hideContent) {
+        // 隐私模式下按脱敏后的文本匹配，避免搜索命中被隐藏的正文（否则等于把正文内容当检索预言机）。
+        snapshot.entries
+            .filter { filter.matches(it.maskedForDisplay(snapshot.hideContent)) }
     }
 
     val groupedEntries = remember(filteredEntries) {
@@ -281,6 +283,7 @@ fun NotificationHistoryScreen(
         dialogs = {
             HistoryDetailSheet(
                 entry = inspectedEntry,
+                hideContent = snapshot.hideContent,
                 isPackageBlocked = inspectedEntry?.packageName?.let { it in blockedIncomingPackages } ?: false,
                 onDismiss = { inspectedEntry = null },
                 onCopy = { payload ->
@@ -407,7 +410,7 @@ fun NotificationHistoryScreen(
                     key = { "${it.channel}_${it.id}" }
                 ) { entry ->
                     HistoryEntryCard(
-                        entry = entry,
+                        entry = entry.maskedForDisplay(snapshot.hideContent),
                         hideContent = snapshot.hideContent,
                         onClick = { inspectedEntry = entry }
                     )

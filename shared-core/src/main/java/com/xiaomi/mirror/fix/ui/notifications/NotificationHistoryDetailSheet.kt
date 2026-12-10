@@ -38,6 +38,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
  * 也能在窄屏底部面板里滚动查看，不必在一个固定高度的小窗里翻找。
  *
  * @param entry 选中的记录，为 null 时面板关闭；关闭动画期间沿用上一次内容避免闪空
+ * @param hideContent 隐私模式是否开启；开启时标题与正文在展示与复制时脱敏
  * @param isPackageBlocked 该应用是否已在本机拒收名单中，决定按钮文案
  * @param onToggleBlock 传 null 表示当前记录不支持本机拒收（仅超级小爱收到的通知可操作）
  */
@@ -45,6 +46,7 @@ import top.yukonga.miuix.kmp.theme.MiuixTheme
 @Composable
 internal fun HistoryDetailSheet(
     entry: NotifyHistoryEntry?,
+    hideContent: Boolean,
     isPackageBlocked: Boolean,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
@@ -52,7 +54,9 @@ internal fun HistoryDetailSheet(
 ) {
     var lastEntry by remember { mutableStateOf(entry) }
     if (entry != null) lastEntry = entry
-    val display = lastEntry ?: return
+    // 存储里保留着完整正文，隐私模式只在这里脱敏：面板、字段行与「复制详情」统一用同一份数据，
+    // 否则会出现列表已隐藏、点进详情又看得到的分裂。
+    val display = (lastEntry ?: return).maskedForDisplay(hideContent)
 
     val canBlock = display.channel == NotifyHistoryStore.CHANNEL_VA &&
         display.direction == NotifyHistoryStore.DIR_INCOMING &&
@@ -99,7 +103,7 @@ internal fun HistoryDetailSheet(
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    detailRows(display).forEach { (label, value, color) ->
+                    detailRows(display, hideContent).forEach { (label, value, color) ->
                         HistoryInfoLine(label = label, value = value, valueColor = color)
                     }
                 }
@@ -156,9 +160,11 @@ private fun HistoryInfoLine(
  * 详情面板要展示的字段（跳过空值）。
  *
  * 失败记录的诊断说明用错误色，方便在长字段列表里一眼定位原因。
+ *
+ * @param entry 已经过隐私脱敏的记录
+ * @param hideContent 隐私模式是否开启，仅用于把「空白正文」的提示写准确
  */
-@Composable
-private fun detailRows(entry: NotifyHistoryEntry): List<Triple<String, String, Color>> {
+private fun detailRows(entry: NotifyHistoryEntry, hideContent: Boolean): List<Triple<String, String, Color>> {
     val errorColor = MiuixTheme.colorScheme.error
     val normalColor = MiuixTheme.colorScheme.onSurface
     return buildList {
@@ -182,7 +188,13 @@ private fun detailRows(entry: NotifyHistoryEntry): List<Triple<String, String, C
         if (entry.title.isNotBlank()) add(Triple("标题", entry.title, normalColor))
         if (entry.content.isNotBlank()) add(Triple("正文", entry.content, normalColor))
         if (entry.title.isBlank() && entry.content.isBlank()) {
-            add(Triple("正文", "未记录（已开启隐私模式，或该通知本身不携带文本）", normalColor))
+            add(
+                Triple(
+                    "正文",
+                    if (hideContent) "已在隐私模式下隐藏" else "该通知本身不携带文本",
+                    normalColor
+                )
+            )
         }
         if (entry.reason.isNotBlank()) {
             add(Triple("诊断说明", entry.reason, if (entry.status == NotifyHistoryStore.STATUS_FAILED) errorColor else normalColor))
