@@ -13,10 +13,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -45,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.platform.LocalDensity
@@ -58,6 +62,8 @@ import androidx.compose.ui.zIndex
 import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
+import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
+import com.xiaomi.mirror.fix.ui.layout.pageContentGutter
 import com.xiaomi.mirror.fix.ui.theme.LocalUiAppearance
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.InputField
@@ -65,6 +71,7 @@ import top.yukonga.miuix.kmp.basic.SearchBarDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.theme.MiuixTheme
+import kotlin.math.abs
 
 /** 覆盖层搜索框相对状态栏的留白，与 miuix example / YumeBox 的 SearchPager 一致。 */
 private val SearchBarTopGap = 12.dp
@@ -204,7 +211,7 @@ internal fun HistorySearchOverlay(
     // 淡出期间仍要保留搜索框与结果，否则收起动画会直接跳变。
     val showContent = expanded || surfaceAlpha > 0.01f
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .zIndex(5f)
@@ -217,93 +224,147 @@ internal fun HistorySearchOverlay(
                     Modifier
                 }
             )
+            // 展开时侧滑应先收起搜索层，而不是直接退出整个收发历史页。
+            .consumeHorizontalDrags(expanded)
             .windowInsetsPadding(
                 WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
             )
     ) {
-        if (!showContent) return@Column
+        if (!showContent) return@Box
 
-        Row(
+        BoxWithConstraints(
             modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = topPadding.value)
-                .padding(horizontal = SearchBarHorizontalPadding)
-                .padding(bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .fillMaxSize()
+                // 横屏挖孔/圆角屏：输入框与结果避开左右安全区，背景色仍铺满整屏。
+                .windowInsetsPadding(
+                    LocalAppPageInsets.current.safeInsets.only(WindowInsetsSides.Horizontal)
+                )
         ) {
-            InputField(
-                query = query,
-                onQueryChange = onQueryChange,
-                onSearch = { keyboard?.hide() },
-                // expanded = true 让 miuix 自行请求焦点并弹出键盘；收起时才置 false，
-                // 由库清掉焦点与残留关键词。
-                expanded = expanded,
-                onExpandedChange = { if (!it) dismiss() },
-                modifier = Modifier.weight(1f)
-            )
-            // 取消按钮从 0 宽度展开，让输入框是「逐渐变窄」而不是一上来就缩掉 52dp；
-            // 展开起点因此和收起态胶囊等宽，上移动画的第一帧不会横向跳动。
-            AnimatedVisibility(
-                visible = expanded,
-                enter = expandHorizontally() + fadeIn(),
-                exit = shrinkHorizontally() + fadeOut()
+            val gutter = remember(maxWidth) { pageContentGutter(maxWidth) }
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    // 与页面列表、顶栏搜索条共用同一条内容列（见 PageContentColumn）。
+                    .padding(horizontal = gutter)
             ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = topPadding.value)
+                        .padding(horizontal = SearchBarHorizontalPadding)
+                        .padding(bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    InputField(
+                        query = query,
+                        onQueryChange = onQueryChange,
+                        onSearch = { keyboard?.hide() },
+                        // expanded = true 让 miuix 自行请求焦点并弹出键盘；收起时才置 false，
+                        // 由库清掉焦点与残留关键词。
+                        expanded = expanded,
+                        onExpandedChange = { if (!it) dismiss() },
+                        modifier = Modifier.weight(1f)
+                    )
+                    // 取消按钮从 0 宽度展开，让输入框是「逐渐变窄」而不是一上来就缩掉 52dp；
+                    // 展开起点因此和收起态胶囊等宽，上移动画的第一帧不会横向跳动。
+                    AnimatedVisibility(
+                        visible = expanded,
+                        enter = expandHorizontally() + fadeIn(),
+                        exit = shrinkHorizontally() + fadeOut()
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .sizeIn(minWidth = 48.dp, minHeight = SearchBarDefaults.InputFieldMinHeight)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = dismiss
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "取消",
+                                color = MiuixTheme.colorScheme.primary,
+                                fontSize = 16.sp
+                            )
+                        }
+                    }
+                }
+
                 Box(
                     modifier = Modifier
-                        .sizeIn(minWidth = 48.dp, minHeight = SearchBarDefaults.InputFieldMinHeight)
-                        .clickable(
-                            interactionSource = remember { MutableInteractionSource() },
-                            indication = null,
-                            onClick = dismiss
-                        ),
-                    contentAlignment = Alignment.Center
+                        .fillMaxWidth()
+                        .weight(1f)
                 ) {
-                    Text(
-                        text = "取消",
-                        color = MiuixTheme.colorScheme.primary,
-                        fontSize = 16.sp
-                    )
-                }
-            }
-        }
+                    when {
+                        // 关键词为空：空白页，不显示任何内容（与 KernelSU 的 DEFAULT 结果一致）。
+                        query.isBlank() -> Unit
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-        ) {
-            when {
-                // 关键词为空：空白页，不显示任何内容（与 KernelSU 的 DEFAULT 结果一致）。
-                query.isBlank() -> Unit
+                        resultCount == 0 -> SearchEmptyResult(query = query)
 
-                resultCount == 0 -> SearchEmptyResult(query = query)
-
-                else -> {
-                    val listState = rememberLazyListState()
-                    // 每次改关键词都从第一条命中开始看；否则列表会停在上一轮结果的偏移处。
-                    LaunchedEffect(query) { listState.scrollToItem(0) }
-                    LazyColumn(
-                        state = listState,
-                        modifier = Modifier.fillMaxSize(),
-                        contentPadding = PaddingValues(
-                            start = SearchBarHorizontalPadding,
-                            end = SearchBarHorizontalPadding,
-                            top = 6.dp,
-                            bottom = 18.dp
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
-                        overscrollEffect = null
-                    ) {
-                        item(key = "history_search_count") {
-                            SmallTitle(text = "找到 $resultCount 条记录")
+                        else -> {
+                            val listState = rememberLazyListState()
+                            // 每次改关键词都从第一条命中开始看；否则列表会停在上一轮结果的偏移处。
+                            LaunchedEffect(query) { listState.scrollToItem(0) }
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier.fillMaxSize(),
+                                contentPadding = PaddingValues(
+                                    start = SearchBarHorizontalPadding,
+                                    end = SearchBarHorizontalPadding,
+                                    top = 6.dp,
+                                    bottom = 18.dp
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                overscrollEffect = null
+                            ) {
+                                item(key = "history_search_count") {
+                                    SmallTitle(text = "找到 $resultCount 条记录")
+                                }
+                                results()
+                            }
                         }
-                        results()
                     }
                 }
             }
         }
     }
 }
+
+/**
+ * 展开时吞掉横向拖动，让侧滑先收起搜索层，而不是退出整个页面。
+ *
+ * 覆盖层只是页面内的兄弟节点，路由层的侧滑返回手势挂在它的祖先上；
+ * 祖先在 Main pass 里晚于子节点收到事件，因此在这里消费横向位移就能取消祖先已经开始的拖动。
+ * 只吞「横向位移超过阈值且大于纵向」的手势：纵向留给结果列表滚动，
+ * 输入框内的取值/选词会先被子节点消费，这里一旦看到 isConsumed 就立刻放手。
+ */
+private fun Modifier.consumeHorizontalDrags(enabled: Boolean): Modifier =
+    if (!enabled) {
+        this
+    } else {
+        pointerInput(Unit) {
+            val touchSlop = viewConfiguration.touchSlop
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var horizontal = 0f
+                var vertical = 0f
+                var consuming = false
+                while (true) {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                    if (change.isConsumed) break
+                    if (!consuming) {
+                        horizontal += change.positionChange().x
+                        vertical += change.positionChange().y
+                        consuming = abs(horizontal) > touchSlop && abs(horizontal) > abs(vertical)
+                    }
+                    if (consuming) change.consume()
+                    if (!change.pressed) break
+                }
+            }
+        }
+    }
 
 /** 有关键词但一条都没命中时的提示；不提供「调整筛选」按钮，避免在覆盖层上再叠一层弹窗。 */
 @Composable

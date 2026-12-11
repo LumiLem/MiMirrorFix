@@ -208,6 +208,43 @@ fun Modifier.appPageTopBarInsets(): Modifier = appPageHorizontalInsets().windowI
     LocalAppPageInsets.current.safeInsets.only(WindowInsetsSides.Top)
 )
 
+/**
+ * 大屏下页面内容列的宽度上限。
+ *
+ * 列表、顶栏底部的搜索条、搜索覆盖层三者共用这一个值。任意一处不跟着居中，
+ * 平板上就会看到「搜索框比卡片宽出一截」，因为同一个页面出现了两套宽度规则。
+ */
+val PageContentMaxWidth = 900.dp
+
+/** 可用宽度超过 [PageContentMaxWidth] 时，左右各需要补的留白；手机上恒为 0。 */
+fun pageContentGutter(availableWidth: Dp): Dp {
+    // 无界约束（例如自定义布局里按内容量宽度）：算不出居中位置，交给调用方原样铺满。
+    if (!availableWidth.value.isFinite()) return 0.dp
+    return if (availableWidth > PageContentMaxWidth) (availableWidth - PageContentMaxWidth) / 2f else 0.dp
+}
+
+/**
+ * 把内容对齐到与页面列表相同的内容列（大屏居中，手机原样）。
+ *
+ * 顶栏的 `bottomContent` 不在列表的测量范围里，拿不到 `LazyColumn` 的 `contentPadding`，
+ * 所以这里按自身可用宽度再算一次同一个留白；两处算法必须都走 [pageContentGutter]。
+ */
+@Composable
+fun PageContentColumn(
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val gutter = remember(maxWidth) { pageContentGutter(maxWidth) }
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = gutter),
+            content = content
+        )
+    }
+}
+
 @Composable
 fun pageContentPadding(
     innerPadding: PaddingValues,
@@ -295,7 +332,8 @@ fun AdaptivePageTopBar(
             defaultWindowInsetsPadding = false,
             titleAlpha = titleAlpha,
             centerObstructionStart = centerObstructionStart,
-            bottomContent = bottomContent
+            // 搜索/筛选条跟随列表的内容列，宽屏下才会和卡片左右对齐。
+            bottomContent = { PageContentColumn { bottomContent() } }
         )
     } else {
         val barColor = if (blurActive) Color.Transparent else MiuixTheme.colorScheme.surface
@@ -327,7 +365,8 @@ fun AdaptivePageTopBar(
                 scrollBehavior = scrollBehavior,
                 defaultWindowInsetsPadding = false,
                 centerObstructionStart = centerObstructionStart,
-                bottomContent = bottomContent
+                // 搜索/筛选条跟随列表的内容列，宽屏下才会和卡片左右对齐。
+                bottomContent = { PageContentColumn { bottomContent() } }
             )
         }
     }
@@ -653,20 +692,20 @@ fun AdaptiveTabScaffold(
                 .fillMaxSize()
                 .then(if (backdrop != null) Modifier.layerBackdrop(backdrop) else Modifier)
         ) {
-            val listContentPadding = remember(contentPadding, maxWidth) {
+            val layoutDirection = LocalLayoutDirection.current
+            // 与顶栏底部内容共用同一个留白（见 PageContentColumn），保证一条内容列。
+            val contentGutter = remember(contentPadding, maxWidth, layoutDirection) {
+                val baseStart = contentPadding.calculateStartPadding(layoutDirection)
+                val baseEnd = contentPadding.calculateEndPadding(layoutDirection)
+                pageContentGutter((maxWidth - baseStart - baseEnd).coerceAtLeast(0.dp))
+            }
+            val listContentPadding = remember(contentPadding, contentGutter) {
                 object : PaddingValues {
-                    private fun extraHorizontal(layoutDirection: LayoutDirection): Dp {
-                        val baseStart = contentPadding.calculateStartPadding(layoutDirection)
-                        val baseEnd = contentPadding.calculateEndPadding(layoutDirection)
-                        val availableWidth = (maxWidth - baseStart - baseEnd).coerceAtLeast(0.dp)
-                        return if (availableWidth > 900.dp) (availableWidth - 900.dp) / 2f else 0.dp
-                    }
-
                     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
-                        contentPadding.calculateLeftPadding(layoutDirection) + extraHorizontal(layoutDirection)
+                        contentPadding.calculateLeftPadding(layoutDirection) + contentGutter
 
                     override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
-                        contentPadding.calculateRightPadding(layoutDirection) + extraHorizontal(layoutDirection)
+                        contentPadding.calculateRightPadding(layoutDirection) + contentGutter
 
                     override fun calculateTopPadding(): Dp = contentPadding.calculateTopPadding()
 
@@ -687,7 +726,9 @@ fun AdaptiveTabScaffold(
                 adapter = rememberScrollBarAdapter(listState),
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .fillMaxHeight(),
+                    .fillMaxHeight()
+                    // 贴到内容列的右边缘：否则大屏上滚动条会孤零零飘在屏幕最右侧，离卡片一截空白。
+                    .padding(end = contentGutter),
                 trackPadding = PaddingValues(
                     top = contentPadding.calculateTopPadding(),
                     bottom = contentPadding.calculateBottomPadding()

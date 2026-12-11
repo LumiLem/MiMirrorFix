@@ -61,6 +61,7 @@ import com.xiaomi.mirror.fix.ui.layout.AdaptiveDropdownPreference
 import com.xiaomi.mirror.fix.ui.layout.LocalAppPageInsets
 import com.xiaomi.mirror.fix.ui.layout.LocalTopAppBarCenterObstructionStart
 import com.xiaomi.mirror.fix.ui.layout.appPageTopBarInsets
+import com.xiaomi.mirror.fix.ui.layout.pageContentGutter
 import com.xiaomi.mirror.fix.ui.layout.pageContentPadding
 import com.xiaomi.mirror.fix.ui.layout.pageScrollModifiers
 import com.xiaomi.mirror.fix.ui.layout.rememberAppPageInsets
@@ -409,7 +410,7 @@ private fun AboutBody(
                         val baseStart = scrollPadding.calculateStartPadding(layoutDirection)
                         val baseEnd = scrollPadding.calculateEndPadding(layoutDirection)
                         val availableWidth = (maxWidth - baseStart - baseEnd).coerceAtLeast(0.dp)
-                        return if (availableWidth > 900.dp) (availableWidth - 900.dp) / 2f else 0.dp
+                        return pageContentGutter(availableWidth)
                     }
 
                     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
