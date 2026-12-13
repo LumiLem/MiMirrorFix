@@ -41,6 +41,8 @@ public class FocusIslandSyncHelperTest {
     @Test
     public void sanitizeFocusParamJson_stripsLocalActionsAndFillsFallbacks() throws Exception {
         String v2Raw = new JSONObject()
+                .put("enableFloat", false)
+                .put("filterWhenNoPermission", true)
                 .put("actions", new org.json.JSONArray().put("btn1"))
                 .put("param_v2", new JSONObject()
                         .put("filterWhenNoPermission", true)

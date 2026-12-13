@@ -41,6 +41,7 @@ public class NotifyHistoryStoreTest {
     @Test
     public void recordCoalesced_mergesMatchingSlotUpdatesAndBumpsToHead() throws Exception {
         NotifyHistoryStore store = new NotifyHistoryStore("test_coalesce.json", 50);
+        store.setConfig(null, null, null, true);
         store.recordCoalesced(
                 null,
                 NotifyHistoryStore.CHANNEL_VA,
