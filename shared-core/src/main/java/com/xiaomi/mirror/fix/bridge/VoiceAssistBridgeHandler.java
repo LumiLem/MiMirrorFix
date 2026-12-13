@@ -789,6 +789,31 @@ public final class VoiceAssistBridgeHandler {
         return null;
     }
 
+    /**
+     * 统一处理接收端 NotificationManager.notify（带 tag 与不带 tag 重载共用）：
+     * 返回 true 表示该通知已被拒收规则拦截，调用方应直接跳过投递。
+     */
+    public static boolean handleIncomingNotificationNotify(
+            NotificationManager nm,
+            String tag,
+            int id,
+            Notification notification
+    ) {
+        if (notification == null) return false;
+        if (isIncomingNotificationBlocked(tag, notification)) {
+            return true;
+        }
+        String renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
+                getAppContext(),
+                nm,
+                tag,
+                id,
+                notification
+        );
+        recordIncomingPosted(tag, notification, renderMode);
+        return false;
+    }
+
     public static void recordIncomingPosted(String tag, Notification notification, String renderMode) {
         if (notification == null || notification.extras == null) return;
         if (tag != null && tag.startsWith("nf_summary:")) return;

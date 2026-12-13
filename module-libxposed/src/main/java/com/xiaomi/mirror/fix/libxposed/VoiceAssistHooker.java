@@ -293,7 +293,7 @@ public class VoiceAssistHooker {
                                 if (VoiceAssistBridgeHandler.onIncomingRpcAndCheckBlocked(fromDeviceId, rpcCall)) {
                                     return null;
                                 }
-                                FocusIslandSyncHelper.captureIncomingFocus(rpcCall);
+                                FocusIslandSyncHelper.captureIncomingFocus(fromDeviceId, rpcCall);
                             }
                             return chain.proceed();
                         });
@@ -314,22 +314,18 @@ public class VoiceAssistHooker {
                     .intercept(chain -> {
                         if (chain.getArgs().size() >= 3) {
                             Object tagObj = chain.getArg(0);
+                            Object idObj = chain.getArg(1);
                             Object notifObj = chain.getArg(2);
                             String tag = tagObj instanceof String ? (String) tagObj : null;
+                            int id = idObj instanceof Integer ? (Integer) idObj : 0;
                             if (notifObj instanceof Notification) {
-                                Notification notif = (Notification) notifObj;
-                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(tag, notif)) {
+                                NotificationManager nm = chain.getThisObject() instanceof NotificationManager
+                                        ? (NotificationManager) chain.getThisObject()
+                                        : null;
+                                if (VoiceAssistBridgeHandler.handleIncomingNotificationNotify(
+                                        nm, tag, id, (Notification) notifObj)) {
                                     return null;
                                 }
-                                String renderMode = null;
-                                if (tag != null) {
-                                    renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                            VoiceAssistBridgeHandler.getAppContext(),
-                                            tag,
-                                            notif
-                                    );
-                                }
-                                VoiceAssistBridgeHandler.recordIncomingPosted(tag, notif, renderMode);
                             }
                         }
                         return chain.proceed();
@@ -348,18 +344,17 @@ public class VoiceAssistHooker {
                     .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
                     .intercept(chain -> {
                         if (chain.getArgs().size() >= 2) {
+                            Object idObj = chain.getArg(0);
                             Object notifObj = chain.getArg(1);
+                            int id = idObj instanceof Integer ? (Integer) idObj : 0;
                             if (notifObj instanceof Notification) {
-                                Notification notif = (Notification) notifObj;
-                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(null, notif)) {
+                                NotificationManager nm = chain.getThisObject() instanceof NotificationManager
+                                        ? (NotificationManager) chain.getThisObject()
+                                        : null;
+                                if (VoiceAssistBridgeHandler.handleIncomingNotificationNotify(
+                                        nm, null, id, (Notification) notifObj)) {
                                     return null;
                                 }
-                                String renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                        VoiceAssistBridgeHandler.getAppContext(),
-                                        null,
-                                        notif
-                                );
-                                VoiceAssistBridgeHandler.recordIncomingPosted(null, notif, renderMode);
                             }
                         }
                         return chain.proceed();

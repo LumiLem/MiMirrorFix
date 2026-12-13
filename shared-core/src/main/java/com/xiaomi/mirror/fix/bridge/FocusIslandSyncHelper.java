@@ -1,6 +1,7 @@
 package com.xiaomi.mirror.fix.bridge;
 
 import android.app.Notification;
+import android.app.NotificationManager;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -18,11 +19,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * 超级岛 / 焦点通知跨端同步编解码与缓存助手：
@@ -51,6 +56,7 @@ public final class FocusIslandSyncHelper {
     private static final int MAX_MMF_FOCUS_JSON_CHARS = 24_000;
 
     private static final Map<String, CachedFocusPayload> sOutgoingCache = new BoundedLruMap<>();
+    private static final Map<String, Long> sOutgoingNonFocusKeys = new BoundedLruMap<>();
     private static final Map<String, CachedFocusPayload> sIncomingCache = new BoundedLruMap<>();
 
     private FocusIslandSyncHelper() {
@@ -69,19 +75,24 @@ public final class FocusIslandSyncHelper {
         if (n == null || n.extras == null) return;
 
         Bundle extras = n.extras;
-        String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
-        boolean hasRv = extras.containsKey(EXTRA_FOCUS_RV) || extras.containsKey(EXTRA_FOCUS_CUSTOM);
-        if ((rawParam == null || rawParam.trim().isEmpty()) && !hasRv) {
-            return;
-        }
-
         String pkg = safeStr(sbn.getPackageName());
         if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(pkg)) {
             return;
         }
-        String notifKey = safeStr(sbn.getKey());
         String sbnTag = sbn.getTag();
         if (sbnTag != null && sbnTag.startsWith("nf:")) {
+            return;
+        }
+        String notifKey = safeStr(sbn.getKey());
+        String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
+        boolean hasRv = extras.containsKey(EXTRA_FOCUS_RV) || extras.containsKey(EXTRA_FOCUS_CUSTOM);
+        if ((rawParam == null || rawParam.trim().isEmpty()) && !hasRv) {
+            if (!notifKey.isEmpty()) {
+                synchronized (sOutgoingCache) {
+                    sOutgoingCache.remove(notifKey);
+                    sOutgoingNonFocusKeys.put(notifKey, System.currentTimeMillis());
+                }
+            }
             return;
         }
         String title = charSeqToString(extras.getCharSequence("android.title"));
@@ -110,6 +121,7 @@ public final class FocusIslandSyncHelper {
 
         synchronized (sOutgoingCache) {
             if (!notifKey.isEmpty()) {
+                sOutgoingNonFocusKeys.remove(notifKey);
                 sOutgoingCache.put(notifKey, payload);
             }
             if (!pkg.isEmpty()) {
@@ -186,6 +198,10 @@ public final class FocusIslandSyncHelper {
     }
 
     public static void captureIncomingFocus(Object rpcCall) {
+        captureIncomingFocus("", rpcCall);
+    }
+
+    public static void captureIncomingFocus(String fromDeviceId, Object rpcCall) {
         if (!isEnabled() || rpcCall == null) return;
         try {
             Object methodObj = rpcCall.getClass().getMethod("getRpccallMethod").invoke(rpcCall);
@@ -196,27 +212,47 @@ public final class FocusIslandSyncHelper {
             JSONObject rpcParams = (JSONObject) paramsObj;
             JSONObject notifJson = rpcParams.optJSONObject("notification");
             if (notifJson == null) return;
-            if (!notifJson.optString("verifyCode", "").isEmpty()) return;
+
+            String pkg = safeStr(notifJson.optString("packageName", "")).trim();
+            String sourceDeviceId = safeStr(rpcParams.optString("sourceDeviceId", safeStr(fromDeviceId))).trim();
+            String sourceDeviceName = safeStr(rpcParams.optString("sourceDeviceName", "")).trim();
+            String srcNotifTag = safeStr(notifJson.optString("notificationTag", ""));
+            String slotKey = "";
+            if (notifJson.has("notificationId") && !sourceDeviceId.isEmpty() && !pkg.isEmpty()) {
+                String expectedTag = computeVoiceAssistForwardTag(sourceDeviceId, pkg, srcNotifTag);
+                if (!expectedTag.isEmpty()) {
+                    slotKey = buildIncomingSlotKey(expectedTag, computeVoiceAssistForwardId(expectedTag, notifJson.optInt("notificationId")));
+                }
+            }
 
             JSONObject focusJson = notifJson.optJSONObject(KEY_RPC_FOCUS);
-            if (focusJson == null) return;
+            if (!notifJson.optString("verifyCode", "").isEmpty() || focusJson == null) {
+                if (!slotKey.isEmpty()) {
+                    synchronized (sIncomingCache) {
+                        sIncomingCache.remove(slotKey);
+                    }
+                }
+                return;
+            }
 
-            String pkg = notifJson.optString("packageName", "");
-            String title = notifJson.optString("title", "");
-            String content = notifJson.optString("content", "");
+            String title = safeStr(notifJson.optString("title", ""));
+            String content = safeStr(notifJson.optString("content", ""));
             CachedFocusPayload payload = CachedFocusPayload.fromJson(focusJson, pkg, title, content);
             if (payload == null) return;
 
             synchronized (sIncomingCache) {
-                sIncomingCache.put(buildTitleKey(pkg, title, content), payload);
-                if (!title.isEmpty()) {
-                    sIncomingCache.put(buildTitleKey(pkg, title, ""), payload);
+                if (!slotKey.isEmpty()) {
+                    sIncomingCache.put(slotKey, payload);
                 }
                 if (!pkg.isEmpty()) {
-                    sIncomingCache.put("pkg:" + pkg, payload);
+                    sIncomingCache.put(buildTitleKey(pkg, title, content), payload);
+                    if (!sourceDeviceName.isEmpty()) {
+                        sIncomingCache.put(buildTitleKey(pkg, title + " | " + sourceDeviceName, content), payload);
+                    }
                 }
             }
             Log.i(TAG, "Captured incoming mmfFocus pkg=" + pkg
+                    + " hasSlot=" + !slotKey.isEmpty()
                     + " fallback=" + payload.fallbackIsland
                     + " pics=" + payload.picsBase64.size());
         } catch (Throwable t) {
@@ -225,6 +261,16 @@ public final class FocusIslandSyncHelper {
     }
 
     public static String applyIncomingFocusIfMatched(Context context, String tag, Notification notification) {
+        return applyIncomingFocusIfMatched(context, null, tag, null, notification);
+    }
+
+    public static String applyIncomingFocusIfMatched(
+            Context context,
+            NotificationManager nm,
+            String tag,
+            Integer notifId,
+            Notification notification
+    ) {
         if (!isEnabled() || notification == null || notification.extras == null) return null;
         Bundle extras = notification.extras;
         boolean isNfTag = tag != null && tag.startsWith("nf:");
@@ -233,11 +279,11 @@ public final class FocusIslandSyncHelper {
         // 已有焦点参数（如短信验证码）保持原样
         if (extras.containsKey(EXTRA_FOCUS_PARAM)) return "native_island";
 
-        String pkg = safeStr(extras.getString("hyperOs.packageName", ""));
+        String pkg = safeStr(extras.getString("hyperOs.packageName", "")).trim();
         String title = charSeqToString(extras.getCharSequence("android.title"));
         String text = charSeqToString(extras.getCharSequence("android.text"));
 
-        CachedFocusPayload payload = findIncomingPayload(pkg, title, text);
+        CachedFocusPayload payload = findIncomingPayload(tag, notifId, pkg, title, text);
         if (payload == null) return null;
 
         try {
@@ -256,6 +302,7 @@ public final class FocusIslandSyncHelper {
                 if (!picsBundle.isEmpty()) {
                     extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
                 }
+                deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
                 Log.i(TAG, "Applied synced focus param to forwarded notification pkg=" + pkg
                         + " pics=" + picsBundle.size());
                 return "synced_island";
@@ -274,6 +321,7 @@ public final class FocusIslandSyncHelper {
                 picsBundle.putParcelable(KEY_FALLBACK_PIC, resolvedAppIcon);
                 extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
             }
+            deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
             Log.i(TAG, "Applied generic fallback super island pkg=" + pkg);
             return "fallback_island";
         } catch (Throwable t) {
@@ -285,6 +333,15 @@ public final class FocusIslandSyncHelper {
     private static CachedFocusPayload findOutgoingPayload(String notifKey, String pkg, String title, String content) {
         long now = System.currentTimeMillis();
         synchronized (sOutgoingCache) {
+            if (notifKey != null && !notifKey.isEmpty()) {
+                Long nonFocusAt = sOutgoingNonFocusKeys.get(notifKey);
+                if (nonFocusAt != null) {
+                    if (now - nonFocusAt <= CACHE_TTL_MS) {
+                        return null;
+                    }
+                    sOutgoingNonFocusKeys.remove(notifKey);
+                }
+            }
             CachedFocusPayload p = validOrRemove(sOutgoingCache, notifKey, now);
             if (p != null) return p;
             p = validOrRemove(sOutgoingCache, buildTitleKey(pkg, title, content), now);
@@ -293,18 +350,152 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static CachedFocusPayload findIncomingPayload(String pkg, String title, String text) {
+    private static CachedFocusPayload findIncomingPayload(
+            String tag,
+            Integer notifId,
+            String pkg,
+            String title,
+            String text
+    ) {
         long now = System.currentTimeMillis();
         synchronized (sIncomingCache) {
-            CachedFocusPayload p = validOrRemove(sIncomingCache, buildTitleKey(pkg, title, text), now);
-            if (p != null) return p;
-            p = validOrRemove(sIncomingCache, buildTitleKey(pkg, title, ""), now);
-            if (p != null) return p;
-            if (!pkg.isEmpty()) {
-                return validOrRemove(sIncomingCache, "pkg:" + pkg, now);
+            // 首选按小爱接收端精确生成的 (tag, id) 槽位匹配，彻底避免普通通知误贴上一条超级岛参数。
+            if (tag != null && !tag.isEmpty() && notifId != null) {
+                CachedFocusPayload p = validOrRemove(sIncomingCache, buildIncomingSlotKey(tag, notifId), now);
+                if (p != null) return p;
+            }
+            String fullKey = buildTitleKey(pkg, title, text);
+            CachedFocusPayload p = validOrRemove(sIncomingCache, fullKey, now);
+            if (p != null) {
+                sIncomingCache.remove(fullKey);
+                return p;
+            }
+            // 仅当 notificationId 缺失时按「去掉 " | 设备名" 后缀的原始标题 + 正文」兜底，绝不按包名宽泛兜底。
+            int sepIdx = title != null ? title.lastIndexOf(" | ") : -1;
+            if (sepIdx >= 0) {
+                String rawTitle = title.substring(0, sepIdx);
+                String strippedKey = buildTitleKey(pkg, rawTitle, text);
+                p = validOrRemove(sIncomingCache, strippedKey, now);
+                if (p != null) {
+                    sIncomingCache.remove(strippedKey);
+                    return p;
+                }
             }
             return null;
         }
+    }
+
+    /**
+     * 取消同一源应用已挂载的旧转发超级岛，避免状态更新换用新 notificationId 后平板端多岛并存：
+     * - 双方都有 orderId 且不一致（例如同应用同时进行的两笔不同订单）时保留；
+     * - 同 orderId 或任一方无 orderId 时视为同一状态流更新，取消旧通知。
+     */
+    private static void deduplicateActiveForwardedIslands(
+            Context context,
+            NotificationManager nm,
+            String newTag,
+            Integer newIdObj,
+            Notification newNotif
+    ) {
+        if (newNotif == null || newNotif.extras == null) return;
+        NotificationManager manager = nm;
+        if (manager == null && context != null) {
+            try {
+                Object svc = context.getSystemService(Context.NOTIFICATION_SERVICE);
+                if (svc instanceof NotificationManager) {
+                    manager = (NotificationManager) svc;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        if (manager == null) return;
+
+        String newSrcPkg = safeStr(newNotif.extras.getString("hyperOs.packageName", "")).trim();
+        if (newSrcPkg.isEmpty()) return;
+        String newOrderId = extractFocusOrderId(newNotif.extras.getString(EXTRA_FOCUS_PARAM));
+
+        try {
+            StatusBarNotification[] active = manager.getActiveNotifications();
+            if (active == null || active.length == 0) return;
+            for (StatusBarNotification oldSbn : active) {
+                if (oldSbn == null) continue;
+                Notification oldNotif = oldSbn.getNotification();
+                if (oldNotif == null || oldNotif.extras == null) continue;
+                if ((oldNotif.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
+
+                String oldTag = oldSbn.getTag();
+                if (oldTag != null && oldTag.startsWith("nf_summary:")) continue;
+                int oldId = oldSbn.getId();
+                if (newIdObj != null && oldId == newIdObj && Objects.equals(oldTag, newTag)) continue;
+
+                Bundle oldExtras = oldNotif.extras;
+                if (!oldExtras.getBoolean(KEY_EXTRA_FWD_FOCUS, false)
+                        || !oldExtras.containsKey(EXTRA_FOCUS_PARAM)) {
+                    continue;
+                }
+                String oldSrcPkg = safeStr(oldExtras.getString("hyperOs.packageName", "")).trim();
+                if (!newSrcPkg.equals(oldSrcPkg)) continue;
+
+                String oldOrderId = extractFocusOrderId(oldExtras.getString(EXTRA_FOCUS_PARAM));
+                if (!newOrderId.isEmpty() && !oldOrderId.isEmpty() && !newOrderId.equals(oldOrderId)) {
+                    continue;
+                }
+
+                manager.cancel(oldTag, oldId);
+                Log.i(TAG, "Cancelled superseded forwarded focus island pkg=" + newSrcPkg
+                        + " oldId=" + oldId + " orderId=" + newOrderId);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "deduplicateActiveForwardedIslands failed: " + t.getMessage());
+        }
+    }
+
+    private static String extractFocusOrderId(String paramJson) {
+        if (paramJson == null || paramJson.isEmpty() || !paramJson.contains("orderId")) {
+            return "";
+        }
+        try {
+            JSONObject root = new JSONObject(paramJson);
+            String rootId = safeStr(root.optString("orderId", "")).trim();
+            if (!rootId.isEmpty()) return rootId;
+            JSONObject v2 = root.optJSONObject("param_v2");
+            if (v2 != null) {
+                String v2Id = safeStr(v2.optString("orderId", "")).trim();
+                if (!v2Id.isEmpty()) return v2Id;
+            }
+            JSONObject voip = root.optJSONObject("param_voip_v2");
+            if (voip != null) {
+                String voipId = safeStr(voip.optString("orderId", "")).trim();
+                if (!voipId.isEmpty()) return voipId;
+            }
+        } catch (Throwable ignored) {
+        }
+        return "";
+    }
+
+    /** 与超级小爱接收端 NotifForwardRpcHandler.h() 完全一致的 tag 计算公式。 */
+    private static String computeVoiceAssistForwardTag(String sourceDeviceId, String pkg, String srcTag) {
+        try {
+            String raw = safeStr(sourceDeviceId) + "|" + safeStr(pkg) + "|" + safeStr(srcTag);
+            byte[] digest = MessageDigest.getInstance("SHA-256")
+                    .digest(raw.getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(16);
+            for (int i = 0; i < Math.min(8, digest.length); i++) {
+                hex.append(String.format(Locale.US, "%02x", digest[i]));
+            }
+            return "nf:" + hex;
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    /** 与超级小爱接收端 NotifForwardRpcHandler.g() 完全一致的 id 计算公式。 */
+    private static int computeVoiceAssistForwardId(String forwardTag, int srcNotifId) {
+        return (safeStr(forwardTag) + "|" + srcNotifId).hashCode();
+    }
+
+    private static String buildIncomingSlotKey(String forwardTag, int forwardId) {
+        return "slot:" + safeStr(forwardTag) + "|" + forwardId;
     }
 
     private static CachedFocusPayload validOrRemove(Map<String, CachedFocusPayload> map, String key, long now) {

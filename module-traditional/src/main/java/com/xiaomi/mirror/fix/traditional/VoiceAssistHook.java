@@ -275,7 +275,7 @@ public class VoiceAssistHook {
                                 param.setResult(null);
                                 return;
                             }
-                            FocusIslandSyncHelper.captureIncomingFocus(rpcCall);
+                            FocusIslandSyncHelper.captureIncomingFocus(fromDeviceId, rpcCall);
                         }
                     }
                 });
@@ -298,23 +298,18 @@ public class VoiceAssistHook {
                         protected void beforeHookedMethod(MethodHookParam param) {
                             if (param.args != null && param.args.length >= 3) {
                                 Object tagObj = param.args[0];
+                                Object idObj = param.args[1];
                                 Object notifObj = param.args[2];
                                 String tag = tagObj instanceof String ? (String) tagObj : null;
+                                int id = idObj instanceof Integer ? (Integer) idObj : 0;
                                 if (notifObj instanceof Notification) {
-                                    Notification notif = (Notification) notifObj;
-                                    if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(tag, notif)) {
+                                    NotificationManager nm = param.thisObject instanceof NotificationManager
+                                            ? (NotificationManager) param.thisObject
+                                            : null;
+                                    if (VoiceAssistBridgeHandler.handleIncomingNotificationNotify(
+                                            nm, tag, id, (Notification) notifObj)) {
                                         param.setResult(null);
-                                        return;
                                     }
-                                    String renderMode = null;
-                                    if (tag != null) {
-                                        renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                                VoiceAssistBridgeHandler.getAppContext(),
-                                                tag,
-                                                notif
-                                        );
-                                    }
-                                    VoiceAssistBridgeHandler.recordIncomingPosted(tag, notif, renderMode);
                                 }
                             }
                         }
@@ -335,17 +330,14 @@ public class VoiceAssistHook {
                         @Override
                         protected void beforeHookedMethod(MethodHookParam param) {
                             if (param.args != null && param.args.length >= 2 && param.args[1] instanceof Notification) {
-                                Notification notif = (Notification) param.args[1];
-                                if (VoiceAssistBridgeHandler.isIncomingNotificationBlocked(null, notif)) {
+                                int id = param.args[0] instanceof Integer ? (Integer) param.args[0] : 0;
+                                NotificationManager nm = param.thisObject instanceof NotificationManager
+                                        ? (NotificationManager) param.thisObject
+                                        : null;
+                                if (VoiceAssistBridgeHandler.handleIncomingNotificationNotify(
+                                        nm, null, id, (Notification) param.args[1])) {
                                     param.setResult(null);
-                                    return;
                                 }
-                                String renderMode = FocusIslandSyncHelper.applyIncomingFocusIfMatched(
-                                        VoiceAssistBridgeHandler.getAppContext(),
-                                        null,
-                                        notif
-                                );
-                                VoiceAssistBridgeHandler.recordIncomingPosted(null, notif, renderMode);
                             }
                         }
                     }
