@@ -19,6 +19,8 @@ import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 
+import com.xiaomi.mirror.fix.hook.ObfuscatedClassResolver;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -205,6 +207,7 @@ public final class VoiceAssistBridgeHandler {
         if (context != null && sAppContext == null) {
             sAppContext = context.getApplicationContext();
         }
+        ObfuscatedClassResolver.attachContext(sAppContext);
         ensurePrefsLoaded(sAppContext);
         sHistoryStore.ensureLoaded(sAppContext);
     }
@@ -1466,29 +1469,43 @@ public final class VoiceAssistBridgeHandler {
     }
 
     /**
-     * 查找 NotifClickRpcHandler (em.b) 的 findPendingIntent(String) 方法。
+     * 查找 NotifClickRpcHandler (em.b 或动态 DEX 解析) 的 findPendingIntent(String) 方法。
      */
     public static Method findNotifClickPendingIntentMethod(ClassLoader cl) {
         if (cl == null) return null;
+        Class<?> cls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.VOICEASSIST_PACKAGE,
+                "notif_click_rpc",
+                new String[]{"em.b"},
+                name -> ObfuscatedClassResolver.isShortObfuscatedClassName(name)
+                        || name.startsWith("com.aios.osbot."),
+                classCandidate -> findPendingIntentMethodOnClass(classCandidate) != null
+        );
+        return cls != null ? findPendingIntentMethodOnClass(cls) : null;
+    }
+
+    private static Method findPendingIntentMethodOnClass(Class<?> cls) {
+        if (cls == null) return null;
         try {
-            Class<?> cls = cl.loadClass("em.b");
+            boolean hasNotifClickHandler = false;
+            for (Method other : cls.getDeclaredMethods()) {
+                if ("handle".equals(other.getName())) {
+                    hasNotifClickHandler = true;
+                    break;
+                }
+            }
+            if (!hasNotifClickHandler) {
+                return null;
+            }
             for (Method m : cls.getDeclaredMethods()) {
                 if (m.isBridge() || m.isSynthetic()) continue;
                 Class<?>[] params = m.getParameterTypes();
                 if (params.length == 1
                         && params[0] == String.class
                         && PendingIntent.class.isAssignableFrom(m.getReturnType())) {
-                    boolean hasNotifClickHandler = false;
-                    for (Method other : cls.getDeclaredMethods()) {
-                        if ("handle".equals(other.getName())) {
-                            hasNotifClickHandler = true;
-                            break;
-                        }
-                    }
-                    if (hasNotifClickHandler) {
-                        m.setAccessible(true);
-                        return m;
-                    }
+                    m.setAccessible(true);
+                    return m;
                 }
             }
         } catch (Throwable ignored) {
@@ -1653,6 +1670,7 @@ public final class VoiceAssistBridgeHandler {
 
     private static void maybeRegisterDeviceServiceHooks(Class<?> cls) {
         if (cls == null) return;
+        ObfuscatedClassResolver.remember(BridgeProtocol.VOICEASSIST_PACKAGE, "device_service_impl", cls.getName());
         DeviceServiceHookRegistrar registrar = sDeviceServiceHookRegistrar;
         if (registrar != null && !sHookedDeviceServiceClasses.contains(cls.getName())) {
             registrar.hookDeviceServiceClass(cls);

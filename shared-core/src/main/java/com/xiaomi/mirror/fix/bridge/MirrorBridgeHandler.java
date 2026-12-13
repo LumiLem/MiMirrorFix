@@ -12,6 +12,8 @@ import android.text.TextUtils;
 import android.util.Log;
 import android.view.Display;
 
+import com.xiaomi.mirror.fix.hook.ObfuscatedClassResolver;
+
 import org.json.JSONObject;
 
 import java.lang.reflect.Field;
@@ -42,6 +44,7 @@ public final class MirrorBridgeHandler {
             return null;
         }
         Context context = provider != null ? provider.getContext() : null;
+        ObfuscatedClassResolver.attachContext(context);
         if (!BridgeProtocol.isAuthorizedCaller(context)) {
             return BridgeProtocol.errorBundle("unauthorized caller");
         }
@@ -75,6 +78,9 @@ public final class MirrorBridgeHandler {
             String arg,
             Bundle extras
     ) {
+        if (provider != null) {
+            ObfuscatedClassResolver.attachContext(provider.getContext());
+        }
         if (METHOD_LAUNCH_MICLAW_PENDING_INTENT.equals(method)) {
             return handleLaunchMiClawPendingIntent(provider, extras);
         }
@@ -289,12 +295,26 @@ public final class MirrorBridgeHandler {
         if (TextUtils.isEmpty(deviceId)) {
             return null;
         }
+        if (provider != null) {
+            ObfuscatedClassResolver.attachContext(provider.getContext());
+        }
         ClassLoader cl = provider != null ? provider.getClass().getClassLoader() : null;
         if (cl == null) {
             return null;
         }
         try {
-            Class<?> sinkCls = cl.loadClass(CLS_MIRROR_SINK_CONTROLLER);
+            Class<?> sinkCls = ObfuscatedClassResolver.resolveClass(
+                    cl,
+                    BridgeProtocol.MIRROR_PACKAGE,
+                    "mirror_sink_controller",
+                    new String[]{CLS_MIRROR_SINK_CONTROLLER},
+                    name -> name.startsWith("com.xiaomi.mirror.sink.") && !name.contains("$"),
+                    cls -> findLaunchSubScreenMethod(cls) != null && hasSinkSingletonMethod(cls)
+            );
+            if (sinkCls == null) {
+                Log.w(TAG, "Mirror sink controller unavailable");
+                return null;
+            }
             Object sinkInstance = findSinkSingleton(sinkCls);
             Method launchMethod = findLaunchSubScreenMethod(sinkCls);
             if (sinkInstance == null || launchMethod == null) {
@@ -309,6 +329,17 @@ public final class MirrorBridgeHandler {
             Log.w(TAG, "Fallback launchAppFromPendingIntentSink failed: " + t.getMessage());
             return null;
         }
+    }
+
+    private static boolean hasSinkSingletonMethod(Class<?> sinkCls) {
+        for (Method m : sinkCls.getDeclaredMethods()) {
+            if (Modifier.isStatic(m.getModifiers())
+                    && m.getParameterCount() == 0
+                    && sinkCls.isAssignableFrom(m.getReturnType())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static Object findSinkSingleton(Class<?> sinkCls) throws Exception {

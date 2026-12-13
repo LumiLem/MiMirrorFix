@@ -330,12 +330,16 @@ public final class VoiceAssistHooks {
         });
 
         int totalSendCount = 0;
-        for (String clsName : VoiceAssistBridgeHandler.CANDIDATE_DEVICE_SERVICE_IMPLS) {
-            try {
-                Class<?> deviceSvcCls = cl.loadClass(clsName);
-                totalSendCount += hookDeviceServiceClass(backend, deviceSvcCls);
-            } catch (Throwable ignored) {
-            }
+        Class<?> resolvedSvcCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.VOICEASSIST_PACKAGE,
+                "device_service_impl",
+                VoiceAssistBridgeHandler.CANDIDATE_DEVICE_SERVICE_IMPLS,
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> !VoiceAssistBridgeHandler.findSendMessageMethods(cls).isEmpty()
+        );
+        if (resolvedSvcCls != null) {
+            totalSendCount += hookDeviceServiceClass(backend, resolvedSvcCls);
         }
         if (totalSendCount == 0) {
             backend.log("DeviceService.sendMessage not found statically; will hook lazily when DeviceService resolves");

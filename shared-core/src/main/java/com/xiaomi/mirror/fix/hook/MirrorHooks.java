@@ -151,18 +151,50 @@ public final class MirrorHooks {
             }
         }
 
-        // 双重保险：拦截 ToSetPasswordDialog 弹窗展示 (18.06+ E4.n / 18.03+ q4.n / 旧版 m4.m)
-        hookToSetPasswordDialog(backend, cl, "E4.n");
-        hookToSetPasswordDialog(backend, cl, "q4.n");
-        hookToSetPasswordDialog(backend, cl, "m4.m");
+        // 双重保险：拦截 ToSetPasswordDialog 弹窗展示 (18.06+ E4.n / 18.03+ q4.n / 旧版 m4.m 或动态解析)
+        Class<?> dialogClass = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "to_set_password_dialog",
+                new String[]{"E4.n", "q4.n", "m4.m"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> hasSingleContextMethod(cls) && findToSetPasswordShowMethod(cls) != null
+        );
+        if (dialogClass != null) {
+            hookToSetPasswordDialog(backend, dialogClass);
+        }
     }
 
-    private static void hookToSetPasswordDialog(HookBackend backend, ClassLoader cl, String className) {
+    private static boolean hasSingleContextMethod(Class<?> cls) {
+        for (Method m : cls.getDeclaredMethods()) {
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 1 && params[0] == Context.class) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Method findToSetPasswordShowMethod(Class<?> cls) {
         try {
-            Class<?> dialogClass = cl.loadClass(className);
-            // 通过签名校验确认确为 ToSetPasswordDialog，防止误伤新版复用的 m4.m Runnable 类
-            dialogClass.getDeclaredMethod("g", Context.class);
-            Method showMethod = dialogClass.getDeclaredMethod("h", Context.class, DialogInterface.OnClickListener.class);
+            return cls.getDeclaredMethod("h", Context.class, DialogInterface.OnClickListener.class);
+        } catch (NoSuchMethodException ignored) {
+        }
+        for (Method m : cls.getDeclaredMethods()) {
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 2
+                    && params[0] == Context.class
+                    && params[1] == DialogInterface.OnClickListener.class) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static void hookToSetPasswordDialog(HookBackend backend, Class<?> dialogClass) {
+        try {
+            Method showMethod = findToSetPasswordShowMethod(dialogClass);
+            if (showMethod == null) return;
             MethodHookCallback doNothingIfEnabled = MethodHookCallback.before(param -> {
                 if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
                     param.setResult(null);
@@ -175,7 +207,7 @@ public final class MirrorHooks {
                     backend.hookMethod(m, doNothingIfEnabled);
                 }
             }
-            backend.log("Disabled ToSetPasswordDialog (" + className + ".h/d)");
+            backend.log("Disabled ToSetPasswordDialog (" + dialogClass.getName() + "." + showMethod.getName() + "/d)");
         } catch (Throwable ignored) {
         }
     }
@@ -193,10 +225,57 @@ public final class MirrorHooks {
         };
         for (String[] v : variants) {
             if (tryHookTransitionReadyVariant(backend, cl, v[0], v[1], v[2])) {
+                ObfuscatedClassResolver.remember(BridgeProtocol.MIRROR_PACKAGE, "system_utils_ready", v[0]);
+                return;
+            }
+        }
+        Class<?> resolved = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "system_utils_ready",
+                null,
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> hasStaticTopActivityMethod(cls) && findTransitionReadyCandidateMethod(cls) != null
+        );
+        if (resolved != null) {
+            Method readyMethod = findTransitionReadyCandidateMethod(resolved);
+            if (readyMethod != null) {
+                backend.hookMethod(readyMethod, MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY)) {
+                        param.setResult(true);
+                    }
+                }));
+                backend.log("Hooked " + resolved.getName() + "." + readyMethod.getName() + "() -> true (dynamic)");
                 return;
             }
         }
         backend.log("Failed to hook getTransitionReadyState: no matching SystemUtils variant");
+    }
+
+    private static boolean hasStaticTopActivityMethod(Class<?> cls) {
+        for (Method m : cls.getDeclaredMethods()) {
+            Class<?>[] params = m.getParameterTypes();
+            if (Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == ComponentName.class
+                    && params.length == 1
+                    && params[0] == int.class) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static Method findTransitionReadyCandidateMethod(Class<?> cls) {
+        for (String name : new String[]{"P", "O"}) {
+            try {
+                Method m = cls.getDeclaredMethod(name);
+                if (Modifier.isStatic(m.getModifiers()) && m.getReturnType() == boolean.class) {
+                    return m;
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
     }
 
     private static boolean tryHookTransitionReadyVariant(
@@ -232,20 +311,59 @@ public final class MirrorHooks {
         };
         for (String[] v : variants) {
             if (tryHookSupportSubScreenVariant(backend, cl, v[0], v[1], v[2])) {
+                ObfuscatedClassResolver.remember(BridgeProtocol.MIRROR_PACKAGE, "subscreen_whitelist", v[1]);
                 return;
             }
         }
+        Class<?> resolvedListCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "subscreen_whitelist",
+                null,
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                MirrorHooks::isSupportSubScreenListClass
+        );
+        if (resolvedListCls != null) {
+            hookSupportSubScreenListClass(backend, resolvedListCls);
+            return;
+        }
         backend.log("Failed to hook SupportSubScreen: no matching variant");
+    }
+
+    private static boolean isSupportSubScreenListClass(Class<?> listCls) {
+        try {
+            Method iMethod = listCls.getDeclaredMethod("i", String.class);
+            Method mMethod = listCls.getDeclaredMethod("m", Context.class);
+            return Modifier.isStatic(iMethod.getModifiers())
+                    && iMethod.getReturnType() == boolean.class
+                    && Modifier.isStatic(mMethod.getModifiers());
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static void hookSupportSubScreenListClass(HookBackend backend, Class<?> listCls) {
+        MethodHookCallback subScreenTrueHook = MethodHookCallback.before(param -> {
+            if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT)) {
+                param.setResult(true);
+            }
+        });
+        for (Method m : listCls.getDeclaredMethods()) {
+            if (Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == boolean.class
+                    && m.getParameterTypes().length == 1
+                    && m.getParameterTypes()[0] == String.class) {
+                backend.hookMethod(m, subScreenTrueHook);
+                backend.log("Hooked " + listCls.getName() + "." + m.getName() + "(String) -> true");
+            }
+        }
     }
 
     private static boolean tryHookSupportSubScreenVariant(
             HookBackend backend, ClassLoader cl, String flagClsName, String listClsName, String flagMethodName) {
         try {
             Class<?> listCls = cl.loadClass(listClsName);
-            Method iMethod = listCls.getDeclaredMethod("i", String.class);
-            Method mMethod = listCls.getDeclaredMethod("m", Context.class);
-            if (!Modifier.isStatic(iMethod.getModifiers()) || iMethod.getReturnType() != boolean.class
-                    || !Modifier.isStatic(mMethod.getModifiers())) {
+            if (!isSupportSubScreenListClass(listCls)) {
                 return false;
             }
             MethodHookCallback subScreenTrueHook = MethodHookCallback.before(param -> {
@@ -263,15 +381,7 @@ public final class MirrorHooks {
             } catch (Throwable ignored) {
             }
 
-            for (Method m : listCls.getDeclaredMethods()) {
-                if (Modifier.isStatic(m.getModifiers())
-                        && m.getReturnType() == boolean.class
-                        && m.getParameterTypes().length == 1
-                        && m.getParameterTypes()[0] == String.class) {
-                    backend.hookMethod(m, subScreenTrueHook);
-                    backend.log("Hooked " + listClsName + "." + m.getName() + "(String) -> true");
-                }
-            }
+            hookSupportSubScreenListClass(backend, listCls);
             return true;
         } catch (Throwable ignored) {
             return false;
@@ -300,41 +410,44 @@ public final class MirrorHooks {
     }
 
     private static void installForegroundInfoCompatHooks(HookBackend backend, ClassLoader cl) {
-        // 新版 18.03+: J3.g$b.onForegroundInfoChanged
-        try {
-            Class<?> jbClass = cl.loadClass("J3.g$b");
-            for (Method m : jbClass.getDeclaredMethods()) {
-                if ("onForegroundInfoChanged".equals(m.getName())) {
-                    backend.hookMethod(m, MethodHookCallback.before(param -> {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
+        Class<?> listenerCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "share_notif_helper_listener",
+                new String[]{"J3.g$b", "G3.h$b"},
+                ObfuscatedClassResolver::isShortObfuscatedInnerClassName,
+                MirrorHooks::hasOnForegroundInfoChangedMethod
+        );
+        if (listenerCls == null) {
+            backend.log("Direct hook ShareNotificationHelper failed: no matching class");
+            return;
+        }
+        String clsName = listenerCls.getName();
+        for (Method m : listenerCls.getDeclaredMethods()) {
+            if ("onForegroundInfoChanged".equals(m.getName())) {
+                backend.hookMethod(m, MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
+                        if ("J3.g$b".equals(clsName)) {
                             handleSafeForegroundInfoChangedNew(backend, cl);
-                            param.setResult(null);
-                        }
-                    }));
-                    backend.log("Hooked J3.g$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
-                    return;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-
-        // 旧版: G3.h$b.onForegroundInfoChanged
-        try {
-            Class<?> hbClass = cl.loadClass("G3.h$b");
-            for (Method m : hbClass.getDeclaredMethods()) {
-                if ("onForegroundInfoChanged".equals(m.getName())) {
-                    backend.hookMethod(m, MethodHookCallback.before(param -> {
-                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
+                        } else if ("G3.h$b".equals(clsName)) {
                             handleSafeForegroundInfoChangedOld(backend, cl);
-                            param.setResult(null);
                         }
-                    }));
-                    backend.log("Hooked G3.h$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
-                }
+                        param.setResult(null);
+                    }
+                }));
+                backend.log("Hooked " + clsName + ".onForegroundInfoChanged (bypassed mForegroundDisplayId)");
+                return;
             }
-        } catch (Throwable t) {
-            backend.log("Direct hook ShareNotificationHelper failed: " + t.getMessage());
         }
+    }
+
+    private static boolean hasOnForegroundInfoChangedMethod(Class<?> cls) {
+        for (Method m : cls.getDeclaredMethods()) {
+            if ("onForegroundInfoChanged".equals(m.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void handleSafeForegroundInfoChangedNew(HookBackend backend, ClassLoader cl) {
