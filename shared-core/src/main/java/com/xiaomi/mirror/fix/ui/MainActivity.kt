@@ -68,6 +68,7 @@ import com.xiaomi.mirror.fix.ui.layout.rememberWindowMetrics
 import com.xiaomi.mirror.fix.ui.navigation.PredictiveNavDisplay
 import com.xiaomi.mirror.fix.ui.notifications.NotificationHistoryScreen
 import com.xiaomi.mirror.fix.ui.notifications.NotificationsTab
+import com.xiaomi.mirror.fix.ui.theme.AppearanceSettingsScreen
 import com.xiaomi.mirror.fix.ui.theme.LocalOverlayBackdrop
 import com.xiaomi.mirror.fix.ui.theme.MiMirrorFixTheme
 import com.xiaomi.mirror.fix.ui.theme.NavigationBarStyle
@@ -787,7 +788,7 @@ private fun ControlCenterApp(
                     entry<AppRoute.Appearance>(swipeDismiss = swipeDismiss) {
                         AppearanceSettingsScreen(
                             appearance = appearance,
-                            onUpdateAppearance = { viewModel.updateAppearance(it) },
+                            onUpdateAppearance = { updated -> viewModel.updateAppearance(updated) },
                             onBack = { popRoute() }
                         )
                     }
