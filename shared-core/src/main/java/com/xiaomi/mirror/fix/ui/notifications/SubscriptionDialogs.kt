@@ -481,7 +481,7 @@ internal fun IncomingBlockedAppsDialog(
             val cleanPkg = peerApp.packageName.trim()
             if (cleanPkg.isNotEmpty() && !merged.containsKey(cleanPkg)) {
                 val baseLabel = peerApp.label.ifBlank { cleanPkg }
-                merged[cleanPkg] = peerApp.copy(label = "$baseLabel [对端设备]")
+                merged[cleanPkg] = peerApp.copy(label = "$baseLabel [对方已装]")
             }
         }
         PresetAppCatalog.buildFallbackCatalogApps().forEach { preset ->
@@ -579,7 +579,7 @@ internal fun AppMultiPickerDialog(
                 val missingTag = when {
                     allowManualPackageInput -> "已添加"
                     !isRemoteMode -> "本机未安装"
-                    hasRemoteApps -> "对端未检测到"
+                    hasRemoteApps -> "对方未安装"
                     else -> "已订阅"
                 }
                 InstalledAppInfo(
@@ -692,7 +692,7 @@ internal fun AppMultiPickerDialog(
                     item(key = "picker_local_toggle") {
                         SwitchPreference(
                             title = "附带本机独有应用",
-                            summary = "默认仅展示对端设备已安装应用，开启后额外列出本机应用供参考",
+                            summary = "默认仅显示对方已安装应用，开启后可附带本机应用",
                             checked = includeLocalApps,
                             insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
                             onCheckedChange = { includeLocalApps = it }
@@ -734,7 +734,7 @@ internal fun AppMultiPickerDialog(
                         )
                         if (isRemoteMode && onRefreshRemote != null) {
                             TextButton(
-                                text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
+                                text = if (remoteCatalog?.loading == true) "同步中" else "刷新应用",
                                 enabled = remoteCatalog?.loading != true,
                                 onClick = onRefreshRemote,
                                 insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
@@ -929,7 +929,7 @@ internal fun NativeSubscriptionEditorDialog(
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
-                        text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
+                        text = if (remoteCatalog?.loading == true) "同步中" else "刷新应用",
                         enabled = remoteCatalog?.loading != true,
                         onClick = { onRefreshRemoteApps(devId) }
                     )

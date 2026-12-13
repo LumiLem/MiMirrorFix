@@ -68,7 +68,7 @@ internal fun HistoryFilterDialog(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 HistoryFilterGroup(
-                    title = "通道",
+                    title = "来源",
                     options = HistoryChannelFilter.entries.map { it.label to (filter.channel == it) },
                     onSelect = { index ->
                         onFilterChange(filter.copy(channel = HistoryChannelFilter.entries[index]))
@@ -101,7 +101,7 @@ internal fun HistoryFilterDialog(
 
                 if (hasTransportData) {
                     HistoryFilterGroup(
-                        title = "传输途径",
+                        title = "连接方式",
                         options = HistoryTransportFilter.entries.map { it.label to (filter.transport == it) },
                         onSelect = { index ->
                             onFilterChange(filter.copy(transport = HistoryTransportFilter.entries[index]))
@@ -130,7 +130,7 @@ internal fun HistoryFilterDialog(
                         devices.forEach { add("${it.label}（${it.count}）" to (filter.deviceKey == it.key)) }
                     }
                     HistoryFilterGroup(
-                        title = "对端设备",
+                        title = "对方设备",
                         options = options,
                         onSelect = { index ->
                             if (index == 0) {

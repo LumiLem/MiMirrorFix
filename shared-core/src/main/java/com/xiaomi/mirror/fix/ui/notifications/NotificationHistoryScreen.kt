@@ -297,7 +297,7 @@ fun NotificationHistoryScreen(
         actions = {
             if (snapshot.entries.isNotEmpty()) {
                 AdaptiveTopBarIconButton(
-                    onClick = { clearRequest = HistoryClearRequest(channel = null, label = "全部通道") },
+                    onClick = { clearRequest = HistoryClearRequest(channel = null, label = "全部历史") },
                     imageVector = AppSymbols.Delete,
                     contentDescription = "清空收发历史"
                 )
@@ -333,7 +333,7 @@ fun NotificationHistoryScreen(
                 onDismiss = { inspectedEntry = null },
                 onCopy = { payload ->
                     if (copyToClipboard(context, "MiMirrorFix 通知记录", payload)) {
-                        notify("已复制诊断详情到剪贴板")
+                        notify("已复制详情到剪贴板")
                     } else {
                         notify("复制失败：剪贴板不可用", 3000L)
                     }
@@ -372,9 +372,9 @@ fun NotificationHistoryScreen(
                     "清空「${request?.label.orEmpty()}」历史？"
                 },
                 summary = if (clearsAllChannels) {
-                    "将删除双端宿主缓存与本机 SQLite 归档中的全部历史记录，不影响当前规则和订阅配置。"
+                    "将清空全部收发历史记录，不影响当前的转发规则和订阅设置。"
                 } else {
-                    "仅删除「${request?.label.orEmpty()}」通道的缓存与本地归档，另一通道保持不变。"
+                    "仅清空「${request?.label.orEmpty()}」的收发历史，其他记录保持不变。"
                 },
                 confirmText = "确认清空",
                 onDismiss = { clearRequest = null },
@@ -434,7 +434,7 @@ fun NotificationHistoryScreen(
         if (disconnected != null) {
             item(key = "history_banner_disconnected") {
                 HistoryNoticeCard(
-                    title = "部分通道未连接",
+                    title = "部分服务未连接",
                     summary = disconnected,
                     actionText = "立即刷新",
                     onAction = onRefresh
@@ -518,7 +518,7 @@ private fun LazyListScope.historyEntryItems(
     }
 }
 
-/** 未连接通道的一句话说明；两个通道都在线时返回 null，页面不出现该提示。 */
+/** 未连接服务的一句话说明；两个服务都在线时返回 null，页面不出现该提示。 */
 private fun disconnectedChannelSummary(snapshot: NotifyHistorySnapshot): String? {
     if (snapshot.vaAlive && snapshot.milinkAlive) return null
     val parts = buildList {
@@ -529,7 +529,7 @@ private fun disconnectedChannelSummary(snapshot: NotifyHistorySnapshot): String?
             add("原生通知" + (snapshot.milinkError?.let { "（$it）" } ?: "未连接"))
         }
     }
-    return parts.joinToString("；") + "。对应宿主被系统回收或未加载时无法读取历史，重启宿主后即可恢复。"
+    return parts.joinToString("；") + "。对应系统应用未启动或需要重启，重启后即可同步最新记录。"
 }
 
 /**
@@ -597,10 +597,10 @@ private fun HistoryEmptyCard(
     onOpenFilter: () -> Unit
 ) {
     val (title, summary) = when {
-        snapshot.loading -> "正在读取宿主历史记录…" to "首次进入需要等待宿主进程启动，稍候会自动刷新。"
+        snapshot.loading -> "正在读取历史记录…" to "正在连接系统应用获取最新记录，请稍候。"
         !snapshot.enabled -> "通知历史记录已关闭" to "在右上角菜单中重新开启，之后新的收发记录会自动出现在这里。"
         snapshot.entries.isEmpty() -> "暂无收发历史记录" to
-            "更新模块后需强行停止或重启一次「超级小爱」和「设备互联」，之后新的通知发送、接收与拦截都会自动记录。"
+            "更新模块后需重启一次「超级小爱」和「设备互联」，之后新的收发通知会自动记录在这里。"
         else -> "没有符合当前条件的记录" to "在搜索框里换个关键词，或在右上角菜单中调整筛选条件。"
     }
     Card(
@@ -760,7 +760,7 @@ private fun HistoryEntryCard(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val peerDisplay = entry.peerName.ifBlank { entry.peerId.ifBlank { "未标识设备" } }
+                    val peerDisplay = entry.peerName.ifBlank { entry.peerId.ifBlank { "未知设备" } }
                     Text(
                         text = "${if (isOutgoing) "发往" else "来自"}: $peerDisplay",
                         fontSize = 12.sp,

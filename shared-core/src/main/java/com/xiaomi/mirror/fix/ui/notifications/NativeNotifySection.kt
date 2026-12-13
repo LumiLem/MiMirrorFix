@@ -178,7 +178,7 @@ internal fun LazyListScope.nativeNotifyCoreItems(
 
             val openSettingsSummary = when {
                 milinkScopeMissing && !nativeNotifyState.alive ->
-                    "未勾选设备互联作用域，点击后将降级打开小米互联主页"
+                    "未勾选设备互联，点击将改打开小米互联主页"
                 isTablet && unlockPadNativeNotify ->
                     "前往系统「跨设备通知」双标签收发页（已与手机端保持一致）"
                 isTablet ->

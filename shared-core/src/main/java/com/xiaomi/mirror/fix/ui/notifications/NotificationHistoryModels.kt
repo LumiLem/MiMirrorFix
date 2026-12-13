@@ -8,9 +8,9 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 
-/** 通道筛选：key 直接对应宿主写入历史文件的 channel 字段。 */
+/** 转发来源筛选：key 直接对应写入历史记录的 channel 字段。 */
 internal enum class HistoryChannelFilter(val label: String, val key: String?) {
-    ALL("全部通道", null),
+    ALL("全部来源", null),
     VOICE_ASSIST("超级小爱", NotifyHistoryStore.CHANNEL_VA),
     NATIVE("原生通知", NotifyHistoryStore.CHANNEL_MILINK)
 }
@@ -31,10 +31,10 @@ internal enum class HistoryStatusFilter(val label: String, val key: String?) {
 }
 
 internal enum class HistoryTransportFilter(val label: String, val key: String?) {
-    ALL("全部途径", null),
-    NEARBY("近场", NotifyHistoryStore.TRANSPORT_NEARBY),
+    ALL("全部方式", null),
+    NEARBY("附近直连", NotifyHistoryStore.TRANSPORT_NEARBY),
     CLOUD("云端", NotifyHistoryStore.TRANSPORT_CLOUD),
-    REDIRECT("云端转近场", NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL)
+    REDIRECT("转附近直连", NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL)
 }
 
 internal enum class HistoryKindFilter(val label: String) {
@@ -193,8 +193,8 @@ internal fun statusToneOf(status: String): BadgeTone = when (status) {
 
 internal fun transportLabelOf(transport: String): String = when (transport) {
     NotifyHistoryStore.TRANSPORT_CLOUD -> "云端"
-    NotifyHistoryStore.TRANSPORT_NEARBY -> "近场"
-    NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL -> "云端转近场"
+    NotifyHistoryStore.TRANSPORT_NEARBY -> "附近直连"
+    NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL -> "转附近直连"
     else -> ""
 }
 
@@ -307,19 +307,19 @@ internal fun buildHistoryDetailText(entry: NotifyHistoryEntry): String = buildSt
     if (entry.repeatCount > 1) {
         appendLine("首次: ${historyFullTimestamp(entry.timestampMs)}")
     }
-    appendLine("通道: ${channelLabelOf(entry)}")
+    appendLine("来源: ${channelLabelOf(entry)}")
     appendLine("方向: ${directionLabelOf(entry)}")
     appendLine("状态: ${statusLabelOf(entry.status)}")
     if (entry.repeatCount > 1) {
         appendLine("重复: ${entry.repeatCount} 次，最近 ${historyFullTimestamp(entry.lastTimestampMs)}")
     }
-    if (entry.transport.isNotBlank()) appendLine("传输: ${transportLabelOf(entry.transport)}")
+    if (entry.transport.isNotBlank()) appendLine("连接方式: ${transportLabelOf(entry.transport)}")
     if (entry.appName.isNotBlank()) appendLine("应用名: ${entry.appName}")
     if (entry.packageName.isNotBlank()) appendLine("包名: ${entry.packageName}")
-    if (entry.peerName.isNotBlank()) appendLine("对端设备: ${entry.peerName}")
-    if (entry.peerId.isNotBlank()) appendLine("对端 ID: ${entry.peerId}")
+    if (entry.peerName.isNotBlank()) appendLine("对方设备: ${entry.peerName}")
+    if (entry.peerId.isNotBlank()) appendLine("设备 ID: ${entry.peerId}")
     if (entry.title.isNotBlank()) appendLine("标题: ${entry.title}")
     if (entry.content.isNotBlank()) appendLine("正文: ${entry.content}")
-    if (entry.reason.isNotBlank()) appendLine("诊断说明: ${entry.reason}")
-    if (entry.extra.isNotBlank()) append("附加信息: ${entry.extra}")
+    if (entry.reason.isNotBlank()) appendLine("状态说明: ${entry.reason}")
+    if (entry.extra.isNotBlank()) append("补充信息: ${entry.extra}")
 }.trim()

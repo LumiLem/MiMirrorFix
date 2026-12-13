@@ -234,24 +234,24 @@ private fun detailRows(entry: NotifyHistoryEntry, hideContent: Boolean): List<Tr
         }
         if (entry.appName.isNotBlank()) add(Triple("应用名", entry.appName, normalColor))
         if (entry.packageName.isNotBlank()) add(Triple("包名", entry.packageName, normalColor))
-        if (entry.peerName.isNotBlank()) add(Triple("对端设备", entry.peerName, normalColor))
-        if (entry.peerId.isNotBlank()) add(Triple("对端 ID", entry.peerId, normalColor))
+        if (entry.peerName.isNotBlank()) add(Triple("对方设备", entry.peerName, normalColor))
+        if (entry.peerId.isNotBlank()) add(Triple("设备 ID", entry.peerId, normalColor))
         val transport = transportLabelOf(entry.transport)
-        if (transport.isNotEmpty()) add(Triple("传输途径", transport, normalColor))
+        if (transport.isNotEmpty()) add(Triple("连接方式", transport, normalColor))
         if (entry.title.isNotBlank()) add(Triple("标题", entry.title, normalColor))
         if (entry.content.isNotBlank()) add(Triple("正文", entry.content, normalColor))
         if (entry.title.isBlank() && entry.content.isBlank()) {
             add(
                 Triple(
                     "正文",
-                    if (hideContent) "已在隐私模式下隐藏" else "该通知本身不携带文本",
+                    if (hideContent) "已在隐私模式下隐藏" else "该通知没有正文内容",
                     normalColor
                 )
             )
         }
         if (entry.reason.isNotBlank()) {
-            add(Triple("诊断说明", entry.reason, if (entry.status == NotifyHistoryStore.STATUS_FAILED) errorColor else normalColor))
+            add(Triple("状态说明", entry.reason, if (entry.status == NotifyHistoryStore.STATUS_FAILED) errorColor else normalColor))
         }
-        if (entry.extra.isNotBlank()) add(Triple("附加信息", entry.extra, normalColor))
+        if (entry.extra.isNotBlank()) add(Triple("补充信息", entry.extra, normalColor))
     }
 }

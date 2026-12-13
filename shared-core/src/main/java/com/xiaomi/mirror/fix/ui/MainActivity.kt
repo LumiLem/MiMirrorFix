@@ -1477,7 +1477,7 @@ private fun ControlCenterApp(
                                     showStatus(
                                         when {
                                             ok && err.isBlank() -> "已清空收发历史"
-                                            ok -> "已清空本地归档（$err）"
+                                            ok -> "已清空本地记录（部分服务未连接：$err）"
                                             else -> "清空失败: $err"
                                         },
                                         longDuration = !ok || err.isNotBlank()

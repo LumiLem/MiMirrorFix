@@ -91,7 +91,7 @@ internal fun BoxScope.HistoryTopBarMenu(
                     onClick = actions.onOpenFilter
                 ),
                 DropdownItem(
-                    text = "本地归档",
+                    text = "记录保留",
                     summary = "保留${snapshot.retentionPolicy.label}",
                     children = HistoryRetentionPolicy.entries.map { policy ->
                         DropdownItem(
@@ -118,8 +118,8 @@ internal fun BoxScope.HistoryTopBarMenu(
                 DropdownItem(
                     text = "清空历史",
                     children = listOf(
-                        DropdownItem(text = "超级小爱历史…", onClick = actions.onClearVoiceAssist),
-                        DropdownItem(text = "原生通知历史…", onClick = actions.onClearNative)
+                        DropdownItem(text = "仅清空超级小爱…", onClick = actions.onClearVoiceAssist),
+                        DropdownItem(text = "仅清空原生通知…", onClick = actions.onClearNative)
                     )
                 )
             )

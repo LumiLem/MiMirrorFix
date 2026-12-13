@@ -428,9 +428,9 @@ public final class MilinkNotificationHelper {
             if (error != null) {
                 reason = "发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName());
             } else if (isRedirectLocal) {
-                reason = "非白名单应用已自动转近场发出" + modeSuffix;
+                reason = "已自动改用附近直连发出" + modeSuffix;
             } else {
-                reason = "已通过近场通道发出" + modeSuffix;
+                reason = "已通过附近直连发出" + modeSuffix;
             }
 
             Context bestCtx = context != null ? context : sAppContext;
@@ -482,7 +482,7 @@ public final class MilinkNotificationHelper {
 
         String status = error == null ? NotifyHistoryStore.STATUS_SENT : NotifyHistoryStore.STATUS_FAILED;
         String reason = error == null
-                ? ("已通过小米云端发出" + modeSuffix)
+                ? ("已通过云端发出" + modeSuffix)
                 : ("云端发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
 
         Context bestCtx = context != null ? context : sAppContext;
@@ -1532,8 +1532,8 @@ public final class MilinkNotificationHelper {
         out.put("updatedAt", 0L);
         out.put("apps", new JSONArray());
         out.put("message", sent
-                ? "对端暂未响应应用列表请求（可能离线或未在对方设备上激活 MiMirrorFix）"
-                : "当前 Continuity 消息通道未就绪，请确认对方在局域网内并开启互联");
+                ? "对方设备暂未响应应用列表请求（可能离线或未启用本模块）"
+                : "当前跨设备连接未就绪，请确认对方在局域网内并开启互联");
         return out;
     }
 
@@ -1541,7 +1541,7 @@ public final class MilinkNotificationHelper {
         if (!isPadBuild()) {
             JSONObject out = new JSONObject();
             out.put("success", false);
-            out.put("error", "当前为手机形态，不使用平板近场接收开关");
+            out.put("error", "当前为手机设备，不支持平板通知接收开关");
             return out;
         }
         boolean enabled = payload.optBoolean("enabled", true);
@@ -2420,16 +2420,16 @@ public final class MilinkNotificationHelper {
                 reason = customReason;
             } else if (showType == -1) {
                 status = NotifyHistoryStore.STATUS_BLOCKED;
-                reason = "被系统白名单拦截（可开启「突破 6 应用限制」）";
+                reason = "仅支持默认 6 款应用（可在设置开启「支持全部第三方应用」）";
             } else if (showType == 0) {
                 status = NotifyHistoryStore.STATUS_SKIPPED;
-                reason = "系统静默忽略（showType=0）";
+                reason = "系统设为静默，未在本机弹出";
             } else if (showType == 2) {
                 status = NotifyHistoryStore.STATUS_RECEIVED;
-                reason = "已收妥 · 镜像联动小窗展示" + modeSuffix;
+                reason = "已收到 · 支持小窗打开镜像" + modeSuffix;
             } else {
                 status = NotifyHistoryStore.STATUS_RECEIVED;
-                reason = "已收妥 · 弹窗卡片展示" + modeSuffix;
+                reason = "已收到 · 弹窗展示" + modeSuffix;
             }
 
             Context bestCtx = context != null ? context : sAppContext;

@@ -495,7 +495,7 @@ public final class VoiceAssistBridgeHandler {
                 FocusIslandSyncHelper.cancelIncomingFocusBySlot(ctx, sourceDev, pkg, srcTag, srcId);
                 String expectedTag = FocusIslandSyncHelper.computeVoiceAssistForwardTag(sourceDev, pkg, srcTag, srcId);
                 sHistoryStore.markSlotWithdrawn(
-                        ctx, NotifyHistoryStore.CHANNEL_VA, pkg, expectedTag, " · 手机端移除后已自动撤回"
+                        ctx, NotifyHistoryStore.CHANNEL_VA, pkg, expectedTag, " · 已随手机端关闭自动撤回"
                 );
                 return true;
             }
@@ -507,7 +507,7 @@ public final class VoiceAssistBridgeHandler {
             String content = notifJson.optString("content", "");
             String verifyCode = notifJson.optString("verifyCode", "");
             String renderHint = !verifyCode.isEmpty()
-                    ? "验证码超级岛"
+                    ? "验证码"
                     : (notifJson.has("mmfFocus") ? "超级岛样式" : "");
 
             recordRecentIncomingApp(pkg, appName);
@@ -533,7 +533,7 @@ public final class VoiceAssistBridgeHandler {
                         content,
                         lookupDeviceTransportCached(peerId),
                         NotifyHistoryStore.STATUS_BLOCKED,
-                        "已在接收端应用拒收列表中拦截",
+                        "已拦截：该应用在拒收名单中",
                         renderHint
                 );
             }
@@ -583,7 +583,7 @@ public final class VoiceAssistBridgeHandler {
                     content,
                     lookupDeviceTransportCached(peerId),
                     NotifyHistoryStore.STATUS_BLOCKED,
-                    "通知投递前已被接收端拦截",
+                    "已拦截：该应用在拒收名单中",
                     ""
             );
         }
@@ -630,11 +630,11 @@ public final class VoiceAssistBridgeHandler {
 
             String modeDesc;
             if (!verifyCode.isEmpty()) {
-                modeDesc = "验证码超级岛";
+                modeDesc = "验证码";
             } else if (notifJson.has("mmfFocus")) {
                 JSONObject focusObj = notifJson.optJSONObject("mmfFocus");
                 boolean isFallback = focusObj != null && focusObj.optBoolean("fallback", false);
-                modeDesc = isFallback ? "通用超级岛降级" : "超级岛样式同步";
+                modeDesc = isFallback ? "兼容超级岛" : "超级岛样式";
             } else {
                 modeDesc = "普通通知";
             }
@@ -754,7 +754,7 @@ public final class VoiceAssistBridgeHandler {
                         content,
                         "",
                         NotifyHistoryStore.STATUS_SKIPPED,
-                        "未进入转发流程：可能未命中转发规则、屏幕亮起或免打扰限制",
+                        "未转发：可能未匹配规则，或受亮屏/免打扰限制",
                         "未转发"
                 );
             }, PRE_SEND_TIMEOUT_MS);
@@ -941,13 +941,13 @@ public final class VoiceAssistBridgeHandler {
         String verifyCodeExtra = extras.getString("verify_code", "");
         String modeLabel;
         if ("synced_island".equals(renderMode)) {
-            modeLabel = "超级岛样式还原";
+            modeLabel = "超级岛样式";
         } else if ("fallback_island".equals(renderMode)) {
-            modeLabel = "通用超级岛降级";
+            modeLabel = "兼容超级岛";
         } else if (verifyCodeExtra != null && !verifyCodeExtra.isEmpty()) {
-            modeLabel = "验证码超级岛";
+            modeLabel = "验证码";
         } else if ("native_island".equals(renderMode) || extras.containsKey("miui.focus.param")) {
-            modeLabel = "超级岛焦点卡片";
+            modeLabel = "超级岛样式";
         } else {
             modeLabel = "普通通知";
         }
@@ -973,7 +973,7 @@ public final class VoiceAssistBridgeHandler {
                 content,
                 lookupDeviceTransportCached(peerId),
                 NotifyHistoryStore.STATUS_RECEIVED,
-                "已收妥 · " + modeLabel,
+                "已收到 · " + modeLabel,
                 tag != null ? tag : "",
                 coalesceKey,
                 coalesceWindowMs
