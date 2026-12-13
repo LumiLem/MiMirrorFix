@@ -30,6 +30,7 @@ internal class HistoryMenuActions(
     val onToggleHideContent: () -> Unit,
     val onOpenFilter: () -> Unit,
     val onUpdateRetention: (HistoryRetentionPolicy) -> Unit,
+    val onToggleDebugLog: () -> Unit,
     val onCopyAll: () -> Unit,
     val onShare: () -> Unit,
     val onSaveToFile: () -> Unit,
@@ -91,15 +92,24 @@ internal fun BoxScope.HistoryTopBarMenu(
                     onClick = actions.onOpenFilter
                 ),
                 DropdownItem(
-                    text = "记录保留",
-                    summary = "保留${snapshot.retentionPolicy.label}",
+                    text = "记录选项",
+                    summary = if (snapshot.debugLog) {
+                        "保留${snapshot.retentionPolicy.label} · 调试日志"
+                    } else {
+                        "保留${snapshot.retentionPolicy.label}"
+                    },
                     children = HistoryRetentionPolicy.entries.map { policy ->
                         DropdownItem(
-                            text = policy.detail,
+                            text = "保留 ${policy.detail}",
                             selected = snapshot.retentionPolicy == policy,
                             onClick = { actions.onUpdateRetention(policy) }
                         )
-                    }
+                    } + DropdownItem(
+                        text = "详细调试日志",
+                        summary = "排查问题时开启，记录技术信息",
+                        selected = snapshot.debugLog,
+                        onClick = actions.onToggleDebugLog
+                    )
                 )
             )
         ),

@@ -521,7 +521,7 @@ public final class VoiceAssistBridgeHandler {
             if (blocked) {
                 Context ctx = resolveBestContext();
                 String finalAppName = !appName.isEmpty() ? appName : resolveLocalPackageLabel(pkg);
-                sHistoryStore.record(
+                sHistoryStore.recordCoalesced(
                         ctx,
                         NotifyHistoryStore.CHANNEL_VA,
                         NotifyHistoryStore.DIR_INCOMING,
@@ -534,7 +534,10 @@ public final class VoiceAssistBridgeHandler {
                         lookupDeviceTransportCached(peerId),
                         NotifyHistoryStore.STATUS_BLOCKED,
                         "已拦截：该应用在拒收名单中",
-                        renderHint
+                        renderHint,
+                        "",
+                        0L,
+                        "stage=incoming_rpc; blockedBy=incoming_list; hasFocus=" + (notifJson.has("mmfFocus") ? 1 : 0)
                 );
             }
             return blocked;
@@ -571,7 +574,7 @@ public final class VoiceAssistBridgeHandler {
             String finalAppName = !appName.trim().isEmpty()
                     ? appName.trim()
                     : (peer != null && !peer.appName.isEmpty() ? peer.appName : resolveLocalPackageLabel(pkg));
-            sHistoryStore.record(
+            sHistoryStore.recordCoalesced(
                     resolveBestContext(),
                     NotifyHistoryStore.CHANNEL_VA,
                     NotifyHistoryStore.DIR_INCOMING,
@@ -584,7 +587,10 @@ public final class VoiceAssistBridgeHandler {
                     lookupDeviceTransportCached(peerId),
                     NotifyHistoryStore.STATUS_BLOCKED,
                     "已拦截：该应用在拒收名单中",
-                    ""
+                    "",
+                    "",
+                    0L,
+                    "stage=incoming_notify; blockedBy=incoming_list; tag=" + (tag != null ? tag : "")
             );
         }
         return blocked;
@@ -628,15 +634,24 @@ public final class VoiceAssistBridgeHandler {
             String verifyCode = notifJson.optString("verifyCode", "");
             String targetDeviceId = resolveTargetDeviceIdFromArgs(args, extraIdx);
 
+            JSONObject focusObj = notifJson.optJSONObject("mmfFocus");
             String modeDesc;
+            String focusKind;
+            int picsCount = -1;
             if (!verifyCode.isEmpty()) {
                 modeDesc = "验证码";
+                focusKind = "code";
             } else if (notifJson.has("mmfFocus")) {
-                JSONObject focusObj = notifJson.optJSONObject("mmfFocus");
                 boolean isFallback = focusObj != null && focusObj.optBoolean("fallback", false);
                 modeDesc = isFallback ? "兼容超级岛" : "超级岛样式";
+                focusKind = isFallback ? "fallback" : "native";
+                JSONObject picsObj = focusObj != null ? focusObj.optJSONObject("pics") : null;
+                if (picsObj != null) {
+                    picsCount = picsObj.length();
+                }
             } else {
                 modeDesc = "普通通知";
+                focusKind = "none";
             }
 
             String transport = lookupDeviceTransportCached(targetDeviceId);
@@ -653,6 +668,21 @@ public final class VoiceAssistBridgeHandler {
                     : "";
             long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
 
+            StringBuilder dbg = new StringBuilder();
+            dbg.append("focus=").append(focusKind);
+            if (picsCount >= 0) {
+                dbg.append("; pics=").append(picsCount);
+            }
+            dbg.append("; slot=").append(notifTag).append('#').append(notifId);
+            dbg.append("; bypassAll=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN) ? 1 : 0);
+            dbg.append("; bypassFocus=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS) ? 1 : 0);
+            if (error != null) {
+                dbg.append("; err=").append(error.getClass().getSimpleName());
+                if (error.getMessage() != null) {
+                    dbg.append(':').append(error.getMessage());
+                }
+            }
+
             sHistoryStore.recordCoalesced(
                     resolveBestContext(),
                     NotifyHistoryStore.CHANNEL_VA,
@@ -668,7 +698,8 @@ public final class VoiceAssistBridgeHandler {
                     reason,
                     modeDesc,
                     coalesceKey,
-                    coalesceWindowMs
+                    coalesceWindowMs,
+                    dbg.toString()
             );
         } catch (Throwable ignored) {
         }
@@ -742,7 +773,10 @@ public final class VoiceAssistBridgeHandler {
                 }
                 if (!pending) return;
                 Context ctx = context != null ? context : resolveBestContext();
-                sHistoryStore.record(
+                String candidateDbg = "stage=candidate_timeout; timeoutMs=" + PRE_SEND_TIMEOUT_MS
+                        + "; bypassAll=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN) ? 1 : 0)
+                        + "; bypassFocus=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS) ? 1 : 0);
+                sHistoryStore.recordCoalesced(
                         ctx,
                         NotifyHistoryStore.CHANNEL_VA,
                         NotifyHistoryStore.DIR_OUTGOING,
@@ -755,7 +789,10 @@ public final class VoiceAssistBridgeHandler {
                         "",
                         NotifyHistoryStore.STATUS_SKIPPED,
                         "未转发：可能未匹配规则，或受亮屏/免打扰限制",
-                        "未转发"
+                        "未转发",
+                        "",
+                        0L,
+                        candidateDbg
                 );
             }, PRE_SEND_TIMEOUT_MS);
         } catch (Throwable ignored) {
@@ -961,6 +998,11 @@ public final class VoiceAssistBridgeHandler {
                 : "";
         long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
 
+        String inDebug = "render=" + (renderMode != null ? renderMode : "none")
+                + "; slot=" + (tag != null ? tag : "")
+                + "; focusExtra=" + (extras.containsKey("miui.focus.param") ? 1 : 0)
+                + "; sysuiEnh=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED) ? 1 : 0);
+
         sHistoryStore.recordCoalesced(
                 resolveBestContext(),
                 NotifyHistoryStore.CHANNEL_VA,
@@ -976,7 +1018,8 @@ public final class VoiceAssistBridgeHandler {
                 "已收到 · " + modeLabel,
                 tag != null ? tag : "",
                 coalesceKey,
-                coalesceWindowMs
+                coalesceWindowMs,
+                inDebug
         );
     }
 
@@ -1764,7 +1807,8 @@ public final class VoiceAssistBridgeHandler {
                 case "set_history_config": {
                     Boolean enabled = payload.has("enabled") ? payload.optBoolean("enabled") : null;
                     Boolean hideContent = payload.has("hideContent") ? payload.optBoolean("hideContent") : null;
-                    return BridgeProtocol.okBundle(sHistoryStore.setConfig(context, enabled, hideContent).toString());
+                    Boolean debugLog = payload.has("debugLog") ? payload.optBoolean("debugLog") : null;
+                    return BridgeProtocol.okBundle(sHistoryStore.setConfig(context, enabled, hideContent, debugLog).toString());
                 }
                 default:
                     return BridgeProtocol.errorBundle("unknown voiceassist action: " + action);

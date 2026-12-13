@@ -46,8 +46,10 @@ public final class NotifyHistoryStore {
     private static final String PREFS_NAME = "mmf_notify_history_prefs";
     private static final String KEY_ENABLED = "history_enabled";
     private static final String KEY_HIDE_CONTENT = "history_hide_content";
+    private static final String KEY_DEBUG_LOG = "history_debug_log";
     private static final int MAX_TITLE_CHARS = 48;
     private static final int MAX_CONTENT_CHARS = 96;
+    private static final int MAX_DEBUG_CHARS = 320;
     private static final long DEDUP_WINDOW_MS = 1500L;
     /** 常驻/进度类「已跳过」记录去重窗口拉长，避免每 1~2 秒的进度刷新挤爆环形配额。 */
     private static final long SKIP_DEDUP_WINDOW_MS = 5 * 60 * 1000L;
@@ -72,6 +74,7 @@ public final class NotifyHistoryStore {
     private volatile boolean loaded = false;
     private volatile boolean enabled = true;
     private volatile boolean hideContent = false;
+    private volatile boolean debugLog = false;
     private volatile Context appContext;
     private Handler ioHandler;
 
@@ -95,6 +98,7 @@ public final class NotifyHistoryStore {
                 SharedPreferences prefs = ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
                 enabled = prefs.getBoolean(KEY_ENABLED, true);
                 hideContent = prefs.getBoolean(KEY_HIDE_CONTENT, false);
+                debugLog = prefs.getBoolean(KEY_DEBUG_LOG, false);
             } catch (Throwable ignored) {
             }
             try {
@@ -123,6 +127,11 @@ public final class NotifyHistoryStore {
         return enabled;
     }
 
+    public boolean isDebugLogEnabled(Context context) {
+        ensureLoaded(context);
+        return debugLog;
+    }
+
     public void record(
             Context context,
             String channel,
@@ -140,7 +149,7 @@ public final class NotifyHistoryStore {
     ) {
         recordCoalesced(
                 context, channel, direction, pkg, appName, peerId, peerName,
-                title, content, transport, status, reason, extra, "", 0L
+                title, content, transport, status, reason, extra, "", 0L, ""
         );
     }
 
@@ -161,6 +170,30 @@ public final class NotifyHistoryStore {
             String coalesceKey,
             long coalesceWindowMs
     ) {
+        recordCoalesced(
+                context, channel, direction, pkg, appName, peerId, peerName,
+                title, content, transport, status, reason, extra, coalesceKey, coalesceWindowMs, ""
+        );
+    }
+
+    public void recordCoalesced(
+            Context context,
+            String channel,
+            String direction,
+            String pkg,
+            String appName,
+            String peerId,
+            String peerName,
+            String title,
+            String content,
+            String transport,
+            String status,
+            String reason,
+            String extra,
+            String coalesceKey,
+            long coalesceWindowMs,
+            String debugInfo
+    ) {
         ensureLoaded(context);
         if (!enabled) return;
 
@@ -176,6 +209,12 @@ public final class NotifyHistoryStore {
         String safeReason = safeTrim(reason);
         String safeExtra = safeTrim(extra);
         String safeCoalesceKey = safeTrim(coalesceKey);
+        boolean isAbnormalStatus = STATUS_FAILED.equals(safeStatus)
+                || STATUS_BLOCKED.equals(safeStatus)
+                || STATUS_SKIPPED.equals(safeStatus);
+        String safeDebug = (debugLog || isAbnormalStatus)
+                ? truncate(safeTrim(debugInfo), MAX_DEBUG_CHARS)
+                : "";
         String safeTitle = hideContent ? "" : truncate(safeTrim(title), MAX_TITLE_CHARS);
         String safeContent = hideContent ? "" : truncate(safeTrim(content), MAX_CONTENT_CHARS);
 
@@ -241,6 +280,9 @@ public final class NotifyHistoryStore {
                         if (!safeExtra.isEmpty()) matchedPrev.put("extra", safeExtra);
                         if (!safeTransport.isEmpty()) matchedPrev.put("transport", safeTransport);
                         if (!safePeerName.isEmpty()) matchedPrev.put("peerName", safePeerName);
+                        if (!safeDebug.isEmpty()) matchedPrev.put("debugInfo", safeDebug);
+                    } else if (!safeDebug.isEmpty() && matchedPrev.optString("debugInfo", "").isEmpty()) {
+                        matchedPrev.put("debugInfo", safeDebug);
                     }
                     matchedPrev.put("repeatCount",
                             Math.min(MAX_REPEAT_COUNT, matchedPrev.optInt("repeatCount", 1) + 1));
@@ -276,6 +318,9 @@ public final class NotifyHistoryStore {
                 item.put("lastTimestampMs", now);
                 if (!safeExtra.isEmpty()) {
                     item.put("extra", safeExtra);
+                }
+                if (!safeDebug.isEmpty()) {
+                    item.put("debugInfo", safeDebug);
                 }
                 entries.addFirst(item);
                 matchSignatures.put(item, matchSig);
@@ -334,6 +379,13 @@ public final class NotifyHistoryStore {
                 if (!curReason.contains("自动撤回")) {
                     try {
                         item.put("reason", curReason + safeSuffix);
+                        if (debugLog || !item.optString("debugInfo", "").isEmpty()) {
+                            String curDbg = item.optString("debugInfo", "");
+                            String nextDbg = curDbg.isEmpty()
+                                    ? ("withdrawn=1; at=" + now)
+                                    : (curDbg + "; withdrawn=1; at=" + now);
+                            item.put("debugInfo", truncate(nextDbg, MAX_DEBUG_CHARS));
+                        }
                         coalesceKeys.remove(item);
                         scheduleFlushLocked();
                     } catch (Throwable ignored) {
@@ -355,6 +407,7 @@ public final class NotifyHistoryStore {
         JSONObject out = new JSONObject();
         out.put("enabled", enabled);
         out.put("hideContent", hideContent);
+        out.put("debugLog", debugLog);
         out.put("entries", arr);
         return out;
     }
@@ -384,10 +437,20 @@ public final class NotifyHistoryStore {
         out.put("cleared", true);
         out.put("enabled", enabled);
         out.put("hideContent", hideContent);
+        out.put("debugLog", debugLog);
         return out;
     }
 
     public JSONObject setConfig(Context context, Boolean newEnabled, Boolean newHideContent) throws Exception {
+        return setConfig(context, newEnabled, newHideContent, null);
+    }
+
+    public JSONObject setConfig(
+            Context context,
+            Boolean newEnabled,
+            Boolean newHideContent,
+            Boolean newDebugLog
+    ) throws Exception {
         ensureLoaded(context);
         Context ctx = context != null ? context.getApplicationContext() : appContext;
         synchronized (lock) {
@@ -400,12 +463,16 @@ public final class NotifyHistoryStore {
                 // 关掉开关后列表还会出现既无正文也无占位文案的空洞行。
                 hideContent = newHideContent;
             }
+            if (newDebugLog != null) {
+                debugLog = newDebugLog;
+            }
             if (ctx != null) {
                 try {
                     ctx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                             .edit()
                             .putBoolean(KEY_ENABLED, enabled)
                             .putBoolean(KEY_HIDE_CONTENT, hideContent)
+                            .putBoolean(KEY_DEBUG_LOG, debugLog)
                             .apply();
                 } catch (Throwable ignored) {
                 }
@@ -414,6 +481,7 @@ public final class NotifyHistoryStore {
         JSONObject out = new JSONObject();
         out.put("enabled", enabled);
         out.put("hideContent", hideContent);
+        out.put("debugLog", debugLog);
         return out;
     }
 

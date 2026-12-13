@@ -106,7 +106,9 @@ fun NotificationHistoryScreen(
     onRefresh: () -> Unit,
     onClear: (channel: String?) -> Unit,
     onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
+    onToggleDebugLog: (Boolean) -> Unit = {},
     onUpdateRetention: (HistoryRetentionPolicy) -> Unit = {},
+    exportEnvSummary: String = "",
     onSilentRefresh: () -> Unit = {},
     blockedIncomingPackages: Set<String> = emptySet(),
     onToggleBlockIncomingPackage: ((String, Boolean) -> Unit)? = null,
@@ -214,7 +216,7 @@ fun NotificationHistoryScreen(
     }
 
     fun copyEntries() {
-        val payload = buildHistoryExport(filteredEntries, snapshot.hideContent)
+        val payload = buildHistoryExport(filteredEntries, snapshot.hideContent, exportEnvSummary)
         if (copyToClipboard(context, "MiMirrorFix 收发历史", payload)) {
             notify("已复制 ${filteredEntries.size} 条记录到剪贴板")
         } else {
@@ -223,7 +225,7 @@ fun NotificationHistoryScreen(
     }
 
     fun shareEntries() {
-        val payload = buildHistoryExport(filteredEntries, snapshot.hideContent)
+        val payload = buildHistoryExport(filteredEntries, snapshot.hideContent, exportEnvSummary)
         val shared = if (payload.length > SHARE_TEXT_LIMIT) {
             payload.take(SHARE_TEXT_LIMIT) + "\n\n...（内容过长已截断，完整记录请使用「另存为文件」）"
         } else {
@@ -240,7 +242,7 @@ fun NotificationHistoryScreen(
     }
 
     fun saveEntries() {
-        pendingSavePayload = buildHistoryExport(filteredEntries, snapshot.hideContent)
+        pendingSavePayload = buildHistoryExport(filteredEntries, snapshot.hideContent, exportEnvSummary)
         val name = "notify-history-${SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date())}.txt"
         runCatching { saveDocumentLauncher.launch(name) }.onFailure {
             val payload = pendingSavePayload
@@ -263,6 +265,12 @@ fun NotificationHistoryScreen(
             menuOpen = false
             onUpdateRetention(policy)
             notify("已设置为保留${policy.detail}")
+        },
+        onToggleDebugLog = {
+            val next = !snapshot.debugLog
+            menuOpen = false
+            onToggleDebugLog(next)
+            notify(if (next) "已开启详细调试日志" else "已关闭详细调试日志")
         },
         onCopyAll = {
             menuOpen = false

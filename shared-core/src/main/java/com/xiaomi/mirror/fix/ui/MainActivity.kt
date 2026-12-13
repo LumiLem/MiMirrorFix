@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -1467,6 +1468,28 @@ private fun ControlCenterApp(
                     }
 
                     entry<AppRoute.History>(swipeDismiss = swipeDismiss) {
+                        val exportEnvSummary = remember(
+                            moduleVersionLabel,
+                            solutionMode,
+                            featureStates,
+                            vaStatus.alive,
+                            milinkStatus.alive,
+                            mirrorStatus.alive
+                        ) {
+                            val syncFocus = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
+                                ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND)
+                            val sysuiEnh = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
+                                ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
+                            val bypassFocus = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS]
+                                ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS)
+                            val nativeAll = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS]
+                                ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS)
+                            "${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})" +
+                                " | $moduleVersionLabel (${appContext.packageName})" +
+                                " | 方案=${solutionMode.key}" +
+                                " | 超级岛=$syncFocus, 亮屏超级岛=$bypassFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll" +
+                                " | 服务[小爱=${vaStatus.alive}, 互联=${milinkStatus.alive}, 跨屏=${mirrorStatus.alive}]"
+                        }
                         NotificationHistoryScreen(
                             snapshot = historySnapshot,
                             onBack = { popRoute() },
@@ -1499,11 +1522,22 @@ private fun ControlCenterApp(
                                     refreshHistory(silent = true)
                                 }
                             },
+                            onToggleDebugLog = { next ->
+                                scope.launch {
+                                    historySnapshot = historySnapshot.copy(debugLog = next)
+                                    val (ok, err) = client.setHistoryConfig(null, null, next)
+                                    if (!ok) {
+                                        showStatus("保存调试设置失败: $err", longDuration = true)
+                                    }
+                                    refreshHistory(silent = true)
+                                }
+                            },
                             onUpdateRetention = { policy ->
                                 scope.launch {
                                     historySnapshot = client.updateHistoryRetention(policy, historySnapshot)
                                 }
                             },
+                            exportEnvSummary = exportEnvSummary,
                             onSilentRefresh = { refreshHistory(silent = true) },
                             blockedIncomingPackages = vaStatus.blockedIncomingPackages.toSet(),
                             appLabels = historyAppLabels,

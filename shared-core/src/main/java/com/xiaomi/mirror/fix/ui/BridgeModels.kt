@@ -763,6 +763,7 @@ data class NotifyHistoryEntry(
     val status: String,
     val reason: String,
     val extra: String = "",
+    val debugInfo: String = "",
     val repeatCount: Int = 1,
     val lastTimestampMs: Long = 0L
 )
@@ -790,6 +791,7 @@ data class NotifyHistorySnapshot(
     val loading: Boolean = false,
     val enabled: Boolean = true,
     val hideContent: Boolean = false,
+    val debugLog: Boolean = false,
     val retentionPolicy: HistoryRetentionPolicy = HistoryRetentionPolicy.DAYS_30,
     val entries: List<NotifyHistoryEntry> = emptyList(),
     val vaAlive: Boolean = false,

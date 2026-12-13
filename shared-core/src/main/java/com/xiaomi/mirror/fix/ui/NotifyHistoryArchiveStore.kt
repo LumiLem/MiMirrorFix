@@ -39,6 +39,7 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
                 status TEXT NOT NULL,
                 reason TEXT NOT NULL,
                 extra TEXT NOT NULL,
+                debug_info TEXT NOT NULL DEFAULT '',
                 repeat_count INTEGER NOT NULL,
                 PRIMARY KEY (channel, entry_id)
             )
@@ -51,6 +52,11 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
         onCreate(db)
+        if (oldVersion < 2) {
+            runCatching {
+                db.execSQL("ALTER TABLE $TABLE_ARCHIVE ADD COLUMN debug_info TEXT NOT NULL DEFAULT ''")
+            }
+        }
     }
 
     fun upsertAndQuery(
@@ -83,6 +89,7 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
                 cv.put("status", item.status)
                 cv.put("reason", item.reason)
                 cv.put("extra", item.extra)
+                cv.put("debug_info", item.debugInfo)
                 cv.put("repeat_count", item.repeatCount.coerceAtLeast(1))
                 db.insertWithOnConflict(TABLE_ARCHIVE, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
             }
@@ -149,7 +156,7 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
             """
             SELECT channel, entry_id, timestamp_ms, last_timestamp_ms, direction,
                    package_name, app_name, peer_id, peer_name, title, content,
-                   transport, status, reason, extra, repeat_count
+                   transport, status, reason, extra, repeat_count, debug_info
             FROM $TABLE_ARCHIVE
             ORDER BY sort_time_ms DESC
             LIMIT ?
@@ -173,6 +180,7 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
                         status = cursor.getString(12),
                         reason = cursor.getString(13),
                         extra = cursor.getString(14),
+                        debugInfo = cursor.getString(16),
                         repeatCount = cursor.getInt(15).coerceAtLeast(1),
                         lastTimestampMs = cursor.getLong(3)
                     )
@@ -184,7 +192,7 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DB_NAME = "mmf_history_archive.db"
-        const val DB_VERSION = 1
+        const val DB_VERSION = 2
         const val TABLE_ARCHIVE = "notify_history_archive"
         const val DAY_MS = 86_400_000L
     }

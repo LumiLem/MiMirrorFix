@@ -278,10 +278,17 @@ internal fun historyFullTimestamp(tsMs: Long): String {
  * 隐私模式打开时这里逐条脱敏，而不是依赖「记录时本来就没写正文」：
  * 已有记录是带着正文存下来的，不做展示层脱敏就会从导出文件里泄露出去。
  */
-internal fun buildHistoryExport(entries: List<NotifyHistoryEntry>, hideContent: Boolean): String = buildString {
+internal fun buildHistoryExport(
+    entries: List<NotifyHistoryEntry>,
+    hideContent: Boolean,
+    envSummary: String = ""
+): String = buildString {
     appendLine("MiMirrorFix 通知收发历史导出")
     appendLine("导出时间: ${historyFullTimestamp(System.currentTimeMillis())}")
     appendLine("记录条数: ${entries.size}${if (hideContent) "（隐私模式：标题与正文已隐藏）" else ""}")
+    if (envSummary.isNotBlank()) {
+        appendLine("运行环境: ${envSummary.trim()}")
+    }
     appendLine("----------------------------------------")
     entries.map { it.maskedForDisplay(hideContent) }.forEach { entry ->
         val time = historyFullTimestamp(effectiveTimeMs(entry))
@@ -295,6 +302,7 @@ internal fun buildHistoryExport(entries: List<NotifyHistoryEntry>, hideContent: 
         if (entry.content.isNotBlank()) appendLine("  正文: ${entry.content}")
         if (entry.reason.isNotBlank()) appendLine("  说明: ${entry.reason}")
         if (entry.extra.isNotBlank()) appendLine("  附加: ${entry.extra}")
+        if (entry.debugInfo.isNotBlank()) appendLine("  调试: ${entry.debugInfo}")
         if (entry.repeatCount > 1) {
             appendLine("  重复: ${entry.repeatCount} 次，最近 ${historyFullTimestamp(entry.lastTimestampMs)}")
         }
@@ -321,5 +329,6 @@ internal fun buildHistoryDetailText(entry: NotifyHistoryEntry): String = buildSt
     if (entry.title.isNotBlank()) appendLine("标题: ${entry.title}")
     if (entry.content.isNotBlank()) appendLine("正文: ${entry.content}")
     if (entry.reason.isNotBlank()) appendLine("状态说明: ${entry.reason}")
-    if (entry.extra.isNotBlank()) append("补充信息: ${entry.extra}")
+    if (entry.extra.isNotBlank()) appendLine("补充信息: ${entry.extra}")
+    if (entry.debugInfo.isNotBlank()) append("技术详情: ${entry.debugInfo}")
 }.trim()

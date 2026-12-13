@@ -1,5 +1,8 @@
 package com.xiaomi.mirror.fix.ui.notifications
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -11,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
@@ -19,7 +24,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -99,6 +106,8 @@ internal fun HistoryDetailSheet(
                 }
             }
 
+            var debugExpanded by remember(lastEntry?.id) { mutableStateOf(false) }
+
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -114,6 +123,36 @@ internal fun HistoryDetailSheet(
                     ) {
                         detailRows(display, hideContent).forEach { (label, value, color) ->
                             HistoryInfoLine(label = label, value = value, valueColor = color)
+                        }
+                        if (display.debugInfo.isNotBlank()) {
+                            DisableSelection {
+                                Text(
+                                    text = if (debugExpanded) "收起技术详情 ▾" else "查看技术详情 ▸",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MiuixTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { debugExpanded = !debugExpanded }
+                                        .padding(vertical = 2.dp)
+                                )
+                            }
+                            AnimatedVisibility(visible = debugExpanded) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MiuixTheme.colorScheme.secondaryContainer)
+                                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                                ) {
+                                    Text(
+                                        text = display.debugInfo,
+                                        fontSize = 12.sp,
+                                        fontFamily = FontFamily.Monospace,
+                                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                                    )
+                                }
+                            }
                         }
                     }
                 }

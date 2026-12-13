@@ -25,6 +25,7 @@ class BridgeClient(private val context: Context) {
     private companion object {
         const val KEY_HISTORY_ENABLED = "history_enabled"
         const val KEY_HISTORY_HIDE_CONTENT = "history_hide_content"
+        const val KEY_HISTORY_DEBUG_LOG = "history_debug_log"
         const val KEY_HISTORY_RETENTION = "history_retention_policy"
         const val KEY_VA_CLEARED_AT_MS = "history_va_cleared_at_ms"
         const val KEY_MILINK_CLEARED_AT_MS = "history_milink_cleared_at_ms"
@@ -70,6 +71,7 @@ class BridgeClient(private val context: Context) {
             loading = false,
             enabled = prefs.getBoolean(KEY_HISTORY_ENABLED, true),
             hideContent = prefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false),
+            debugLog = prefs.getBoolean(KEY_HISTORY_DEBUG_LOG, false),
             retentionPolicy = policy,
             entries = entries
         )
@@ -866,6 +868,7 @@ class BridgeClient(private val context: Context) {
 
             val enabled: Boolean
             val hideContent: Boolean
+            val debugLog: Boolean
             if (prefs.contains(KEY_HISTORY_ENABLED)) {
                 enabled = prefs.getBoolean(KEY_HISTORY_ENABLED, true)
                 hideContent = prefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false)
@@ -885,18 +888,31 @@ class BridgeClient(private val context: Context) {
                     .putBoolean(KEY_HISTORY_HIDE_CONTENT, hideContent)
                     .apply()
             }
+            if (prefs.contains(KEY_HISTORY_DEBUG_LOG)) {
+                debugLog = prefs.getBoolean(KEY_HISTORY_DEBUG_LOG, false)
+            } else {
+                debugLog = when {
+                    vaRes.ok -> vaRes.data.optBoolean("debugLog", false)
+                    milinkRes.ok -> milinkRes.data.optBoolean("debugLog", false)
+                    else -> false
+                }
+                prefs.edit().putBoolean(KEY_HISTORY_DEBUG_LOG, debugLog).apply()
+            }
 
             // 以界面进程保存的配置为准，把未同步的宿主拉回一致状态，避免重启/重装后配置漂移。
             val syncPayload = JSONObject().apply {
                 put("enabled", enabled)
                 put("hideContent", hideContent)
+                put("debugLog", debugLog)
             }
             if (vaRes.ok && (vaRes.data.optBoolean("enabled", true) != enabled ||
-                        vaRes.data.optBoolean("hideContent", false) != hideContent)) {
+                        vaRes.data.optBoolean("hideContent", false) != hideContent ||
+                        vaRes.data.optBoolean("debugLog", false) != debugLog)) {
                 callVoiceAssist("set_history_config", syncPayload)
             }
             if (milinkRes.ok && (milinkRes.data.optBoolean("enabled", true) != enabled ||
-                        milinkRes.data.optBoolean("hideContent", false) != hideContent)) {
+                        milinkRes.data.optBoolean("hideContent", false) != hideContent ||
+                        milinkRes.data.optBoolean("debugLog", false) != debugLog)) {
                 callMilinkNotif("set_native_history_config", syncPayload)
             }
 
@@ -907,6 +923,7 @@ class BridgeClient(private val context: Context) {
                 loading = false,
                 enabled = enabled,
                 hideContent = hideContent,
+                debugLog = debugLog,
                 retentionPolicy = policy,
                 entries = archivedEntries,
                 vaAlive = vaRes.ok,
@@ -944,15 +961,21 @@ class BridgeClient(private val context: Context) {
         }
     }
 
-    suspend fun setHistoryConfig(enabled: Boolean?, hideContent: Boolean?): Pair<Boolean, String> =
+    suspend fun setHistoryConfig(
+        enabled: Boolean?,
+        hideContent: Boolean?,
+        debugLog: Boolean? = null
+    ): Pair<Boolean, String> =
         withContext(Dispatchers.IO) {
             val payload = JSONObject().apply {
                 if (enabled != null) put("enabled", enabled)
                 if (hideContent != null) put("hideContent", hideContent)
+                if (debugLog != null) put("debugLog", debugLog)
             }
             historyConfigPrefs.edit().apply {
                 if (enabled != null) putBoolean(KEY_HISTORY_ENABLED, enabled)
                 if (hideContent != null) putBoolean(KEY_HISTORY_HIDE_CONTENT, hideContent)
+                if (debugLog != null) putBoolean(KEY_HISTORY_DEBUG_LOG, debugLog)
             }.apply()
             coroutineScope {
                 val vaDeferred = async { callVoiceAssist("set_history_config", payload) }
@@ -989,6 +1012,7 @@ class BridgeClient(private val context: Context) {
                     status = obj.optString("status", ""),
                     reason = obj.optString("reason", ""),
                     extra = obj.optString("extra", ""),
+                    debugInfo = obj.optString("debugInfo", ""),
                     repeatCount = obj.optInt("repeatCount", 1).coerceAtLeast(1),
                     lastTimestampMs = obj.optLong("lastTimestampMs", 0L)
                 )
