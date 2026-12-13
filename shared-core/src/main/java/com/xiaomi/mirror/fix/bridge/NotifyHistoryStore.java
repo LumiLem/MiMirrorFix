@@ -52,8 +52,9 @@ public final class NotifyHistoryStore {
     /** 常驻/进度类「已跳过」记录去重窗口拉长，避免每 1~2 秒的进度刷新挤爆环形配额。 */
     private static final long SKIP_DEDUP_WINDOW_MS = 5 * 60 * 1000L;
     private static final int MAX_REPEAT_COUNT = 999;
-    private static final int DEDUP_SCAN_LIMIT = 12;
+    private static final int DEDUP_SCAN_LIMIT = 24;
     private static final long FLUSH_DEBOUNCE_MS = 2500L;
+    public static final long FOCUS_COALESCE_WINDOW_MS = 10 * 60 * 1000L;
 
     private final String fileName;
     private final int maxEntries;
@@ -61,6 +62,8 @@ public final class NotifyHistoryStore {
     private final Deque<JSONObject> entries = new ArrayDeque<>();
     /** 仅在内存保存的去重指纹，避免开启隐藏正文时既不能明文落盘又无法准确去重。 */
     private final WeakHashMap<JSONObject, String> matchSignatures = new WeakHashMap<>();
+    /** 仅在内存保存的同槽位焦点折叠键（例如超级岛实时进度更新）。 */
+    private final WeakHashMap<JSONObject, String> coalesceKeys = new WeakHashMap<>();
     private final AtomicLong seq = new AtomicLong(1L);
 
     private volatile boolean loaded = false;
@@ -132,6 +135,29 @@ public final class NotifyHistoryStore {
             String reason,
             String extra
     ) {
+        recordCoalesced(
+                context, channel, direction, pkg, appName, peerId, peerName,
+                title, content, transport, status, reason, extra, "", 0L
+        );
+    }
+
+    public void recordCoalesced(
+            Context context,
+            String channel,
+            String direction,
+            String pkg,
+            String appName,
+            String peerId,
+            String peerName,
+            String title,
+            String content,
+            String transport,
+            String status,
+            String reason,
+            String extra,
+            String coalesceKey,
+            long coalesceWindowMs
+    ) {
         ensureLoaded(context);
         if (!enabled) return;
 
@@ -146,6 +172,7 @@ public final class NotifyHistoryStore {
         String safeStatus = safeTrim(status);
         String safeReason = safeTrim(reason);
         String safeExtra = safeTrim(extra);
+        String safeCoalesceKey = safeTrim(coalesceKey);
         String safeTitle = hideContent ? "" : truncate(safeTrim(title), MAX_TITLE_CHARS);
         String safeContent = hideContent ? "" : truncate(safeTrim(content), MAX_CONTENT_CHARS);
 
@@ -162,12 +189,27 @@ public final class NotifyHistoryStore {
             if (!enabled) return;
             int checked = 0;
             JSONObject matchedPrev = null;
+            boolean matchedByCoalesce = false;
+            long maxLookbackMs = Math.max(SKIP_DEDUP_WINDOW_MS, coalesceWindowMs);
             for (JSONObject prev : entries) {
                 if (checked++ >= DEDUP_SCAN_LIMIT) break;
                 long prevTs = Math.max(prev.optLong("timestampMs", 0L), prev.optLong("lastTimestampMs", 0L));
                 long age = now - prevTs;
-                if (age > SKIP_DEDUP_WINDOW_MS) break;
+                if (age > maxLookbackMs) break;
                 boolean prevSkipped = STATUS_SKIPPED.equals(prev.optString("status", ""));
+                if (!safeCoalesceKey.isEmpty() && coalesceWindowMs > 0L && age <= coalesceWindowMs) {
+                    String prevCk = coalesceKeys.get(prev);
+                    if (safeCoalesceKey.equals(prevCk)
+                            && safeChannel.equals(prev.optString("channel", ""))
+                            && safeDir.equals(prev.optString("direction", ""))
+                            && safePkg.equals(prev.optString("packageName", ""))
+                            && safePeerId.equals(prev.optString("peerId", ""))
+                            && safeStatus.equals(prev.optString("status", ""))) {
+                        matchedPrev = prev;
+                        matchedByCoalesce = true;
+                        break;
+                    }
+                }
                 long window = prevSkipped ? SKIP_DEDUP_WINDOW_MS : DEDUP_WINDOW_MS;
                 if (age > window) continue;
                 String prevSig = matchSignatures.get(prev);
@@ -189,12 +231,23 @@ public final class NotifyHistoryStore {
             }
             if (matchedPrev != null) {
                 try {
+                    if (matchedByCoalesce) {
+                        if (!safeTitle.isEmpty()) matchedPrev.put("title", safeTitle);
+                        if (!safeContent.isEmpty()) matchedPrev.put("content", safeContent);
+                        if (!safeReason.isEmpty()) matchedPrev.put("reason", safeReason);
+                        if (!safeExtra.isEmpty()) matchedPrev.put("extra", safeExtra);
+                        if (!safeTransport.isEmpty()) matchedPrev.put("transport", safeTransport);
+                        if (!safePeerName.isEmpty()) matchedPrev.put("peerName", safePeerName);
+                    }
                     matchedPrev.put("repeatCount",
                             Math.min(MAX_REPEAT_COUNT, matchedPrev.optInt("repeatCount", 1) + 1));
                     matchedPrev.put("lastTimestampMs", now);
                     entries.remove(matchedPrev);
                     entries.addFirst(matchedPrev);
                     matchSignatures.put(matchedPrev, matchSig);
+                    if (!safeCoalesceKey.isEmpty()) {
+                        coalesceKeys.put(matchedPrev, safeCoalesceKey);
+                    }
                 } catch (Throwable ignored) {
                 }
                 scheduleFlushLocked();
@@ -223,12 +276,67 @@ public final class NotifyHistoryStore {
                 }
                 entries.addFirst(item);
                 matchSignatures.put(item, matchSig);
+                if (!safeCoalesceKey.isEmpty()) {
+                    coalesceKeys.put(item, safeCoalesceKey);
+                }
                 while (entries.size() > maxEntries) {
                     JSONObject removed = entries.removeLast();
                     matchSignatures.remove(removed);
+                    coalesceKeys.remove(removed);
                 }
                 scheduleFlushLocked();
             } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    /**
+     * 手机端主动关闭/划掉焦点通知后，在接收端最近对应的活跃记录说明上附加自动撤回标记，
+     * 不额外新刷一条记录打扰主列表。
+     */
+    public void markSlotWithdrawn(Context context, String channel, String pkg, String slotTag, String suffix) {
+        ensureLoaded(context);
+        if (!enabled) return;
+        String safeChannel = safeTrim(channel);
+        String safePkg = safeTrim(pkg);
+        String safeTag = safeTrim(slotTag);
+        String safeSuffix = suffix != null ? suffix : "";
+        if (safePkg.isEmpty() || safeSuffix.isEmpty()) return;
+
+        long now = System.currentTimeMillis();
+        synchronized (lock) {
+            int checked = 0;
+            for (JSONObject item : entries) {
+                if (checked++ >= DEDUP_SCAN_LIMIT * 2) break;
+                long ts = Math.max(item.optLong("timestampMs", 0L), item.optLong("lastTimestampMs", 0L));
+                if (now - ts > 30 * 60 * 1000L) break;
+                if (!safeChannel.equals(item.optString("channel", ""))
+                        || !DIR_INCOMING.equals(item.optString("direction", ""))
+                        || !STATUS_RECEIVED.equals(item.optString("status", ""))
+                        || !safePkg.equals(item.optString("packageName", ""))) {
+                    continue;
+                }
+                String curReason = item.optString("reason", "");
+                String extra = item.optString("extra", "");
+                String ck = coalesceKeys.get(item);
+                boolean tagMatched = !safeTag.isEmpty() && (safeTag.equals(extra) || safeTag.equals(ck));
+                if (!tagMatched) {
+                    if (!safeTag.isEmpty() && !extra.isEmpty()) {
+                        continue;
+                    }
+                    if (!curReason.contains("超级岛") && !curReason.contains("焦点")) {
+                        continue;
+                    }
+                }
+                if (!curReason.contains("自动撤回")) {
+                    try {
+                        item.put("reason", curReason + safeSuffix);
+                        coalesceKeys.remove(item);
+                        scheduleFlushLocked();
+                    } catch (Throwable ignored) {
+                    }
+                }
+                break;
             }
         }
     }
@@ -253,6 +361,7 @@ public final class NotifyHistoryStore {
         synchronized (lock) {
             entries.clear();
             matchSignatures.clear();
+            coalesceKeys.clear();
             if (ioHandler != null) {
                 ioHandler.removeCallbacks(flushTask);
             }

@@ -4,10 +4,16 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -20,17 +26,24 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -60,10 +73,12 @@ import top.yukonga.miuix.kmp.glass.rememberGlassPopupAnchor
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
+import java.util.Collections
 import java.util.Date
 import java.util.Locale
 
@@ -111,6 +126,14 @@ fun NotificationHistoryScreen(
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
     var clearRequest by remember { mutableStateOf<HistoryClearRequest?>(null) }
     var pendingSavePayload by remember { mutableStateOf<String?>(null) }
+    var pullRefreshing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(pullRefreshing) {
+        if (!pullRefreshing) return@LaunchedEffect
+        delay(250L)
+        snapshotFlow { snapshot.loading }.first { !it }
+        pullRefreshing = false
+    }
 
     fun notify(message: String, durationMs: Long = 2500L) {
         scope.launch { snackbar.showTransient(message, durationMs) }
@@ -177,10 +200,15 @@ fun NotificationHistoryScreen(
     val failedCount = remember(snapshot.entries) {
         snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_FAILED }
     }
-    val interceptedCount = remember(snapshot.entries) {
-        snapshot.entries.count {
-            it.status == NotifyHistoryStore.STATUS_BLOCKED || it.status == NotifyHistoryStore.STATUS_SKIPPED
-        }
+    val blockedCount = remember(snapshot.entries) {
+        snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_BLOCKED }
+    }
+    val skippedCount = remember(snapshot.entries) {
+        snapshot.entries.count { it.status == NotifyHistoryStore.STATUS_SKIPPED }
+    }
+    val interceptedCount = blockedCount + skippedCount
+    val focusIslandCount = remember(snapshot.entries) {
+        snapshot.entries.count { historyKindOf(it) == HistoryKindFilter.FOCUS_ISLAND }
     }
 
     fun copyEntries() {
@@ -254,6 +282,11 @@ fun NotificationHistoryScreen(
     AdaptiveSubpageScaffold(
         title = "收发历史",
         onBack = onBack,
+        isRefreshing = pullRefreshing,
+        onPullToRefresh = {
+            pullRefreshing = true
+            onRefresh()
+        },
         actions = {
             if (snapshot.entries.isNotEmpty()) {
                 AdaptiveTopBarIconButton(
@@ -304,6 +337,11 @@ fun NotificationHistoryScreen(
                         if (pkg.isNotBlank()) handler(pkg, shouldBlock)
                         inspectedEntry = null
                     }
+                },
+                onFilterByApp = { pkg, label ->
+                    filter = filter.copy(packageName = pkg, packageLabel = label, query = "")
+                    inspectedEntry = null
+                    searchExpanded = false
                 }
             )
 
@@ -348,6 +386,8 @@ fun NotificationHistoryScreen(
                 onQueryChange = { filter = filter.copy(query = it) },
                 collapsedBarTop = collapsedBarTop,
                 resultCount = filteredEntries.size,
+                hasActiveFilter = filter.hasDialogFilter,
+                onClearFilter = { filter = filter.clearDialogFilters() },
                 results = {
                     historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
                 }
@@ -407,6 +447,19 @@ fun NotificationHistoryScreen(
                 if (snapshot.loading) append(" · 正在加载…")
             }
             SmallTitle(text = "记录$suffix")
+        }
+
+        if (filter.hasDialogFilter || focusIslandCount > 0 || failedCount > 0 || interceptedCount > 0) {
+            item(key = "history_quick_filters") {
+                HistoryQuickFilterRow(
+                    filter = filter,
+                    focusIslandCount = focusIslandCount,
+                    failedCount = failedCount,
+                    blockedCount = blockedCount,
+                    skippedCount = skippedCount,
+                    onFilterChange = { filter = it }
+                )
+            }
         }
 
         if (filteredEntries.isEmpty()) {
@@ -621,8 +674,13 @@ private fun HistoryEntryCard(
                 .clickable(onClick = onClick)
                 .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            HistoryAppAvatar(
+                packageName = entry.packageName,
+                appDisplay = appDisplay,
+                modifier = Modifier.align(Alignment.Top)
+            )
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -655,6 +713,13 @@ private fun HistoryEntryCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     StatusBadge(text = channelLabelOf(entry), tone = BadgeTone.NEUTRAL)
+                    val kindLabel = kindLabelOf(entry)
+                    if (kindLabel.isNotEmpty()) {
+                        StatusBadge(
+                            text = kindLabel,
+                            tone = if (kindLabel == "超级岛") BadgeTone.PRIMARY else BadgeTone.SUCCESS
+                        )
+                    }
                     val transport = transportLabelOf(entry.transport)
                     if (transport.isNotEmpty()) {
                         StatusBadge(text = transport, tone = BadgeTone.NEUTRAL)
@@ -760,5 +825,166 @@ private fun saveHistoryToFile(context: Context, payload: String): String? {
         file.absolutePath
     } catch (_: Throwable) {
         null
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun HistoryQuickFilterRow(
+    filter: HistoryFilterState,
+    focusIslandCount: Int,
+    failedCount: Int,
+    blockedCount: Int,
+    skippedCount: Int,
+    onFilterChange: (HistoryFilterState) -> Unit
+) {
+    FlowRow(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (filter.hasDialogFilter) {
+            HistoryQuickChip(
+                text = filter.summary,
+                selected = true,
+                onClick = { }
+            )
+            HistoryQuickChip(
+                text = "× 重置筛选",
+                selected = false,
+                onClick = { onFilterChange(filter.clearDialogFilters()) }
+            )
+        } else {
+            if (focusIslandCount > 0) {
+                HistoryQuickChip(
+                    text = "超级岛 $focusIslandCount",
+                    selected = false,
+                    onClick = { onFilterChange(filter.copy(kind = HistoryKindFilter.FOCUS_ISLAND)) }
+                )
+            }
+            if (failedCount > 0) {
+                HistoryQuickChip(
+                    text = "失败 $failedCount",
+                    selected = false,
+                    isError = true,
+                    onClick = { onFilterChange(filter.copy(status = HistoryStatusFilter.FAILED)) }
+                )
+            }
+            if (blockedCount > 0) {
+                HistoryQuickChip(
+                    text = "已拦截 $blockedCount",
+                    selected = false,
+                    onClick = { onFilterChange(filter.copy(status = HistoryStatusFilter.BLOCKED)) }
+                )
+            }
+            if (skippedCount > 0) {
+                HistoryQuickChip(
+                    text = "已跳过 $skippedCount",
+                    selected = false,
+                    onClick = { onFilterChange(filter.copy(status = HistoryStatusFilter.SKIPPED)) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HistoryQuickChip(
+    text: String,
+    selected: Boolean,
+    isError: Boolean = false,
+    onClick: () -> Unit
+) {
+    val bgColor = when {
+        selected -> MiuixTheme.colorScheme.primary.copy(alpha = 0.14f)
+        isError -> MiuixTheme.colorScheme.errorContainer
+        else -> MiuixTheme.colorScheme.secondaryContainer
+    }
+    val textColor = when {
+        selected -> MiuixTheme.colorScheme.primary
+        isError -> MiuixTheme.colorScheme.onErrorContainer
+        else -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
+    Box(
+        modifier = Modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(bgColor)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 5.dp)
+    ) {
+        Text(
+            text = text,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+private val sHistoryIconCache = LruCache<String, ImageBitmap>(64)
+private val sHistoryMissingIcons = Collections.synchronizedSet(HashSet<String>())
+
+@Composable
+private fun HistoryAppAvatar(
+    packageName: String,
+    appDisplay: String,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val sizePx = with(LocalDensity.current) { 36.dp.roundToPx().coerceAtLeast(48) }
+    val initialIcon = remember(packageName) {
+        if (packageName.isNotBlank()) sHistoryIconCache.get(packageName) else null
+    }
+    val icon by produceState(initialValue = initialIcon, key1 = packageName) {
+        if (packageName.isBlank() || value != null || sHistoryMissingIcons.contains(packageName)) {
+            return@produceState
+        }
+        val loaded = withContext(Dispatchers.IO) {
+            runCatching {
+                val drawable = context.packageManager.getApplicationIcon(packageName)
+                val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(bmp)
+                drawable.setBounds(0, 0, sizePx, sizePx)
+                drawable.draw(canvas)
+                bmp.asImageBitmap()
+            }.getOrNull()
+        }
+        if (loaded != null) {
+            sHistoryIconCache.put(packageName, loaded)
+            value = loaded
+        } else {
+            sHistoryMissingIcons.add(packageName)
+        }
+    }
+
+    val currentIcon = icon
+    if (currentIcon != null) {
+        Image(
+            bitmap = currentIcon,
+            contentDescription = null,
+            modifier = modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+        )
+    } else {
+        val glyph = appDisplay.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "通"
+        Box(
+            modifier = modifier
+                .size(36.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = glyph,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MiuixTheme.colorScheme.primary
+            )
+        }
     }
 }

@@ -70,6 +70,7 @@ import top.yukonga.miuix.kmp.basic.InputField
 import top.yukonga.miuix.kmp.basic.SearchBarDefaults
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
+import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 import kotlin.math.abs
 
@@ -166,6 +167,8 @@ internal fun HistorySearchOverlay(
     onQueryChange: (String) -> Unit,
     collapsedBarTop: Dp,
     resultCount: Int,
+    hasActiveFilter: Boolean = false,
+    onClearFilter: () -> Unit = {},
     results: LazyListScope.() -> Unit
 ) {
     val keyboard = LocalSoftwareKeyboardController.current
@@ -300,7 +303,11 @@ internal fun HistorySearchOverlay(
                         // 关键词为空：空白页，不显示任何内容（与 KernelSU 的 DEFAULT 结果一致）。
                         query.isBlank() -> Unit
 
-                        resultCount == 0 -> SearchEmptyResult(query = query)
+                        resultCount == 0 -> SearchEmptyResult(
+                            query = query,
+                            hasActiveFilter = hasActiveFilter,
+                            onClearFilter = onClearFilter
+                        )
 
                         else -> {
                             val listState = rememberLazyListState()
@@ -366,9 +373,13 @@ private fun Modifier.consumeHorizontalDrags(enabled: Boolean): Modifier =
         }
     }
 
-/** 有关键词但一条都没命中时的提示；不提供「调整筛选」按钮，避免在覆盖层上再叠一层弹窗。 */
+/** 有关键词但一条都没命中时的提示；若外面叠加了筛选条件，允许直接在此处一键清除筛选。 */
 @Composable
-private fun SearchEmptyResult(query: String) {
+private fun SearchEmptyResult(
+    query: String,
+    hasActiveFilter: Boolean,
+    onClearFilter: () -> Unit
+) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -390,10 +401,21 @@ private fun SearchEmptyResult(query: String) {
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = "换个关键词试试，或取消后调整筛选条件。",
+                text = if (hasActiveFilter) {
+                    "当前同时启用了条件筛选，可清除筛选或更换关键词。"
+                } else {
+                    "换个关键词试试，或取消后调整筛选条件。"
+                },
                 fontSize = 12.sp,
                 color = MiuixTheme.colorScheme.onSurfaceVariantSummary
             )
+            if (hasActiveFilter) {
+                TextButton(
+                    text = "清除筛选条件",
+                    onClick = onClearFilter,
+                    insideMargin = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
         }
     }
 }

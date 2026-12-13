@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -157,15 +159,14 @@ internal fun RuleEditorDialog(
     ) {
         if (dev != null) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 520.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
+                        .heightIn(max = 460.dp)
                         .overScrollVertical(),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     overscrollEffect = null
@@ -625,9 +626,7 @@ internal fun AppMultiPickerDialog(
         onDismissRequest = onDismiss
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             TextField(
@@ -640,100 +639,109 @@ internal fun AppMultiPickerDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
             )
-            if (allowManualPackageInput) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 24.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    TextField(
-                        value = manualPkgInput,
-                        onValueChange = { manualPkgInput = it },
-                        label = "未列表应用可输入包名，如 com.example.app",
-                        useLabelAsPlaceholder = true,
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                    TextButton(
-                        text = "添加",
-                        enabled = manualPkgInput.trim().isNotEmpty(),
-                        onClick = {
-                            val pkg = manualPkgInput.trim()
-                            if (pkg.isNotEmpty()) {
-                                currentSelected = currentSelected + pkg
-                                manualAddedPkgs = manualAddedPkgs + pkg
-                                manualPkgInput = ""
-                            }
-                        }
-                    )
-                }
-            }
-            SwitchPreference(
-                title = "显示系统应用",
-                summary = "包含日历、时钟、邮件、笔记等系统可启动应用",
-                checked = showSystemApps,
-                insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-                onCheckedChange = { showSystemApps = it }
-            )
-            if (isRemoteMode && hasRemoteApps) {
-                SwitchPreference(
-                    title = "附带本机独有应用",
-                    summary = "默认仅展示对端设备已安装应用，开启后额外列出本机应用供参考",
-                    checked = includeLocalApps,
-                    insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
-                    onCheckedChange = { includeLocalApps = it }
-                )
-            }
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 24.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                TextButton(
-                    text = emptyActionText,
-                    onClick = { currentSelected = emptySet() },
-                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                )
-                TextButton(
-                    text = "+常用IM",
-                    onClick = {
-                        val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
-                            .map { it.packageName }.toSet()
-                        val imInstalled = PresetAppCatalog.defaultImPackages.keys.filter { it in available }
-                        currentSelected = currentSelected + if (imInstalled.isNotEmpty()) imInstalled else PresetAppCatalog.defaultImPackages.keys
-                    },
-                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                )
-                TextButton(
-                    text = "+常用焦点",
-                    onClick = {
-                        val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
-                            .map { it.packageName }.toSet()
-                        val islandInstalled = PresetAppCatalog.defaultIslandPackages.keys.filter { it in available }
-                        currentSelected = currentSelected + if (islandInstalled.isNotEmpty()) islandInstalled else PresetAppCatalog.defaultIslandPackages.keys
-                    },
-                    insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                )
-                if (isRemoteMode && onRefreshRemote != null) {
-                    TextButton(
-                        text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
-                        enabled = remoteCatalog?.loading != true,
-                        onClick = onRefreshRemote,
-                        insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
-                    )
-                }
-            }
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
                     .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
                     .overScrollVertical(),
                 overscrollEffect = null
             ) {
+                if (allowManualPackageInput) {
+                    item(key = "picker_manual_input") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 24.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextField(
+                                value = manualPkgInput,
+                                onValueChange = { manualPkgInput = it },
+                                label = "未列表应用可输入包名，如 com.example.app",
+                                useLabelAsPlaceholder = true,
+                                singleLine = true,
+                                modifier = Modifier.weight(1f)
+                            )
+                            TextButton(
+                                text = "添加",
+                                enabled = manualPkgInput.trim().isNotEmpty(),
+                                onClick = {
+                                    val pkg = manualPkgInput.trim()
+                                    if (pkg.isNotEmpty()) {
+                                        currentSelected = currentSelected + pkg
+                                        manualAddedPkgs = manualAddedPkgs + pkg
+                                        manualPkgInput = ""
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+                item(key = "picker_sys_toggle") {
+                    SwitchPreference(
+                        title = "显示系统应用",
+                        summary = "包含日历、时钟、邮件、笔记等系统可启动应用",
+                        checked = showSystemApps,
+                        insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                        onCheckedChange = { showSystemApps = it }
+                    )
+                }
+                if (isRemoteMode && hasRemoteApps) {
+                    item(key = "picker_local_toggle") {
+                        SwitchPreference(
+                            title = "附带本机独有应用",
+                            summary = "默认仅展示对端设备已安装应用，开启后额外列出本机应用供参考",
+                            checked = includeLocalApps,
+                            insideMargin = PaddingValues(horizontal = 24.dp, vertical = 8.dp),
+                            onCheckedChange = { includeLocalApps = it }
+                        )
+                    }
+                }
+                item(key = "picker_quick_actions") {
+                    FlowRow(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        TextButton(
+                            text = emptyActionText,
+                            onClick = { currentSelected = emptySet() },
+                            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                        TextButton(
+                            text = "+常用IM",
+                            onClick = {
+                                val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
+                                    .map { it.packageName }.toSet()
+                                val imInstalled = PresetAppCatalog.defaultImPackages.keys.filter { it in available }
+                                currentSelected = currentSelected + if (imInstalled.isNotEmpty()) imInstalled else PresetAppCatalog.defaultImPackages.keys
+                            },
+                            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                        TextButton(
+                            text = "+常用焦点",
+                            onClick = {
+                                val available = (remoteApps?.takeIf { it.isNotEmpty() } ?: basePool)
+                                    .map { it.packageName }.toSet()
+                                val islandInstalled = PresetAppCatalog.defaultIslandPackages.keys.filter { it in available }
+                                currentSelected = currentSelected + if (islandInstalled.isNotEmpty()) islandInstalled else PresetAppCatalog.defaultIslandPackages.keys
+                            },
+                            insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        )
+                        if (isRemoteMode && onRefreshRemote != null) {
+                            TextButton(
+                                text = if (remoteCatalog?.loading == true) "同步中" else "刷新对端",
+                                enabled = remoteCatalog?.loading != true,
+                                onClick = onRefreshRemote,
+                                insideMargin = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+                }
                 items(filtered, key = { it.packageName }) { app ->
                     val checked = app.packageName in currentSelected
                     val sysTag = if (app.isSystem) " [系统]" else ""
@@ -886,11 +894,17 @@ internal fun NativeSubscriptionEditorDialog(
     ) {
         if (devId != null) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 540.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1018,6 +1032,7 @@ internal fun NativeSubscriptionEditorDialog(
                     color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
                     modifier = Modifier.padding(horizontal = 24.dp)
                 )
+                }
 
                 Row(
                     modifier = Modifier
@@ -1129,9 +1144,7 @@ internal fun NativeSendTargetDialog(
     ) {
         if (activeEntry != null && devId != null) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 480.dp),
+                modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 SwitchPreference(
@@ -1158,6 +1171,7 @@ internal fun NativeSendTargetDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f, fill = false)
+                        .heightIn(max = 360.dp)
                         .overScrollVertical(),
                     overscrollEffect = null
                 ) {

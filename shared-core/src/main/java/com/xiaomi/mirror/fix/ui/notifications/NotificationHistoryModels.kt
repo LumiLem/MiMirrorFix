@@ -37,6 +37,13 @@ internal enum class HistoryTransportFilter(val label: String, val key: String?) 
     REDIRECT("云端转近场", NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL)
 }
 
+internal enum class HistoryKindFilter(val label: String) {
+    ALL("全部类型"),
+    FOCUS_ISLAND("超级岛"),
+    VERIFY_CODE("验证码"),
+    NORMAL("普通通知")
+}
+
 /**
  * 对端设备筛选项。
  *
@@ -61,20 +68,31 @@ internal data class HistoryFilterState(
     val direction: HistoryDirectionFilter = HistoryDirectionFilter.ALL,
     val status: HistoryStatusFilter = HistoryStatusFilter.ALL,
     val transport: HistoryTransportFilter = HistoryTransportFilter.ALL,
+    val kind: HistoryKindFilter = HistoryKindFilter.ALL,
     val deviceKey: String? = null,
     val deviceLabel: String? = null,
+    val packageName: String? = null,
+    val packageLabel: String? = null,
     val query: String = ""
 ) {
     /** 是否有任何维度偏离默认值；用于控制「重置筛选」入口是否出现。 */
     val hasActiveFilter: Boolean
+        get() = hasDialogFilter || query.isNotBlank()
+
+    /** 是否激活了除搜索关键词之外的维度筛选，用于主列表与搜索空状态联动提示。 */
+    val hasDialogFilter: Boolean
         get() = channel != HistoryChannelFilter.ALL ||
             direction != HistoryDirectionFilter.ALL ||
             status != HistoryStatusFilter.ALL ||
             transport != HistoryTransportFilter.ALL ||
+            kind != HistoryKindFilter.ALL ||
             deviceKey != null ||
-            query.isNotBlank()
+            !packageName.isNullOrBlank()
 
-    /** 供右上角菜单第二行与空状态提示使用的一句话摘要。 */
+    /** 清除除关键词以外的所有维度筛选条件，保留搜索框输入。 */
+    fun clearDialogFilters(): HistoryFilterState = HistoryFilterState(query = query)
+
+    /** 供右上角菜单与快捷状态条使用的筛选摘要。 */
     val summary: String
         get() {
             val parts = buildList {
@@ -82,7 +100,9 @@ internal data class HistoryFilterState(
                 if (direction != HistoryDirectionFilter.ALL) add(direction.label)
                 if (status != HistoryStatusFilter.ALL) add(status.label)
                 if (transport != HistoryTransportFilter.ALL) add(transport.label)
+                if (kind != HistoryKindFilter.ALL) add(kind.label)
                 if (deviceKey != null) add(deviceLabel?.takeIf { it.isNotBlank() } ?: "指定设备")
+                if (!packageName.isNullOrBlank()) add(packageLabel?.takeIf { it.isNotBlank() } ?: packageName)
                 if (query.isNotBlank()) add("搜索「$query」")
             }
             return if (parts.isEmpty()) "全部记录" else parts.joinToString(" · ")
@@ -99,7 +119,9 @@ internal data class HistoryFilterState(
         if (direction.key != null && entry.direction != direction.key) return false
         if (status.key != null && entry.status != status.key) return false
         if (transport.key != null && entry.transport != transport.key) return false
+        if (kind != HistoryKindFilter.ALL && historyKindOf(entry) != kind) return false
         if (deviceKey != null && entry.deviceKey() != deviceKey) return false
+        if (!packageName.isNullOrBlank() && entry.packageName != packageName) return false
         if (query.isBlank()) return true
         val needle = query.trim().lowercase()
         return entry.displayAppName(appLabels).lowercase().contains(needle) ||
@@ -112,7 +134,8 @@ internal data class HistoryFilterState(
             entry.extra.lowercase().contains(needle) ||
             channelLabelOf(entry).contains(needle) ||
             statusLabelOf(entry.status).contains(needle) ||
-            transportLabelOf(entry.transport).contains(needle)
+            transportLabelOf(entry.transport).contains(needle) ||
+            kindLabelOf(entry).contains(needle)
     }
 }
 
@@ -173,6 +196,21 @@ internal fun transportLabelOf(transport: String): String = when (transport) {
     NotifyHistoryStore.TRANSPORT_NEARBY -> "近场"
     NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL -> "云端转近场"
     else -> ""
+}
+
+internal fun historyKindOf(entry: NotifyHistoryEntry): HistoryKindFilter {
+    val meta = "${entry.reason} ${entry.extra}"
+    return when {
+        meta.contains("验证码") && !meta.contains("超级岛/验证码") -> HistoryKindFilter.VERIFY_CODE
+        meta.contains("超级岛") || meta.contains("焦点") -> HistoryKindFilter.FOCUS_ISLAND
+        else -> HistoryKindFilter.NORMAL
+    }
+}
+
+internal fun kindLabelOf(entry: NotifyHistoryEntry): String = when (historyKindOf(entry)) {
+    HistoryKindFilter.FOCUS_ISLAND -> "超级岛"
+    HistoryKindFilter.VERIFY_CODE -> "验证码"
+    HistoryKindFilter.NORMAL, HistoryKindFilter.ALL -> ""
 }
 
 /** 同时刻内展示用：当天只显示时分秒，跨天补上日期。 */

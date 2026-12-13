@@ -182,7 +182,7 @@ public final class MilinkNotificationHelper {
     };
     private static final ThreadLocal<Boolean> FORCE_WLAN_OVERRIDE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> IN_REDIRECT_TRANS = new ThreadLocal<>();
-    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_milink_history_v1.json", 150);
+    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_milink_history_v1.json", 300);
     private static final Map<String, String> DEVICE_NAME_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, String> LOCAL_APP_LABEL_CACHE = new ConcurrentHashMap<>();
     private static final Map<String, Long> RECENT_NEARBY_SENDERS = new ConcurrentHashMap<>();
@@ -436,7 +436,8 @@ public final class MilinkNotificationHelper {
             Context bestCtx = context != null ? context : sAppContext;
             ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
             String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
-            sHistoryStore.record(
+            boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
+            sHistoryStore.recordCoalesced(
                     bestCtx,
                     NotifyHistoryStore.CHANNEL_MILINK,
                     NotifyHistoryStore.DIR_OUTGOING,
@@ -449,7 +450,9 @@ public final class MilinkNotificationHelper {
                     transport,
                     status,
                     reason,
-                    ""
+                    "",
+                    isLiveFocus ? ("milink_focus_out:" + pkg) : "",
+                    isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L
             );
         } catch (Throwable ignored) {
         }
@@ -485,7 +488,8 @@ public final class MilinkNotificationHelper {
         Context bestCtx = context != null ? context : sAppContext;
         ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
         String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
-        sHistoryStore.record(
+        boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
+        sHistoryStore.recordCoalesced(
                 bestCtx,
                 NotifyHistoryStore.CHANNEL_MILINK,
                 NotifyHistoryStore.DIR_OUTGOING,
@@ -498,7 +502,9 @@ public final class MilinkNotificationHelper {
                 NotifyHistoryStore.TRANSPORT_CLOUD,
                 status,
                 reason,
-                ""
+                "",
+                isLiveFocus ? ("milink_focus_out:" + pkg) : "",
+                isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L
         );
     }
 
@@ -2427,7 +2433,8 @@ public final class MilinkNotificationHelper {
             }
 
             Context bestCtx = context != null ? context : sAppContext;
-            sHistoryStore.record(
+            boolean isLiveFocus = (showType == 1 || showType == 2) && !focusParam.isEmpty() && verifyCode.isEmpty();
+            sHistoryStore.recordCoalesced(
                     bestCtx,
                     NotifyHistoryStore.CHANNEL_MILINK,
                     NotifyHistoryStore.DIR_INCOMING,
@@ -2440,7 +2447,9 @@ public final class MilinkNotificationHelper {
                     transport,
                     status,
                     reason,
-                    ""
+                    "",
+                    isLiveFocus ? ("milink_focus_in:" + pkg) : "",
+                    isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L
             );
         } catch (Throwable ignored) {
         }

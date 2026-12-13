@@ -22,7 +22,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveGlassDialog
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -61,6 +62,7 @@ internal fun HistoryFilterDialog(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .weight(1f, fill = false)
                     .heightIn(max = 380.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
@@ -70,6 +72,14 @@ internal fun HistoryFilterDialog(
                     options = HistoryChannelFilter.entries.map { it.label to (filter.channel == it) },
                     onSelect = { index ->
                         onFilterChange(filter.copy(channel = HistoryChannelFilter.entries[index]))
+                    }
+                )
+
+                HistoryFilterGroup(
+                    title = "类型",
+                    options = HistoryKindFilter.entries.map { it.label to (filter.kind == it) },
+                    onSelect = { index ->
+                        onFilterChange(filter.copy(kind = HistoryKindFilter.entries[index]))
                     }
                 )
 
@@ -95,6 +105,21 @@ internal fun HistoryFilterDialog(
                         options = HistoryTransportFilter.entries.map { it.label to (filter.transport == it) },
                         onSelect = { index ->
                             onFilterChange(filter.copy(transport = HistoryTransportFilter.entries[index]))
+                        }
+                    )
+                }
+
+                if (!filter.packageName.isNullOrBlank()) {
+                    HistoryFilterGroup(
+                        title = "指定应用",
+                        options = listOf(
+                            "全部应用" to false,
+                            (filter.packageLabel?.takeIf { it.isNotBlank() } ?: filter.packageName) to true
+                        ),
+                        onSelect = { index ->
+                            if (index == 0) {
+                                onFilterChange(filter.copy(packageName = null, packageLabel = null))
+                            }
                         }
                     )
                 }
@@ -125,17 +150,20 @@ internal fun HistoryFilterDialog(
                     .padding(top = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                TextButton(
-                    text = "重置",
+                GlassDialogButton(
                     onClick = { onFilterChange(HistoryFilterState()) },
                     enabled = filter.hasActiveFilter,
                     modifier = Modifier.weight(1f)
-                )
-                TextButton(
-                    text = "完成",
+                ) {
+                    Text("重置", style = MiuixTheme.textStyles.button, maxLines = 1)
+                }
+                GlassDialogButton(
                     onClick = onDismiss,
+                    role = GlassDialogButtonRole.Primary,
                     modifier = Modifier.weight(1f)
-                )
+                ) {
+                    Text("完成", style = MiuixTheme.textStyles.button, maxLines = 1)
+                }
             }
         }
     }

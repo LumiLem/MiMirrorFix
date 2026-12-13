@@ -81,6 +81,7 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.NavigationBar
 import top.yukonga.miuix.kmp.basic.NavigationBarItem
 import top.yukonga.miuix.kmp.basic.NavigationItem
+import top.yukonga.miuix.kmp.basic.PullToRefresh
 import top.yukonga.miuix.kmp.basic.Scaffold
 import top.yukonga.miuix.kmp.basic.ScrollBehavior
 import top.yukonga.miuix.kmp.basic.Text
@@ -649,6 +650,8 @@ fun AdaptiveTabScaffold(
     pageBackdrop: LayerBackdrop? = rememberBlurBackdrop(),
     dialogs: @Composable () -> Unit = {},
     scrollToTopKey: Any? = null,
+    isRefreshing: Boolean = false,
+    onPullToRefresh: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val topBarScrollBehavior = MiuixScrollBehavior()
@@ -712,28 +715,43 @@ fun AdaptiveTabScaffold(
                     override fun calculateBottomPadding(): Dp = contentPadding.calculateBottomPadding()
                 }
             }
-            LazyColumn(
-                state = listState,
-                modifier = Modifier
-                    .pageScrollModifiers(topBarScrollBehavior)
-                    .imePadding(),
-                contentPadding = listContentPadding,
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                overscrollEffect = null,
-                content = content
-            )
-            VerticalScrollBar(
-                adapter = rememberScrollBarAdapter(listState),
-                modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    // 贴到内容列的右边缘：否则大屏上滚动条会孤零零飘在屏幕最右侧，离卡片一截空白。
-                    .padding(end = contentGutter),
-                trackPadding = PaddingValues(
-                    top = contentPadding.calculateTopPadding(),
-                    bottom = contentPadding.calculateBottomPadding()
+            val listBody: @Composable () -> Unit = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    LazyColumn(
+                        state = listState,
+                        modifier = Modifier
+                            .pageScrollModifiers(topBarScrollBehavior)
+                            .imePadding(),
+                        contentPadding = listContentPadding,
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        overscrollEffect = null,
+                        content = content
+                    )
+                    VerticalScrollBar(
+                        adapter = rememberScrollBarAdapter(listState),
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .fillMaxHeight()
+                            // 贴到内容列的右边缘：否则大屏上滚动条会孤零零飘在屏幕最右侧，离卡片一截空白。
+                            .padding(end = contentGutter),
+                        trackPadding = PaddingValues(
+                            top = contentPadding.calculateTopPadding(),
+                            bottom = contentPadding.calculateBottomPadding()
+                        )
+                    )
+                }
+            }
+            if (onPullToRefresh != null) {
+                PullToRefresh(
+                    isRefreshing = isRefreshing,
+                    onRefresh = onPullToRefresh,
+                    contentPadding = listContentPadding,
+                    modifier = Modifier.fillMaxSize(),
+                    content = listBody
                 )
-            )
+            } else {
+                listBody()
+            }
         }
         dialogs()
     }
@@ -748,6 +766,8 @@ fun AdaptiveSubpageScaffold(
     bottomContent: @Composable () -> Unit = {},
     overlayContent: @Composable BoxScope.() -> Unit = {},
     scrollToTopKey: Any? = null,
+    isRefreshing: Boolean = false,
+    onPullToRefresh: (() -> Unit)? = null,
     content: LazyListScope.() -> Unit
 ) {
     val subpageInsets = rememberAppPageInsets(
@@ -777,7 +797,9 @@ fun AdaptiveSubpageScaffold(
                 dialogs = dialogs,
                 bottomContent = bottomContent,
                 pageBackdrop = pageBackdrop,
-                scrollToTopKey = scrollToTopKey
+                scrollToTopKey = scrollToTopKey,
+                isRefreshing = isRefreshing,
+                onPullToRefresh = onPullToRefresh
             ) {
                 content()
                 item(key = "subpage_bottom_spacer") {

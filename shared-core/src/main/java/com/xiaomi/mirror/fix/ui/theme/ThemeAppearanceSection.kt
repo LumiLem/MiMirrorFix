@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.text.KeyboardOptions
@@ -509,11 +511,18 @@ internal fun AppearanceDialogs(
         onDismissRequest = { state.showCustomColorDialog = false }
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            ColorPalette(
-                color = state.draftCustomColor,
-                onColorChanged = { state.draftCustomColor = it },
-                modifier = Modifier.fillMaxWidth()
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                ColorPalette(
+                    color = state.draftCustomColor,
+                    onColorChanged = { state.draftCustomColor = it },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp)

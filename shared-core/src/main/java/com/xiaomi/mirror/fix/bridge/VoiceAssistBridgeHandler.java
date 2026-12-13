@@ -87,7 +87,7 @@ public final class VoiceAssistBridgeHandler {
     private static final int MAX_RECENT_INCOMING_APPS = 30;
     private static final int MAX_LOCAL_LABEL_CACHE = 128;
     private static final long INCOMING_PEER_TTL_MS = 30_000L;
-    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_va_history_v1.json", 150);
+    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_va_history_v1.json", 300);
 
     private static volatile String sCachedNativeDeviceName = "";
     private static final Object sPrefsLock = new Object();
@@ -491,7 +491,12 @@ public final class VoiceAssistBridgeHandler {
                 String sourceDev = ((JSONObject) paramsObj).optString("sourceDeviceId", peerId).trim();
                 String srcTag = notifJson.optString("notificationTag", "");
                 int srcId = notifJson.optInt("notificationId", 0);
-                FocusIslandSyncHelper.cancelIncomingFocusBySlot(resolveBestContext(), sourceDev, pkg, srcTag, srcId);
+                Context ctx = resolveBestContext();
+                FocusIslandSyncHelper.cancelIncomingFocusBySlot(ctx, sourceDev, pkg, srcTag, srcId);
+                String expectedTag = FocusIslandSyncHelper.computeVoiceAssistForwardTag(sourceDev, pkg, srcTag, srcId);
+                sHistoryStore.markSlotWithdrawn(
+                        ctx, NotifyHistoryStore.CHANNEL_VA, pkg, expectedTag, " · 手机端移除后已自动撤回"
+                );
                 return true;
             }
             String appName = notifJson.optString("mmfAppName", "").trim();
@@ -640,7 +645,15 @@ public final class VoiceAssistBridgeHandler {
                     ? ("已发出 · " + modeDesc)
                     : ("发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
 
-            sHistoryStore.record(
+            String notifTag = notifJson.optString("notificationTag", "");
+            int notifId = notifJson.optInt("notificationId", 0);
+            boolean isLiveFocus = error == null && verifyCode.isEmpty() && notifJson.has("mmfFocus");
+            String coalesceKey = isLiveFocus
+                    ? ("focus_out:" + pkg + ":" + notifTag + ":" + notifId)
+                    : "";
+            long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
+
+            sHistoryStore.recordCoalesced(
                     resolveBestContext(),
                     NotifyHistoryStore.CHANNEL_VA,
                     NotifyHistoryStore.DIR_OUTGOING,
@@ -653,7 +666,9 @@ public final class VoiceAssistBridgeHandler {
                     transport,
                     status,
                     reason,
-                    modeDesc
+                    modeDesc,
+                    coalesceKey,
+                    coalesceWindowMs
             );
         } catch (Throwable ignored) {
         }
@@ -923,18 +938,30 @@ public final class VoiceAssistBridgeHandler {
             appName = resolveLocalPackageLabel(pkg);
         }
 
+        String verifyCodeExtra = extras.getString("verify_code", "");
         String modeLabel;
         if ("synced_island".equals(renderMode)) {
             modeLabel = "超级岛样式还原";
         } else if ("fallback_island".equals(renderMode)) {
             modeLabel = "通用超级岛降级";
+        } else if (verifyCodeExtra != null && !verifyCodeExtra.isEmpty()) {
+            modeLabel = "验证码超级岛";
         } else if ("native_island".equals(renderMode) || extras.containsKey("miui.focus.param")) {
-            modeLabel = "超级岛/验证码卡片";
+            modeLabel = "超级岛焦点卡片";
         } else {
             modeLabel = "普通通知";
         }
 
-        sHistoryStore.record(
+        boolean isLiveFocus = ("synced_island".equals(renderMode)
+                || "fallback_island".equals(renderMode)
+                || ("native_island".equals(renderMode) && extras.containsKey("miui.focus.param")))
+                && (verifyCodeExtra == null || verifyCodeExtra.isEmpty());
+        String coalesceKey = isLiveFocus
+                ? (tag != null && !tag.isEmpty() ? tag : ("focus_in:" + pkg))
+                : "";
+        long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
+
+        sHistoryStore.recordCoalesced(
                 resolveBestContext(),
                 NotifyHistoryStore.CHANNEL_VA,
                 NotifyHistoryStore.DIR_INCOMING,
@@ -947,7 +974,9 @@ public final class VoiceAssistBridgeHandler {
                 lookupDeviceTransportCached(peerId),
                 NotifyHistoryStore.STATUS_RECEIVED,
                 "已收妥 · " + modeLabel,
-                tag != null ? tag : ""
+                tag != null ? tag : "",
+                coalesceKey,
+                coalesceWindowMs
         );
     }
 

@@ -1,9 +1,11 @@
 package com.xiaomi.mirror.fix.ui.notifications
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -19,6 +21,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
@@ -26,9 +29,9 @@ import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveSheetOrDialog
-import top.yukonga.miuix.kmp.basic.ButtonDefaults
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.basic.TextButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButton
+import top.yukonga.miuix.kmp.glass.GlassDialogButtonRole
 import top.yukonga.miuix.kmp.theme.MiuixTheme
 
 /**
@@ -50,7 +53,8 @@ internal fun HistoryDetailSheet(
     isPackageBlocked: Boolean,
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
-    onToggleBlock: ((Boolean) -> Unit)? = null
+    onToggleBlock: ((Boolean) -> Unit)? = null,
+    onFilterByApp: ((packageName: String, appLabel: String) -> Unit)? = null
 ) {
     var lastEntry by remember { mutableStateOf(entry) }
     if (entry != null) lastEntry = entry
@@ -95,36 +99,84 @@ internal fun HistoryDetailSheet(
                 }
             }
 
-            SelectionContainer {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    detailRows(display, hideContent).forEach { (label, value, color) ->
-                        HistoryInfoLine(label = label, value = value, valueColor = color)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 360.dp)
+            ) {
+                SelectionContainer {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        detailRows(display, hideContent).forEach { (label, value, color) ->
+                            HistoryInfoLine(label = label, value = value, valueColor = color)
+                        }
                     }
                 }
             }
 
+            val canFilterApp = display.packageName.isNotBlank() && onFilterByApp != null
+            val hasMultiButtons = canBlock || canFilterApp
+            val compactMargin = if (canBlock && canFilterApp) {
+                PaddingValues(horizontal = 10.dp)
+            } else {
+                PaddingValues(horizontal = 16.dp)
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                TextButton(
-                    text = "复制详情",
+                GlassDialogButton(
                     onClick = { onCopy(buildHistoryDetailText(display)) },
+                    role = if (hasMultiButtons) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
+                    insideMargin = compactMargin,
                     modifier = Modifier.weight(1f)
-                )
-                if (canBlock) {
-                    TextButton(
-                        text = if (isPackageBlocked) "移出本机拒收" else "加入本机拒收",
-                        onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
-                        colors = ButtonDefaults.textButtonColorsPrimary(),
-                        modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = "复制详情",
+                        style = MiuixTheme.textStyles.button,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                }
+                if (canFilterApp) {
+                    GlassDialogButton(
+                        onClick = {
+                            onFilterByApp?.invoke(
+                                display.packageName,
+                                display.appName.ifBlank { display.packageName }
+                            )
+                        },
+                        role = if (canBlock) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
+                        insideMargin = compactMargin,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = "只看应用",
+                            style = MiuixTheme.textStyles.button,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (canBlock) {
+                    GlassDialogButton(
+                        onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
+                        role = GlassDialogButtonRole.Primary,
+                        insideMargin = compactMargin,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(
+                            text = if (isPackageBlocked) "移出拒收" else "加入拒收",
+                            style = MiuixTheme.textStyles.button,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }

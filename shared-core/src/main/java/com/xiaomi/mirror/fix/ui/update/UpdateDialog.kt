@@ -109,7 +109,8 @@ internal fun UpdateDialogHost(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 240.dp)
+                        .weight(1f, fill = false)
+                        .heightIn(max = 260.dp)
                         .verticalScroll(scrollState)
                         .padding(vertical = 2.dp)
                 ) {
@@ -175,28 +176,47 @@ internal fun UpdateDialogHost(
     AdaptiveGlassDialog(
         show = state is UpdateDialogState.Error,
         title = "检查更新失败",
-        summary = lastErrorMsg,
         onDismissRequest = onDismiss
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            GlassDialogButton(
-                onClick = onDismiss,
-                modifier = Modifier.weight(1f)
-            ) {
-                Text("关闭", style = MiuixTheme.textStyles.button)
+            if (lastErrorMsg.isNotBlank()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 220.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = lastErrorMsg,
+                        fontSize = 14.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
             }
-            GlassDialogButton(
-                onClick = {
-                    onDismiss()
-                    onOpenUrl(AppUpdateChecker.RELEASES_PAGE_URL)
-                },
-                role = GlassDialogButtonRole.Primary,
-                modifier = Modifier.weight(1f)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("前往发布页", style = MiuixTheme.textStyles.button)
+                GlassDialogButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("关闭", style = MiuixTheme.textStyles.button)
+                }
+                GlassDialogButton(
+                    onClick = {
+                        onDismiss()
+                        onOpenUrl(AppUpdateChecker.RELEASES_PAGE_URL)
+                    },
+                    role = GlassDialogButtonRole.Primary,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text("前往发布页", style = MiuixTheme.textStyles.button)
+                }
             }
         }
     }

@@ -1,6 +1,7 @@
 package com.xiaomi.mirror.fix.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -358,14 +359,31 @@ fun InterconnectTab(
             AdaptiveGlassDialog(
                 show = showRawDialogTitle != null,
                 title = lastRawTitle,
-                summary = showRawDialogText,
                 onDismissRequest = { showRawDialogTitle = null }
             ) {
-                GlassDialogButton(
-                    onClick = { showRawDialogTitle = null },
-                    role = GlassDialogButtonRole.Primary,
-                    modifier = Modifier.fillMaxWidth()
-                ) { Text("关闭", style = MiuixTheme.textStyles.button) }
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f, fill = false)
+                            .heightIn(max = 360.dp)
+                            .verticalScroll(rememberScrollState())
+                    ) {
+                        Text(
+                            text = showRawDialogText,
+                            fontSize = 13.sp,
+                            color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                        )
+                    }
+                    GlassDialogButton(
+                        onClick = { showRawDialogTitle = null },
+                        role = GlassDialogButtonRole.Primary,
+                        modifier = Modifier.fillMaxWidth()
+                    ) { Text("关闭", style = MiuixTheme.textStyles.button) }
+                }
             }
 
             FeatureDeviceActionDialog(
@@ -493,7 +511,6 @@ private fun FeatureDeviceActionDialog(
     AdaptiveGlassDialog(
         show = inspecting != null,
         title = if (device != null) "$featureLabel · ${device.deviceName}" else "",
-        summary = detailText,
         onDismissRequest = onDismiss,
         onDismissFinished = { if (inspecting == null) lastInspect = null }
     ) {
@@ -502,6 +519,19 @@ private fun FeatureDeviceActionDialog(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .weight(1f, fill = false)
+                        .heightIn(max = 260.dp)
+                        .verticalScroll(rememberScrollState())
+                ) {
+                    Text(
+                        text = detailText,
+                        fontSize = 13.sp,
+                        color = MiuixTheme.colorScheme.onSurfaceVariantSummary
+                    )
+                }
                 if (!confirmDelete) {
                     GlassDialogButton(
                         onClick = { onToggle(feature, device.deviceId, !device.enabled) },
@@ -595,12 +625,17 @@ private fun AdvancedHandlerDialog(
         onDismissRequest = onDismiss
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(max = 520.dp)
-                .verticalScroll(rememberScrollState()),
+            modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
             handlers.forEachIndexed { idx, name ->
                 CheckboxPreference(
                     title = name,
@@ -707,6 +742,7 @@ private fun AdvancedHandlerDialog(
                     .fillMaxWidth()
                     .padding(horizontal = 24.dp)
             )
+            }
             Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier
