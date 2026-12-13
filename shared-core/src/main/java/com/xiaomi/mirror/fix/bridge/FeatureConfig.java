@@ -38,6 +38,7 @@ public final class FeatureConfig {
 
     // 超级小爱 & 系统界面焦点增强 (com.miui.voiceassist / com.android.systemui)
     public static final String KEY_BYPASS_VA_LOCKSCREEN = "bypass_va_lockscreen_restriction";
+    public static final String KEY_BYPASS_VA_LOCKSCREEN_FOCUS = "bypass_va_lockscreen_focus";
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
     public static final String KEY_FOCUS_SYSTEMUI_ENHANCED = "focus_systemui_enhanced";
 
@@ -58,6 +59,7 @@ public final class FeatureConfig {
             KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN,
             KEY_NATIVE_NOTIFY_ALL_APPS,
             KEY_BYPASS_VA_LOCKSCREEN,
+            KEY_BYPASS_VA_LOCKSCREEN_FOCUS,
             KEY_FORWARD_FOCUS_ISLAND,
             KEY_FOCUS_SYSTEMUI_ENHANCED,
             KEY_SOLUTION_VOICEASSIST_ENABLED,
@@ -76,6 +78,7 @@ public final class FeatureConfig {
         if (KEY_FIX_MILINK_DELETE_DEVICE.equals(key)
                 || KEY_INJECT_MILINK_SETTINGS.equals(key)
                 || KEY_NATIVE_NOTIFY_ALL_APPS.equals(key)
+                || KEY_BYPASS_VA_LOCKSCREEN_FOCUS.equals(key)
                 || KEY_FORWARD_FOCUS_ISLAND.equals(key)
                 || KEY_SOLUTION_VOICEASSIST_ENABLED.equals(key)) {
             return true;
@@ -210,6 +213,7 @@ public final class FeatureConfig {
             case KEY_NATIVE_NOTIFY_ALL_APPS:
                 return BridgeProtocol.MILINK_PACKAGE;
             case KEY_BYPASS_VA_LOCKSCREEN:
+            case KEY_BYPASS_VA_LOCKSCREEN_FOCUS:
             case KEY_FORWARD_FOCUS_ISLAND:
                 return BridgeProtocol.VOICEASSIST_PACKAGE;
             case KEY_FOCUS_SYSTEMUI_ENHANCED:

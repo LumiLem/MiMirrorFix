@@ -140,11 +140,13 @@ internal fun LazyListScope.voiceAssistCoreItems(
     rules: List<ForwardRuleInfo>,
     appLabelMap: Map<String, String>,
     bypassLockScreen: Boolean,
+    bypassLockScreenFocus: Boolean,
     syncFocusIsland: Boolean,
     focusSystemUiEnhanced: Boolean,
     showTabletVaRulesExpanded: Boolean,
     onToggleTabletVaRulesExpanded: (Boolean) -> Unit,
     onToggleBypassLockScreen: (Boolean) -> Unit,
+    onToggleBypassLockScreenFocus: (Boolean) -> Unit,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     onEditIncomingBlockedApps: () -> Unit,
@@ -307,6 +309,18 @@ internal fun LazyListScope.voiceAssistCoreItems(
                 onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                 disabledSummary = "已关闭：仅验证码等默认类型支持样式同步"
             )
+            if (syncFocusIsland && !bypassLockScreen) {
+                SwitchPreference(
+                    title = "亮屏时仍同步超级岛",
+                    summary = if (bypassLockScreenFocus) {
+                        "已开启 · 手机亮屏使用时也实时同步打车、外卖、导航等焦点通知"
+                    } else {
+                        "已关闭 · 遵循上方仅锁屏转发限制"
+                    },
+                    checked = bypassLockScreenFocus,
+                    onCheckedChange = onToggleBypassLockScreenFocus
+                )
+            }
             IncomingBlockedAppsPreference(
                 isTabletView = isTabletView,
                 vaStatus = vaStatus,

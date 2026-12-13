@@ -815,6 +815,11 @@ private fun ControlCenterApp(
                     onToggleBypassLockScreen = { enabled ->
                         toggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN, enabled)
                     },
+                    bypassLockScreenFocus = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS),
+                    onToggleBypassLockScreenFocus = { enabled ->
+                        toggleFeature(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS, enabled)
+                    },
                     syncFocusIsland = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND),
                     onToggleSyncFocusIsland = { enabled ->

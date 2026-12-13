@@ -41,13 +41,17 @@ public class MirrorHooker {
         XposedInterface.Hooker providerHooker = chain -> {
             String method = (String) chain.getArgs().get(0);
             ContentProvider provider = (ContentProvider) chain.getThisObject();
+            String arg = (String) chain.getArgs().get(1);
             Bundle extras = (Bundle) chain.getArgs().get(2);
             if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
-                String arg = (String) chain.getArgs().get(1);
                 Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
                 if (handled != null) {
                     return handled;
                 }
+            }
+            Bundle beforeHandled = MirrorBridgeHandler.handleBeforeProviderCall(provider, method, arg, extras);
+            if (beforeHandled != null) {
+                return beforeHandled;
             }
             Bundle result = (Bundle) chain.proceed();
             Bundle override = MirrorBridgeHandler.handleAfterProviderCall(provider, method, extras, result);

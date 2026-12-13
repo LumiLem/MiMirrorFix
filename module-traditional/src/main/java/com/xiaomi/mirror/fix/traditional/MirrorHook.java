@@ -32,16 +32,19 @@ public class MirrorHook {
             @Override
             protected void beforeHookedMethod(MethodHookParam param) {
                 String method = (String) param.args[0];
+                ContentProvider provider = (ContentProvider) param.thisObject;
+                String arg = (String) param.args[1];
+                Bundle extras = (Bundle) param.args[2];
                 if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
-                    Bundle handled = MirrorBridgeHandler.handleProviderCall(
-                            (ContentProvider) param.thisObject,
-                            method,
-                            (String) param.args[1],
-                            (Bundle) param.args[2]
-                    );
+                    Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
                     if (handled != null) {
                         param.setResult(handled);
+                        return;
                     }
+                }
+                Bundle beforeHandled = MirrorBridgeHandler.handleBeforeProviderCall(provider, method, arg, extras);
+                if (beforeHandled != null) {
+                    param.setResult(beforeHandled);
                 }
             }
 

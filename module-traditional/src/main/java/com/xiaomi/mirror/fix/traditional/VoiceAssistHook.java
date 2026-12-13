@@ -3,7 +3,9 @@ package com.xiaomi.mirror.fix.traditional;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.ContentProvider;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
@@ -35,6 +37,8 @@ public class VoiceAssistHook {
                 VoiceAssistBridgeHandler::onManageToolCreated);
         hookForwardListener(cl);
         hookFocusIslandSync(cl);
+        hookNotifClickFallback(cl);
+        hookMirrorResolverCallDelay();
     }
 
     private static void hookSubscriptionStoreActiveRules(ClassLoader cl) {
@@ -136,7 +140,7 @@ public class VoiceAssistHook {
                 XposedBridge.hookMethod(lockCheck, new XC_MethodHook() {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
-                        if (VoiceAssistBridgeHandler.shouldBypassLockScreenRestriction()) {
+                        if (VoiceAssistBridgeHandler.shouldBypassLockScreenForCurrentPost()) {
                             param.setResult(true);
                         }
                     }
@@ -152,21 +156,105 @@ public class VoiceAssistHook {
                     @Override
                     protected void beforeHookedMethod(MethodHookParam param) {
                         Object sbnObj = (param.args != null && param.args.length > 0) ? param.args[0] : null;
-                        if (sbnObj instanceof StatusBarNotification) {
+                        StatusBarNotification sbn = sbnObj instanceof StatusBarNotification
+                                ? (StatusBarNotification) sbnObj
+                                : null;
+                        VoiceAssistBridgeHandler.beginOutgoingPost(sbn);
+                        if (sbn != null) {
                             Context ctx = (param.thisObject instanceof Context)
                                     ? (Context) param.thisObject
                                     : VoiceAssistBridgeHandler.getAppContext();
-                            FocusIslandSyncHelper.captureOutgoingFocus(ctx, (StatusBarNotification) sbnObj);
-                            VoiceAssistBridgeHandler.noteOutgoingCandidate(ctx, (StatusBarNotification) sbnObj);
+                            FocusIslandSyncHelper.captureOutgoingFocus(ctx, sbn);
+                            VoiceAssistBridgeHandler.noteOutgoingCandidate(ctx, sbn);
                         }
+                    }
+
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        VoiceAssistBridgeHandler.endOutgoingPost();
                     }
                 });
                 XposedBridge.log(TAG + "Hooked NotificationForwardListener.onNotificationPosted");
             } else {
                 XposedBridge.log(TAG + "NotificationForwardListener.onNotificationPosted not found");
             }
+
+            Method onRemoved = VoiceAssistBridgeHandler.findOnNotificationRemovedMethod(cls);
+            if (onRemoved != null) {
+                XposedBridge.hookMethod(onRemoved, new XC_MethodHook() {
+                    @Override
+                    protected void beforeHookedMethod(MethodHookParam param) {
+                        Object sbnObj = (param.args != null && param.args.length > 0) ? param.args[0] : null;
+                        if (sbnObj instanceof StatusBarNotification) {
+                            VoiceAssistBridgeHandler.handleOutgoingNotificationRemoved(
+                                    param.thisObject,
+                                    (StatusBarNotification) sbnObj
+                            );
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked NotificationForwardListener.onNotificationRemoved");
+            }
         } catch (Throwable t) {
             XposedBridge.log(TAG + "Failed to hook NotificationForwardListener: " + t.getMessage());
+        }
+    }
+
+    private static void hookNotifClickFallback(ClassLoader cl) {
+        try {
+            Method findPi = VoiceAssistBridgeHandler.findNotifClickPendingIntentMethod(cl);
+            if (findPi != null) {
+                XposedBridge.hookMethod(findPi, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) {
+                        PendingIntent original = param.getResult() instanceof PendingIntent
+                                ? (PendingIntent) param.getResult()
+                                : null;
+                        String notifKey = (param.args != null && param.args.length > 0 && param.args[0] instanceof String)
+                                ? (String) param.args[0]
+                                : null;
+                        PendingIntent resolved = VoiceAssistBridgeHandler.resolveFallbackPendingIntent(
+                                notifKey, original);
+                        if (resolved != null && resolved != original) {
+                            param.setResult(resolved);
+                        }
+                    }
+                });
+                XposedBridge.log(TAG + "Hooked NotifClickRpcHandler.findPendingIntent fallback");
+            }
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook NotifClickRpcHandler.findPendingIntent: " + t.getMessage());
+        }
+    }
+
+    private static void hookMirrorResolverCallDelay() {
+        try {
+            XposedHelpers.findAndHookMethod(
+                    ContentResolver.class,
+                    "call",
+                    String.class,
+                    String.class,
+                    String.class,
+                    Bundle.class,
+                    new XC_MethodHook() {
+                        @Override
+                        protected void beforeHookedMethod(MethodHookParam param) {
+                            if (param.args != null && param.args.length >= 4
+                                    && param.args[0] instanceof String
+                                    && param.args[1] instanceof String
+                                    && param.args[3] instanceof Bundle) {
+                                VoiceAssistBridgeHandler.handleMirrorResolverCallIfNeeded(
+                                        (String) param.args[0],
+                                        (String) param.args[1],
+                                        (Bundle) param.args[3]
+                                );
+                            }
+                        }
+                    }
+            );
+            XposedBridge.log(TAG + "Hooked ContentResolver.call in VoiceAssist for mirror click timing");
+        } catch (Throwable t) {
+            XposedBridge.log(TAG + "Failed to hook ContentResolver.call in VoiceAssist: " + t.getMessage());
         }
     }
 

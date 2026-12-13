@@ -69,6 +69,17 @@ public final class FocusIslandSyncHelper {
         );
     }
 
+    public static boolean isFocusNotification(StatusBarNotification sbn) {
+        if (sbn == null || sbn.getNotification() == null || sbn.getNotification().extras == null) {
+            return false;
+        }
+        Bundle extras = sbn.getNotification().extras;
+        String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
+        return (rawParam != null && !rawParam.trim().isEmpty())
+                || extras.containsKey(EXTRA_FOCUS_RV)
+                || extras.containsKey(EXTRA_FOCUS_CUSTOM);
+    }
+
     public static void captureOutgoingFocus(Context context, StatusBarNotification sbn) {
         if (!isEnabled() || sbn == null) return;
         Notification n = sbn.getNotification();
@@ -101,11 +112,25 @@ public final class FocusIslandSyncHelper {
         String cleanedParam = sanitizeFocusParamJson(rawParam, pkg);
         boolean fallbackIsland = cleanedParam == null;
         Map<String, String> picsBase64 = new LinkedHashMap<>();
+        String fallbackSubText = "";
+        int fallbackProgress = -1;
+        int fallbackProgressMax = 0;
 
         if (!fallbackIsland) {
             Bundle picsBundle = extras.getBundle(EXTRA_FOCUS_PICS);
             if (picsBundle != null) {
                 extractPicsBundle(context, pkg, cleanedParam, picsBundle, picsBase64);
+            }
+        } else {
+            fallbackSubText = charSeqToString(extras.getCharSequence(Notification.EXTRA_SUB_TEXT)).trim();
+            boolean indet = extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false);
+            if (!indet) {
+                int p = extras.getInt(Notification.EXTRA_PROGRESS, -1);
+                int pMax = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0);
+                if (p >= 0 && pMax > 0) {
+                    fallbackProgress = Math.min(p, pMax);
+                    fallbackProgressMax = pMax;
+                }
             }
         }
 
@@ -116,7 +141,10 @@ public final class FocusIslandSyncHelper {
                 pkg,
                 title,
                 content,
-                picsBase64
+                picsBase64,
+                fallbackSubText,
+                fallbackProgress,
+                fallbackProgressMax
         );
 
         synchronized (sOutgoingCache) {
@@ -313,7 +341,7 @@ public final class FocusIslandSyncHelper {
             String effectiveText = !text.isEmpty() ? text : payload.content;
             if (effectiveTitle.isEmpty() && effectiveText.isEmpty()) return null;
 
-            String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText);
+            String fallbackParam = buildGenericIslandParamJson(effectiveTitle, effectiveText, payload);
             extras.putString(EXTRA_FOCUS_PARAM, fallbackParam);
             extras.putBoolean(KEY_EXTRA_FWD_FOCUS, true);
             if (resolvedAppIcon != null) {
@@ -473,8 +501,87 @@ public final class FocusIslandSyncHelper {
         return "";
     }
 
+    /**
+     * 接收端收到手机侧转发通知的撤回同步指令后，按精确 (tag, id) 槽位撤销通知/超级岛并清理缓存。
+     */
+    public static void cancelIncomingFocusBySlot(
+            Context context,
+            String sourceDeviceId,
+            String pkg,
+            String srcTag,
+            int srcNotifId
+    ) {
+        String cleanDev = safeStr(sourceDeviceId).trim();
+        String cleanPkg = safeStr(pkg).trim();
+        if (cleanDev.isEmpty() || cleanPkg.isEmpty()) return;
+
+        String expectedTag = computeVoiceAssistForwardTag(cleanDev, cleanPkg, safeStr(srcTag));
+        if (expectedTag.isEmpty()) return;
+        int expectedId = computeVoiceAssistForwardId(expectedTag, srcNotifId);
+        String slotKey = buildIncomingSlotKey(expectedTag, expectedId);
+
+        synchronized (sIncomingCache) {
+            sIncomingCache.remove(slotKey);
+        }
+
+        NotificationManager manager = resolveNotificationManager(context);
+        if (manager == null) return;
+        try {
+            String targetGroupKey = null;
+            StatusBarNotification[] active = manager.getActiveNotifications();
+            if (active != null) {
+                for (StatusBarNotification sbn : active) {
+                    if (sbn != null && expectedId == sbn.getId() && Objects.equals(expectedTag, sbn.getTag())) {
+                        Notification n = sbn.getNotification();
+                        if (n != null) {
+                            targetGroupKey = n.getGroup();
+                        }
+                        break;
+                    }
+                }
+            }
+            manager.cancel(expectedTag, expectedId);
+            Log.i(TAG, "Cancelled removed remote focus slot pkg=" + cleanPkg + " id=" + expectedId);
+
+            if (targetGroupKey != null && !targetGroupKey.isEmpty() && active != null) {
+                int remainingChildren = 0;
+                String summaryTag = null;
+                int summaryId = 0;
+                for (StatusBarNotification sbn : active) {
+                    if (sbn == null) continue;
+                    if (sbn.getId() == expectedId && Objects.equals(expectedTag, sbn.getTag())) continue;
+                    Notification n = sbn.getNotification();
+                    if (n == null || !targetGroupKey.equals(n.getGroup())) continue;
+                    String sTag = sbn.getTag();
+                    if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                            || (sTag != null && sTag.startsWith("nf_summary:"))) {
+                        summaryTag = sTag;
+                        summaryId = sbn.getId();
+                    } else {
+                        remainingChildren++;
+                    }
+                }
+                if (remainingChildren == 0 && summaryTag != null) {
+                    manager.cancel(summaryTag, summaryId);
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "cancelIncomingFocusBySlot failed: " + t.getMessage());
+        }
+    }
+
+    private static NotificationManager resolveNotificationManager(Context context) {
+        if (context == null) return null;
+        try {
+            Object svc = context.getSystemService(Context.NOTIFICATION_SERVICE);
+            return svc instanceof NotificationManager ? (NotificationManager) svc : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
     /** 与超级小爱接收端 NotifForwardRpcHandler.h() 完全一致的 tag 计算公式。 */
-    private static String computeVoiceAssistForwardTag(String sourceDeviceId, String pkg, String srcTag) {
+    public static String computeVoiceAssistForwardTag(String sourceDeviceId, String pkg, String srcTag) {
         try {
             String raw = safeStr(sourceDeviceId) + "|" + safeStr(pkg) + "|" + safeStr(srcTag);
             byte[] digest = MessageDigest.getInstance("SHA-256")
@@ -490,7 +597,7 @@ public final class FocusIslandSyncHelper {
     }
 
     /** 与超级小爱接收端 NotifForwardRpcHandler.g() 完全一致的 id 计算公式。 */
-    private static int computeVoiceAssistForwardId(String forwardTag, int srcNotifId) {
+    public static int computeVoiceAssistForwardId(String forwardTag, int srcNotifId) {
         return (safeStr(forwardTag) + "|" + srcNotifId).hashCode();
     }
 
@@ -650,25 +757,40 @@ public final class FocusIslandSyncHelper {
         }
         boolean removedAny = false;
         while (focusJson.toString().length() > maxJsonChars && picsObj.length() > 0) {
-            String largestKey = null;
-            int largestLen = -1;
+            String victimKey = null;
+            int worstScore = Integer.MIN_VALUE;
             Iterator<String> keys = picsObj.keys();
             while (keys.hasNext()) {
                 String k = keys.next();
                 int len = picsObj.optString(k, "").length();
-                if (len > largestLen) {
-                    largestLen = len;
-                    largestKey = k;
+                // 非关键装饰图/大图优先裁剪，尽可能保留主图标、角标与头像
+                int priorityPenalty = isEssentialPicKey(k) ? 0 : 100_000;
+                int score = priorityPenalty + len;
+                if (score > worstScore) {
+                    worstScore = score;
+                    victimKey = k;
                 }
             }
-            if (largestKey == null) break;
-            picsObj.remove(largestKey);
+            if (victimKey == null) break;
+            picsObj.remove(victimKey);
             removedAny = true;
         }
         if (picsObj.length() == 0) {
             focusJson.remove("pics");
         }
         return removedAny;
+    }
+
+    private static boolean isEssentialPicKey(String key) {
+        if (key == null || key.isEmpty()) return false;
+        String lower = key.toLowerCase(Locale.US);
+        return KEY_FALLBACK_PIC.equals(key)
+                || lower.contains("ticker")
+                || lower.contains("icon")
+                || lower.contains("avatar")
+                || lower.contains("head")
+                || lower.contains("logo")
+                || lower.contains("badge");
     }
 
     private static void extractPicsBundle(
@@ -1003,9 +1125,31 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static String buildGenericIslandParamJson(String title, String content) throws Exception {
+    private static String buildGenericIslandParamJson(
+            String title,
+            String content,
+            CachedFocusPayload payload
+    ) throws Exception {
         String safeTitle = title != null && !title.isEmpty() ? title : safeStr(content);
         String safeContent = content != null ? content : "";
+        if (payload != null) {
+            StringBuilder enriched = new StringBuilder(safeContent);
+            if (!payload.fallbackSubText.isEmpty()
+                    && !safeContent.contains(payload.fallbackSubText)
+                    && !safeTitle.contains(payload.fallbackSubText)) {
+                if (enriched.length() > 0) enriched.append(" · ");
+                enriched.append(payload.fallbackSubText);
+            }
+            if (payload.fallbackProgressMax > 0 && payload.fallbackProgress >= 0) {
+                int pct = Math.min(100, Math.round(payload.fallbackProgress * 100f / payload.fallbackProgressMax));
+                String pctStr = pct + "%";
+                if (!enriched.toString().contains(pctStr)) {
+                    if (enriched.length() > 0) enriched.append(" · ");
+                    enriched.append("进度 ").append(pctStr);
+                }
+            }
+            safeContent = enriched.toString();
+        }
 
         JSONObject picInfo = new JSONObject()
                 .put("type", 1)
@@ -1072,6 +1216,9 @@ public final class FocusIslandSyncHelper {
         final String title;
         final String content;
         final Map<String, String> picsBase64;
+        final String fallbackSubText;
+        final int fallbackProgress;
+        final int fallbackProgressMax;
 
         CachedFocusPayload(
                 long createdAtMs,
@@ -1080,7 +1227,10 @@ public final class FocusIslandSyncHelper {
                 String pkg,
                 String title,
                 String content,
-                Map<String, String> picsBase64
+                Map<String, String> picsBase64,
+                String fallbackSubText,
+                int fallbackProgress,
+                int fallbackProgressMax
         ) {
             this.createdAtMs = createdAtMs;
             this.paramJson = paramJson;
@@ -1089,6 +1239,9 @@ public final class FocusIslandSyncHelper {
             this.title = title;
             this.content = content;
             this.picsBase64 = picsBase64;
+            this.fallbackSubText = fallbackSubText != null ? fallbackSubText : "";
+            this.fallbackProgress = fallbackProgress;
+            this.fallbackProgressMax = fallbackProgressMax;
         }
 
         JSONObject toJson() throws Exception {
@@ -1096,6 +1249,13 @@ public final class FocusIslandSyncHelper {
             obj.put("fallback", fallbackIsland);
             if (paramJson != null) {
                 obj.put("param", paramJson);
+            }
+            if (!fallbackSubText.isEmpty()) {
+                obj.put("subText", fallbackSubText);
+            }
+            if (fallbackProgressMax > 0 && fallbackProgress >= 0) {
+                obj.put("progress", fallbackProgress);
+                obj.put("progressMax", fallbackProgressMax);
             }
             if (!picsBase64.isEmpty()) {
                 JSONObject picsObj = new JSONObject();
@@ -1131,7 +1291,10 @@ public final class FocusIslandSyncHelper {
                     pkg,
                     title,
                     content,
-                    pics
+                    pics,
+                    obj.optString("subText", ""),
+                    obj.optInt("progress", -1),
+                    obj.optInt("progressMax", 0)
             );
         }
     }
