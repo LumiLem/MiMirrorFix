@@ -8,8 +8,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.layout.Box
@@ -74,7 +76,12 @@ import com.xiaomi.mirror.fix.ui.theme.rememberBlurBackdrop
 import com.xiaomi.mirror.fix.ui.update.AboutScreen
 import com.xiaomi.mirror.fix.ui.update.AppUpdateChecker
 import com.xiaomi.mirror.fix.ui.update.UpdateDialogHost
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import top.yukonga.miuix.kmp.basic.NavigationItem
 import top.yukonga.miuix.kmp.basic.NavigationRail
 import top.yukonga.miuix.kmp.basic.NavigationRailItem
@@ -205,6 +212,47 @@ private fun ControlCenterApp(
 
     val historyAppLabels = remember(viewModel.installedApps) {
         PresetAppCatalog.buildAppLabelMap(viewModel.installedApps)
+    }
+
+    val exportBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    val payload = viewModel.buildBackupJson()
+                    localContext.contentResolver.openOutputStream(uri)?.use { stream ->
+                        stream.write(payload.toByteArray(Charsets.UTF_8))
+                        stream.flush()
+                    } ?: error("无法打开输出流")
+                }.isSuccess
+            }
+            viewModel.showStatus(
+                if (saved) "已导出配置备份" else "导出失败：无法写入所选文件",
+                longDuration = !saved
+            )
+        }
+    }
+
+    val importBackupLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val raw = withContext(Dispatchers.IO) {
+                runCatching {
+                    localContext.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                        it.readText()
+                    }
+                }.getOrNull()
+            }
+            if (raw == null) {
+                viewModel.showStatus("读取备份文件失败", longDuration = true)
+            } else {
+                viewModel.parseImportedBackup(raw)
+            }
+        }
     }
 
     val backStack: NavBackStack = rememberSaveable(
@@ -562,6 +610,7 @@ private fun ControlCenterApp(
                     grantedScopes = viewModel.grantedScopes,
                     hasAvailableUpdate = viewModel.latestAvailableUpdate != null,
                     onOpenAppearance = { pushRoute(AppRoute.Appearance) },
+                    onOpenBackupRestore = { viewModel.showBackupMenuDialog = true },
                     onOpenAbout = { pushRoute(AppRoute.About) },
                     onToggleFeature = { key, enabled -> viewModel.toggleFeature(key, enabled) },
                     onToggleLauncherIcon = { visible -> viewModel.toggleLauncherIcon(visible) },
@@ -765,6 +814,30 @@ private fun ControlCenterApp(
                 state = viewModel.updateDialogState,
                 onDismiss = { viewModel.dismissUpdateDialog() },
                 onOpenUrl = { url -> openExternalUrl(url) }
+            )
+            ConfigBackupDialogHost(
+                showMenu = viewModel.showBackupMenuDialog,
+                pendingRestore = viewModel.pendingBackupRestore,
+                vaAlive = viewModel.vaStatus.alive,
+                isRestoring = viewModel.isRestoringBackup,
+                onDismissMenu = { viewModel.showBackupMenuDialog = false },
+                onExportClick = {
+                    val fileName = "MiMirrorFix-backup-${
+                        SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date())
+                    }.json"
+                    runCatching { exportBackupLauncher.launch(fileName) }.onFailure {
+                        viewModel.showStatus("无法打开系统文件选择器", longDuration = true)
+                    }
+                },
+                onImportClick = {
+                    runCatching {
+                        importBackupLauncher.launch(arrayOf("application/json", "text/plain", "*/*"))
+                    }.onFailure {
+                        viewModel.showStatus("无法打开系统文件选择器", longDuration = true)
+                    }
+                },
+                onDismissRestore = { viewModel.pendingBackupRestore = null },
+                onConfirmRestore = { payload -> viewModel.restoreBackup(payload) }
             )
         }
     }

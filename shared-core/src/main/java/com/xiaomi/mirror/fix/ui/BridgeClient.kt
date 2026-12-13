@@ -63,6 +63,12 @@ class BridgeClient(private val context: Context) {
     fun getHistoryRetentionPolicy(): HistoryRetentionPolicy =
         HistoryRetentionPolicy.fromKey(historyConfigPrefs.getString(KEY_HISTORY_RETENTION, null))
 
+    fun getHistorySettings(): Triple<Boolean, Boolean, Boolean> = Triple(
+        historyConfigPrefs.getBoolean(KEY_HISTORY_ENABLED, true),
+        historyConfigPrefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false),
+        historyConfigPrefs.getBoolean(KEY_HISTORY_DEBUG_LOG, false)
+    )
+
     suspend fun loadCachedNotifyHistory(): NotifyHistorySnapshot = withContext(Dispatchers.IO) {
         val prefs = historyConfigPrefs
         val policy = getHistoryRetentionPolicy()

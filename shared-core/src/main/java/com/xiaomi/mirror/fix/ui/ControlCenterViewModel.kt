@@ -143,6 +143,11 @@ class ControlCenterViewModel(
     var historySnapshot by mutableStateOf(NotifyHistorySnapshot())
         private set
 
+    var showBackupMenuDialog by mutableStateOf(false)
+    var pendingBackupRestore by mutableStateOf<ConfigBackupPayload?>(null)
+    var isRestoringBackup by mutableStateOf(false)
+        private set
+
     val isPadDevice: Boolean
         get() = MilinkNotificationHelper.isPadBuild() || nativeNotifyState.isTablet
 
@@ -633,7 +638,7 @@ class ControlCenterViewModel(
         }
     }
 
-    fun upsertRule(target: RemoteDeviceInfo, oldRuleId: String?, draft: ForwardRuleDraft) {
+    fun upsertRule(target: RemoteDeviceInfo, oldRuleId: String?, draft: PresetAppCatalog.RuleDraft) {
         vmScope.launch {
             val appLabels = PresetAppCatalog.buildAppLabelMap(installedApps)
             val (groups, desc) = PresetAppCatalog.buildAndGroupsForPreset(draft, appLabels)
@@ -961,6 +966,189 @@ class ControlCenterViewModel(
             " | 方案=${solutionMode.key}" +
             " | 超级岛=$syncFocus, 亮屏超级岛=$bypassFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll" +
             " | 服务[小爱=${vaStatus.alive}, 互联=${milinkStatus.alive}, 跨屏=${mirrorStatus.alive}]"
+    }
+
+    fun buildBackupJson(): String {
+        val (histEnabled, histHide, histDebug) = client.getHistorySettings()
+        val app = appearance
+        val backupAppearance = BackupAppearanceData(
+            baseMode = app.baseMode.key,
+            monetEnabled = app.monetEnabled,
+            accentPreset = app.accentPreset.key,
+            customSeedArgb = app.customSeedArgb,
+            paletteStyle = app.paletteStyle.key,
+            useSpec2025 = app.useSpec2025,
+            pureBlack = app.pureBlack,
+            glassEffectsEnabled = app.glassEffectsEnabled,
+            barStyle = app.barStyle.key,
+            squircleEnabled = app.squircleEnabled,
+            scrollEndHapticEnabled = app.scrollEndHapticEnabled,
+            pageUserScrollEnabled = app.pageUserScrollEnabled,
+            predictiveBackEnabled = app.predictiveBackEnabled,
+            navigationTransitionStyle = app.navigationTransitionStyle.key,
+            swipeDismissEnabled = app.swipeDismissEnabled,
+            pagerInterceptionMode = app.pagerInterceptionMode.name,
+            densityScale = app.densityScale
+        )
+        val uiSettings = BackupUiSettings(
+            solutionMode = solutionMode.key,
+            updateChannel = updateChannel.key,
+            autoCheckUpdate = autoCheckUpdate,
+            historyEnabled = histEnabled,
+            historyHideContent = histHide,
+            historyDebugLog = histDebug,
+            historyRetention = client.getHistoryRetentionPolicy().key,
+            appearance = backupAppearance
+        )
+        val payload = ConfigBackupPayload(
+            version = ConfigBackupCodec.CURRENT_VERSION,
+            exportedAtMs = System.currentTimeMillis(),
+            deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
+            moduleVersion = moduleVersionLabel,
+            features = featureStates,
+            ui = uiSettings,
+            blockedIncomingPackages = if (vaStatus.alive) vaStatus.blockedIncomingPackages else null,
+            forwardRules = if (vaStatus.alive) forwardRules else null
+        )
+        return ConfigBackupCodec.serialize(payload)
+    }
+
+    fun parseImportedBackup(rawJson: String) {
+        when (val parsed = ConfigBackupCodec.parse(rawJson)) {
+            is ConfigBackupParseResult.Ok -> {
+                pendingBackupRestore = parsed.payload
+            }
+            is ConfigBackupParseResult.Error -> {
+                showStatus(parsed.message, longDuration = true)
+            }
+        }
+    }
+
+    fun restoreBackup(payload: ConfigBackupPayload) {
+        if (isRestoringBackup) return
+        vmScope.launch {
+            isRestoringBackup = true
+            try {
+                if (payload.features.isNotEmpty()) {
+                    val updatedMap = featureStates.toMutableMap()
+                    payload.features.forEach { (key, value) ->
+                        if (key in FeatureConfig.ALL_KEYS) {
+                            FeatureConfig.uiPutBoolean(appContext, key, value)
+                            updatedMap[key] = value
+                        }
+                    }
+                    featureStates = updatedMap
+                }
+
+                payload.ui?.let { ui ->
+                    ui.appearance?.let { app ->
+                        val gestureMode = runCatching {
+                            PagerInterceptionMode.valueOf(app.pagerInterceptionMode)
+                        }.getOrDefault(PagerInterceptionMode.CrossAxis)
+                        updateAppearance(
+                            UiAppearanceConfig(
+                                baseMode = ThemeBaseMode.fromKey(app.baseMode),
+                                monetEnabled = app.monetEnabled,
+                                accentPreset = ThemeAccentPreset.fromKey(app.accentPreset),
+                                customSeedArgb = app.customSeedArgb,
+                                paletteStyle = PaletteStyleOption.fromKey(app.paletteStyle),
+                                useSpec2025 = app.useSpec2025,
+                                pureBlack = app.pureBlack,
+                                glassEffectsEnabled = app.glassEffectsEnabled,
+                                barStyle = NavigationBarStyle.fromKey(app.barStyle),
+                                squircleEnabled = app.squircleEnabled,
+                                scrollEndHapticEnabled = app.scrollEndHapticEnabled,
+                                pageUserScrollEnabled = app.pageUserScrollEnabled,
+                                predictiveBackEnabled = app.predictiveBackEnabled,
+                                navigationTransitionStyle = NavigationTransitionStyle.fromKey(app.navigationTransitionStyle),
+                                swipeDismissEnabled = app.swipeDismissEnabled,
+                                pagerInterceptionMode = gestureMode,
+                                densityScale = app.densityScale
+                            )
+                        )
+                    }
+                    ui.solutionMode?.let { modeKey ->
+                        changeSolutionMode(NotificationSolutionMode.fromKey(modeKey, isPadDevice), checkScopes = false)
+                    }
+                    ui.updateChannel?.let { channelKey ->
+                        changeUpdateChannel(
+                            UpdateChannel.fromKey(channelKey, AppUpdateChecker.resolveLocalVersion(appContext).isBeta),
+                            recheckManually = false
+                        )
+                    }
+                    ui.autoCheckUpdate?.let { toggleAutoCheckUpdate(it) }
+                    ui.historyRetention?.let { retKey ->
+                        historySnapshot = client.updateHistoryRetention(
+                            HistoryRetentionPolicy.fromKey(retKey),
+                            historySnapshot
+                        )
+                    }
+                    if (ui.historyEnabled != null || ui.historyHideContent != null || ui.historyDebugLog != null) {
+                        client.setHistoryConfig(ui.historyEnabled, ui.historyHideContent, ui.historyDebugLog)
+                        historySnapshot = historySnapshot.copy(
+                            enabled = ui.historyEnabled ?: historySnapshot.enabled,
+                            hideContent = ui.historyHideContent ?: historySnapshot.hideContent,
+                            debugLog = ui.historyDebugLog ?: historySnapshot.debugLog
+                        )
+                    }
+                }
+
+                var restoredRules = 0
+                var restoredBlocked = 0
+                var vaSkipped = false
+                val hasVaPayload = payload.blockedIncomingPackages != null || !payload.forwardRules.isNullOrEmpty()
+                if (hasVaPayload) {
+                    if (vaStatus.alive) {
+                        payload.blockedIncomingPackages?.let { pkgs ->
+                            val res = client.callVoiceAssist(
+                                "set_incoming_blocked_packages",
+                                JSONObject().put("packages", JSONArray(pkgs))
+                            )
+                            if (res.ok) {
+                                restoredBlocked = pkgs.size
+                            }
+                        }
+                        val nonSelfDevices = remoteDevices.filterNot { it.isCurrentDevice }
+                        payload.forwardRules?.forEach { rule ->
+                            val matchedDevice = nonSelfDevices.find { it.deviceId == rule.targetId }
+                                ?: nonSelfDevices.find { rule.targetName.isNotBlank() && it.name == rule.targetName }
+                            val targetId = matchedDevice?.deviceId ?: rule.targetId
+                            val targetName = matchedDevice?.name ?: rule.targetName
+                            if (targetId.isNotBlank()) {
+                                val existingRule = forwardRules.find {
+                                    it.targetId == targetId && it.ruleText == rule.ruleText
+                                }
+                                val req = ConfigBackupCodec.buildUpsertRulePayload(
+                                    rule = rule,
+                                    localDeviceId = vaStatus.localDeviceId,
+                                    localDeviceName = vaStatus.localDeviceName,
+                                    resolvedTargetId = targetId,
+                                    resolvedTargetName = targetName,
+                                    oldRuleId = existingRule?.ruleId
+                                )
+                                val res = client.callVoiceAssist("upsert_rule", req)
+                                if (res.ok) restoredRules += 1
+                            }
+                        }
+                    } else {
+                        vaSkipped = true
+                    }
+                }
+
+                pendingBackupRestore = null
+                refreshAll()
+                val msg = buildString {
+                    append("配置已恢复（开关 ${payload.features.size} 项")
+                    if (restoredRules > 0) append("，规则 $restoredRules 条")
+                    if (restoredBlocked > 0) append("，拒收 $restoredBlocked 项")
+                    append("）")
+                    if (vaSkipped) append("；超级小爱未连接，已跳过规则与拒收名单")
+                }
+                showStatus(msg, longDuration = vaSkipped)
+            } finally {
+                isRestoringBackup = false
+            }
+        }
     }
 
     private suspend fun refreshVoiceAssistSnapshot() {

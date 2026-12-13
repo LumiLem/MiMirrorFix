@@ -66,6 +66,7 @@ fun ModuleTab(
     grantedScopes: Set<String>,
     hasAvailableUpdate: Boolean,
     onOpenAppearance: () -> Unit,
+    onOpenBackupRestore: () -> Unit = {},
     onOpenAbout: () -> Unit,
     onToggleFeature: (String, Boolean) -> Unit,
     onToggleLauncherIcon: (Boolean) -> Unit,
@@ -443,6 +444,11 @@ fun ModuleTab(
                     title = "主题设置",
                     summary = "颜色、模糊、缩放与手势",
                     onClick = onOpenAppearance
+                )
+                ArrowPreference(
+                    title = "备份与恢复",
+                    summary = "导出或导入开关、外观与转发规则",
+                    onClick = onOpenBackupRestore
                 )
                 SwitchPreference(
                     title = "在「设置 > 设备互联」显示入口",
