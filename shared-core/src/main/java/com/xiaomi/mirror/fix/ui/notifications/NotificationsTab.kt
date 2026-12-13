@@ -234,8 +234,9 @@ fun NotificationsTab(
 
     val milinkScopeMissing = scopeManagementSupported && BridgeProtocol.MILINK_PACKAGE !in grantedScopes
     val vaScopeMissing = scopeManagementSupported && BridgeProtocol.VOICEASSIST_PACKAGE !in grantedScopes
-    val mirrorScopeMissingForPad = isTablet && mirrorInstalled &&
-        scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
+    val mirrorGranted = scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE in grantedScopes
+    val mirrorScopeMissing = mirrorInstalled && scopeManagementSupported && !mirrorGranted
+    val mirrorScopeMissingForPad = isTablet && mirrorScopeMissing
 
     val renderNativeCore: LazyListScope.() -> Unit = {
         nativeNotifyCoreItems(
@@ -285,6 +286,10 @@ fun NotificationsTab(
             solutionMode = solutionMode,
             vaStatus = vaStatus,
             vaScopeMissing = vaScopeMissing,
+            mirrorInstalled = mirrorInstalled,
+            mirrorStatus = mirrorStatus,
+            mirrorGranted = mirrorGranted,
+            mirrorScopeMissing = mirrorScopeMissing,
             rules = rules,
             appLabelMap = appLabelMap,
             bypassLockScreen = bypassLockScreen,
@@ -299,11 +304,13 @@ fun NotificationsTab(
             onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
             onEditIncomingBlockedApps = { showIncomingBlockDialog = true },
             onRequestVaScope = { onRequestScope(listOf(BridgeProtocol.VOICEASSIST_PACKAGE)) },
+            onRequestMirrorScope = { onRequestScope(listOf(BridgeProtocol.MIRROR_PACKAGE)) },
             onGrantNls = onGrantNls,
             onOpenNlsSettings = onOpenNlsSettings,
             onOpenNativeNotificationSettings = onOpenNativeNotificationSettings,
             legacyNotifyChecked = legacyNotifySwitch?.checked,
-            onOpenVaAppDetails = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) }
+            onOpenVaAppDetails = { onOpenAppDetails(BridgeProtocol.VOICEASSIST_PACKAGE) },
+            onOpenMirrorAppDetails = { onOpenAppDetails(BridgeProtocol.MIRROR_PACKAGE) }
         )
     }
 

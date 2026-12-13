@@ -353,18 +353,20 @@ fun ModuleTab(
                 val mirrorGranted = scopeManagementSupported && BridgeProtocol.MIRROR_PACKAGE in grantedScopes
                 val mirrorMissing = scopeManagementSupported && mirrorInstalled && !mirrorGranted
                 val padNeedsMirror = isPadDevice && (padNativeUnlocked || solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY)
+                val mirrorRoleDesc = "用于点击通知直达镜像对应页面及跨屏兼容修复"
+                val mirrorStateLine = when {
+                    !mirrorInstalled -> "未安装（按需）"
+                    mirrorMissing && padNeedsMirror -> "未勾选 · 平板点击通知拉起镜像需开启，点击申请"
+                    mirrorMissing && lowVersionMirrorFixEnabled -> "未勾选 · 已开启兼容修复，点击申请作用域"
+                    mirrorMissing -> "未勾选（推荐双端勾选）· 点击向 LSPosed 申请"
+                    mirrorStatus.alive && mirrorStatus.needsRestart -> "模块已更新 · 点击前往重启后生效"
+                    mirrorStatus.alive -> "${if (mirrorGranted) "已勾选 · " else ""}已连接 (PID ${mirrorStatus.pid}) · 点击重启"
+                    mirrorGranted -> "已勾选 · 待重启生效 · 点击打开应用详情"
+                    else -> "未连接 · 按需在 LSPosed 勾选后重启"
+                }
                 ArrowPreference(
                     title = "${BridgeProtocol.MIRROR_PACKAGE} (跨屏协同 · 按需勾选)",
-                    summary = when {
-                        !mirrorInstalled -> "未安装（非必选）\n仅低版本跨屏修复或平板通知调起镜像时使用"
-                        mirrorMissing && padNeedsMirror -> "未勾选 · 平板原生通知调起镜像需要此作用域，点击向 LSPosed 申请\n同时用于低版本跨屏兼容修复"
-                        mirrorMissing && lowVersionMirrorFixEnabled -> "未勾选 · 已开启跨屏修复，点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
-                        mirrorMissing -> "未勾选（按需）· 点击向 LSPosed 申请\n仅低版本跨屏修复或平板通知调起镜像时使用"
-                        mirrorStatus.alive && mirrorStatus.needsRestart -> "模块已更新 · 点击前往重启后生效\n负责低版本跨屏修复，及平板通知点击调起镜像"
-                        mirrorStatus.alive -> "${if (mirrorGranted) "已勾选 · " else ""}已连接 (PID ${mirrorStatus.pid}) · 点击重启\n负责低版本跨屏修复，及平板通知点击调起镜像"
-                        mirrorGranted -> "已勾选 · 待重启生效 · 点击打开应用详情\n负责低版本跨屏修复，及平板通知点击调起镜像"
-                        else -> "非必选 · 按需在 LSPosed 勾选后重启\n用于低版本跨屏修复，或平板原生通知调起镜像"
-                    },
+                    summary = "$mirrorStateLine\n$mirrorRoleDesc",
                     onClick = {
                         if (mirrorMissing) {
                             onRequestScope(listOf(BridgeProtocol.MIRROR_PACKAGE))

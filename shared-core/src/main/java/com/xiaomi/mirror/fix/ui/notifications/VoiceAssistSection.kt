@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.ui.ForwardRuleInfo
+import com.xiaomi.mirror.fix.ui.MirrorStatus
 import com.xiaomi.mirror.fix.ui.NotificationSolutionMode
 import com.xiaomi.mirror.fix.ui.PresetAppCatalog
 import com.xiaomi.mirror.fix.ui.RemoteDeviceInfo
@@ -132,11 +133,52 @@ private fun IncomingBlockedAppsPreference(
     )
 }
 
+@Composable
+private fun MirrorDeepLinkScopePreference(
+    mirrorInstalled: Boolean,
+    mirrorStatus: MirrorStatus,
+    mirrorGranted: Boolean,
+    mirrorScopeMissing: Boolean,
+    onRequestMirrorScope: () -> Unit,
+    onOpenMirrorAppDetails: () -> Unit
+) {
+    if (!mirrorInstalled) return
+    val needsRestart = mirrorStatus.alive && mirrorStatus.needsRestart
+    val pendingRestart = mirrorGranted && !mirrorStatus.alive
+    val (title, summary, action) = when {
+        mirrorScopeMissing -> Triple(
+            "优化点击通知跳转",
+            "勾选「跨屏协同」后，点击超级岛或通知可直达对应页面",
+            onRequestMirrorScope
+        )
+        needsRestart -> Triple(
+            "重启「跨屏协同」生效",
+            "模块已更新，点击前往重启后生效",
+            onOpenMirrorAppDetails
+        )
+        pendingRestart -> Triple(
+            "重启「跨屏协同」生效",
+            "作用域已勾选，点击前往重启后生效",
+            onOpenMirrorAppDetails
+        )
+        else -> return
+    }
+    ArrowPreference(
+        title = title,
+        summary = summary,
+        onClick = action
+    )
+}
+
 internal fun LazyListScope.voiceAssistCoreItems(
     isTabletView: Boolean,
     solutionMode: NotificationSolutionMode,
     vaStatus: VoiceAssistStatus,
     vaScopeMissing: Boolean,
+    mirrorInstalled: Boolean,
+    mirrorStatus: MirrorStatus,
+    mirrorGranted: Boolean,
+    mirrorScopeMissing: Boolean,
     rules: List<ForwardRuleInfo>,
     appLabelMap: Map<String, String>,
     bypassLockScreen: Boolean,
@@ -151,11 +193,13 @@ internal fun LazyListScope.voiceAssistCoreItems(
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     onEditIncomingBlockedApps: () -> Unit,
     onRequestVaScope: () -> Unit,
+    onRequestMirrorScope: () -> Unit,
     onGrantNls: () -> Unit,
     onOpenNlsSettings: () -> Unit,
     onOpenNativeNotificationSettings: () -> Unit,
     legacyNotifyChecked: Boolean? = null,
-    onOpenVaAppDetails: () -> Unit = {}
+    onOpenVaAppDetails: () -> Unit = {},
+    onOpenMirrorAppDetails: () -> Unit = {}
 ) {
     val compactOnTablet = isTabletView &&
         solutionMode != NotificationSolutionMode.BOTH_ALL &&
@@ -198,6 +242,14 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     focusSystemUiEnhanced = focusSystemUiEnhanced,
                     onToggleFocusSystemUiEnhanced = onToggleFocusSystemUiEnhanced,
                     disabledSummary = "已关闭：按普通通知样式显示"
+                )
+                MirrorDeepLinkScopePreference(
+                    mirrorInstalled = mirrorInstalled,
+                    mirrorStatus = mirrorStatus,
+                    mirrorGranted = mirrorGranted,
+                    mirrorScopeMissing = mirrorScopeMissing,
+                    onRequestMirrorScope = onRequestMirrorScope,
+                    onOpenMirrorAppDetails = onOpenMirrorAppDetails
                 )
                 IncomingBlockedAppsPreference(
                     isTabletView = true,
@@ -321,6 +373,14 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     onCheckedChange = onToggleBypassLockScreenFocus
                 )
             }
+            MirrorDeepLinkScopePreference(
+                mirrorInstalled = mirrorInstalled,
+                mirrorStatus = mirrorStatus,
+                mirrorGranted = mirrorGranted,
+                mirrorScopeMissing = mirrorScopeMissing,
+                onRequestMirrorScope = onRequestMirrorScope,
+                onOpenMirrorAppDetails = onOpenMirrorAppDetails
+            )
             IncomingBlockedAppsPreference(
                 isTabletView = isTabletView,
                 vaStatus = vaStatus,
