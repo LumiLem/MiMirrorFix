@@ -108,6 +108,9 @@ jobs:
         with:
           gradle-version: '9.9.0'
 
+      - name: Run Unit Tests
+        run: gradle :shared-core:testDebugUnitTest --no-daemon
+
       - name: Decode Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}

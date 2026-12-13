@@ -478,7 +478,7 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static String extractFocusOrderId(String paramJson) {
+    static String extractFocusOrderId(String paramJson) {
         if (paramJson == null || paramJson.isEmpty() || !paramJson.contains("orderId")) {
             return "";
         }
@@ -616,7 +616,7 @@ public final class FocusIslandSyncHelper {
         return p;
     }
 
-    private static String sanitizeFocusParamJson(String rawParam, String sourcePkg) {
+    static String sanitizeFocusParamJson(String rawParam, String sourcePkg) {
         if (rawParam == null || rawParam.trim().isEmpty()) return null;
         try {
             JSONObject root = new JSONObject(rawParam);
@@ -749,7 +749,7 @@ public final class FocusIslandSyncHelper {
         }
     }
 
-    private static boolean trimPicsToFit(JSONObject focusJson, int maxJsonChars) {
+    static boolean trimPicsToFit(JSONObject focusJson, int maxJsonChars) {
         JSONObject picsObj = focusJson.optJSONObject("pics");
         if (picsObj == null) {
             focusJson.remove("pics");

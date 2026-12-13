@@ -24,6 +24,10 @@ android {
         sourceCompatibility JavaVersion.VERSION_21
         targetCompatibility JavaVersion.VERSION_21
     }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -45,4 +49,7 @@ dependencies {
     implementation 'top.yukonga.miuix.kmp:miuix-blur-android:0.9.5-rc05'
     implementation 'top.yukonga.miuix.kmp:miuix-glass-android:0.9.5-rc05'
     implementation 'top.yukonga.miuix.kmp:miuix-nav-android:0.9.5-rc05'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }

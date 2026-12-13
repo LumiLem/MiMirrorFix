@@ -517,6 +517,7 @@ public final class NotifyHistoryStore {
     }
 
     private void scheduleFlushLocked() {
+        if (appContext == null) return;
         Handler h = ensureIoHandler();
         if (h == null) return;
         h.removeCallbacks(flushTask);
