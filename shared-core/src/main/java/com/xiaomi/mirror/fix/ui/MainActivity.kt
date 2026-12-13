@@ -1508,6 +1508,26 @@ private fun ControlCenterApp(
                                     refreshHistory(silent = true)
                                 }
                             },
+                            onDeleteEntry = { entry ->
+                                scope.launch {
+                                    val prev = historySnapshot
+                                    historySnapshot = prev.copy(
+                                        entries = prev.entries.filterNot {
+                                            it.channel == entry.channel && it.id == entry.id
+                                        }
+                                    )
+                                    val (ok, err) = client.deleteNotifyHistoryEntry(entry.channel, entry.id)
+                                    showStatus(
+                                        when {
+                                            ok && err.isBlank() -> "已删除该条记录"
+                                            ok -> "已从本地删除（系统应用未连接：$err）"
+                                            else -> "删除失败: $err"
+                                        },
+                                        longDuration = !ok || err.isNotBlank()
+                                    )
+                                    refreshHistory(silent = true)
+                                }
+                            },
                             onUpdateConfig = { newEnabled, newHideContent ->
                                 scope.launch {
                                     val prev = historySnapshot

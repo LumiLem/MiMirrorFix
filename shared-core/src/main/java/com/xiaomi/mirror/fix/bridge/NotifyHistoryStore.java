@@ -16,6 +16,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.Deque;
+import java.util.Iterator;
 import java.util.WeakHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -409,6 +410,36 @@ public final class NotifyHistoryStore {
         out.put("hideContent", hideContent);
         out.put("debugLog", debugLog);
         out.put("entries", arr);
+        return out;
+    }
+
+    public JSONObject deleteEntry(Context context, String entryId) throws Exception {
+        ensureLoaded(context);
+        String targetId = safeTrim(entryId);
+        boolean removed = false;
+        if (!targetId.isEmpty()) {
+            synchronized (lock) {
+                Iterator<JSONObject> it = entries.iterator();
+                while (it.hasNext()) {
+                    JSONObject item = it.next();
+                    if (targetId.equals(item.optString("id", ""))) {
+                        it.remove();
+                        matchSignatures.remove(item);
+                        coalesceKeys.remove(item);
+                        removed = true;
+                        break;
+                    }
+                }
+                if (removed) {
+                    scheduleFlushLocked();
+                }
+            }
+        }
+        JSONObject out = new JSONObject();
+        out.put("deleted", removed);
+        out.put("enabled", enabled);
+        out.put("hideContent", hideContent);
+        out.put("debugLog", debugLog);
         return out;
     }
 

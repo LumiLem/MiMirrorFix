@@ -48,6 +48,16 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
         db.execSQL(
             "CREATE INDEX IF NOT EXISTS idx_history_sort_time ON $TABLE_ARCHIVE(sort_time_ms DESC)"
         )
+        db.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS $TABLE_DELETED (
+                channel TEXT NOT NULL,
+                entry_id TEXT NOT NULL,
+                deleted_at_ms INTEGER NOT NULL,
+                PRIMARY KEY (channel, entry_id)
+            )
+            """.trimIndent()
+        )
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -64,12 +74,16 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
         policy: HistoryRetentionPolicy
     ): List<NotifyHistoryEntry> = synchronized(lock) {
         val db = writableDatabase
+        val deletedKeys = queryDeletedKeysLocked(db)
         db.beginTransaction()
         try {
             val cv = ContentValues()
             incoming.forEach { item ->
                 val entryId = item.id.ifBlank {
                     "${item.channel}_${item.timestampMs}_${item.packageName.hashCode()}"
+                }
+                if ((item.channel to entryId) in deletedKeys) {
+                    return@forEach
                 }
                 val sortTime = maxOf(item.timestampMs, item.lastTimestampMs)
                 cv.clear()
@@ -117,25 +131,73 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
         return queryEntriesLocked(db, policy.maxEntries)
     }
 
-    fun clear(channel: String?): Boolean = synchronized(lock) {
+    fun deleteEntry(channel: String, entryId: String): Boolean = synchronized(lock) {
+        if (channel.isBlank() || entryId.isBlank()) return false
         return runCatching {
             val db = writableDatabase
-            if (channel.isNullOrBlank()) {
-                db.delete(TABLE_ARCHIVE, null, null)
-            } else {
-                db.delete(TABLE_ARCHIVE, "channel = ?", arrayOf(channel))
+            db.beginTransaction()
+            try {
+                db.delete(
+                    TABLE_ARCHIVE,
+                    "channel = ? AND entry_id = ?",
+                    arrayOf(channel, entryId)
+                )
+                val cv = ContentValues().apply {
+                    put("channel", channel)
+                    put("entry_id", entryId)
+                    put("deleted_at_ms", System.currentTimeMillis())
+                }
+                db.insertWithOnConflict(TABLE_DELETED, null, cv, SQLiteDatabase.CONFLICT_REPLACE)
+                db.setTransactionSuccessful()
+            } finally {
+                db.endTransaction()
             }
             true
         }.getOrDefault(false)
     }
 
+    fun clear(channel: String?): Boolean = synchronized(lock) {
+        return runCatching {
+            val db = writableDatabase
+            if (channel.isNullOrBlank()) {
+                db.delete(TABLE_ARCHIVE, null, null)
+                db.delete(TABLE_DELETED, null, null)
+            } else {
+                db.delete(TABLE_ARCHIVE, "channel = ?", arrayOf(channel))
+                db.delete(TABLE_DELETED, "channel = ?", arrayOf(channel))
+            }
+            true
+        }.getOrDefault(false)
+    }
+
+    private fun queryDeletedKeysLocked(db: SQLiteDatabase): Set<Pair<String, String>> {
+        val keys = HashSet<Pair<String, String>>()
+        runCatching {
+            db.rawQuery("SELECT channel, entry_id FROM $TABLE_DELETED", null).use { cursor ->
+                while (cursor.moveToNext()) {
+                    keys.add(cursor.getString(0) to cursor.getString(1))
+                }
+            }
+        }
+        return keys
+    }
+
     private fun pruneLocked(db: SQLiteDatabase, policy: HistoryRetentionPolicy) {
-        val cutoffMs = System.currentTimeMillis() - policy.maxAgeDays * DAY_MS
+        val now = System.currentTimeMillis()
+        val cutoffMs = now - policy.maxAgeDays * DAY_MS
         if (cutoffMs > 0L) {
             db.delete(
                 TABLE_ARCHIVE,
                 "sort_time_ms > 0 AND sort_time_ms < ?",
                 arrayOf(cutoffMs.toString())
+            )
+        }
+        val tombstoneCutoffMs = now - TOMBSTONE_RETENTION_DAYS * DAY_MS
+        if (tombstoneCutoffMs > 0L) {
+            db.delete(
+                TABLE_DELETED,
+                "deleted_at_ms > 0 AND deleted_at_ms < ?",
+                arrayOf(tombstoneCutoffMs.toString())
             )
         }
         db.execSQL(
@@ -192,8 +254,10 @@ internal class NotifyHistoryArchiveStore(context: Context) : SQLiteOpenHelper(
 
     private companion object {
         const val DB_NAME = "mmf_history_archive.db"
-        const val DB_VERSION = 2
+        const val DB_VERSION = 3
         const val TABLE_ARCHIVE = "notify_history_archive"
+        const val TABLE_DELETED = "deleted_history_ids"
         const val DAY_MS = 86_400_000L
+        const val TOMBSTONE_RETENTION_DAYS = 30
     }
 }

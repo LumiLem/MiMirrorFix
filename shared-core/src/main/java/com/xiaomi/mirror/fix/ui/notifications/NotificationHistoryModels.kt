@@ -114,7 +114,28 @@ internal data class HistoryFilterState(
      * @param entry 要判断的记录（隐私模式下调用方应传入已脱敏的副本）
      * @param appLabels 包名 → 应用名兑底表；记录里没写应用名时，用户看到的和能搜到的必须是同一个名字
      */
-    fun matches(entry: NotifyHistoryEntry, appLabels: Map<String, String> = emptyMap()): Boolean {
+    fun matches(entry: NotifyHistoryEntry, appLabels: Map<String, String> = emptyMap()): Boolean =
+        matchesPrepared(entry, appLabels, query.trim().lowercase())
+
+    fun filterEntries(
+        entries: List<NotifyHistoryEntry>,
+        hideContent: Boolean,
+        appLabels: Map<String, String> = emptyMap()
+    ): List<NotifyHistoryEntry> {
+        val needle = query.trim().lowercase()
+        val hasPredicates = hasDialogFilter || needle.isNotEmpty()
+        if (!hasPredicates) return entries
+        return entries.filter { raw ->
+            val target = if (hideContent) raw.maskedForDisplay(true) else raw
+            matchesPrepared(target, appLabels, needle)
+        }
+    }
+
+    private fun matchesPrepared(
+        entry: NotifyHistoryEntry,
+        appLabels: Map<String, String>,
+        needle: String
+    ): Boolean {
         if (channel.key != null && entry.channel != channel.key) return false
         if (direction.key != null && entry.direction != direction.key) return false
         if (status.key != null && entry.status != status.key) return false
@@ -122,8 +143,7 @@ internal data class HistoryFilterState(
         if (kind != HistoryKindFilter.ALL && historyKindOf(entry) != kind) return false
         if (deviceKey != null && entry.deviceKey() != deviceKey) return false
         if (!packageName.isNullOrBlank() && entry.packageName != packageName) return false
-        if (query.isBlank()) return true
-        val needle = query.trim().lowercase()
+        if (needle.isEmpty()) return true
         return entry.displayAppName(appLabels).lowercase().contains(needle) ||
             entry.packageName.lowercase().contains(needle) ||
             entry.peerName.lowercase().contains(needle) ||
@@ -222,6 +242,65 @@ internal fun historyTimestamp(tsMs: Long): String {
         now.get(Calendar.DAY_OF_YEAR) == target.get(Calendar.DAY_OF_YEAR)
     val pattern = if (sameDay) "HH:mm:ss" else "MM-dd HH:mm:ss"
     return SimpleDateFormat(pattern, Locale.getDefault()).format(Date(tsMs))
+}
+
+/** 批量按自然日分组：在循环外复用 Calendar 与 SimpleDateFormat，避免大量历史时重复分配对象。 */
+internal fun groupHistoryEntriesByDay(
+    entries: List<NotifyHistoryEntry>
+): List<Pair<String, List<NotifyHistoryEntry>>> {
+    if (entries.isEmpty()) return emptyList()
+    val locale = Locale.getDefault()
+    val todayCal = Calendar.getInstance()
+    val todayYear = todayCal.get(Calendar.YEAR)
+    todayCal.set(Calendar.HOUR_OF_DAY, 0)
+    todayCal.set(Calendar.MINUTE, 0)
+    todayCal.set(Calendar.SECOND, 0)
+    todayCal.set(Calendar.MILLISECOND, 0)
+    val todayStartMs = todayCal.timeInMillis
+
+    val targetCal = Calendar.getInstance()
+    val sameYearFmt = SimpleDateFormat("M月d日", locale)
+    val otherYearFmt = SimpleDateFormat("yyyy年M月d日", locale)
+    val dayLabelCache = HashMap<Long, String>()
+
+    var prevDayStart = Long.MIN_VALUE
+    var prevDayEnd = Long.MIN_VALUE
+    var prevLabel = ""
+
+    val groups = LinkedHashMap<String, MutableList<NotifyHistoryEntry>>()
+    entries.forEach { entry ->
+        val tsMs = effectiveTimeMs(entry)
+        val dayLabel = when {
+            tsMs <= 0L -> "更早"
+            tsMs in prevDayStart until prevDayEnd -> prevLabel
+            else -> {
+                targetCal.timeInMillis = tsMs
+                val targetYear = targetCal.get(Calendar.YEAR)
+                targetCal.set(Calendar.HOUR_OF_DAY, 0)
+                targetCal.set(Calendar.MINUTE, 0)
+                targetCal.set(Calendar.SECOND, 0)
+                targetCal.set(Calendar.MILLISECOND, 0)
+                val dayStart = targetCal.timeInMillis
+                targetCal.add(Calendar.DAY_OF_MONTH, 1)
+                val dayEnd = targetCal.timeInMillis
+                val resolved = dayLabelCache.getOrPut(dayStart) {
+                    val dayDiff = daysBetween(dayStart, todayStartMs)
+                    when {
+                        dayDiff == 0L -> "今天"
+                        dayDiff == 1L -> "昨天"
+                        todayYear == targetYear -> sameYearFmt.format(Date(dayStart))
+                        else -> otherYearFmt.format(Date(dayStart))
+                    }
+                }
+                prevDayStart = dayStart
+                prevDayEnd = dayEnd
+                prevLabel = resolved
+                resolved
+            }
+        }
+        groups.getOrPut(dayLabel) { mutableListOf() }.add(entry)
+    }
+    return groups.toList()
 }
 
 /**

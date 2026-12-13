@@ -84,6 +84,8 @@ import java.util.Date
 import java.util.Locale
 
 private const val SILENT_REFRESH_INTERVAL_MS = 20_000L
+private const val PAGE_CHUNK_SIZE = 200
+private const val SEARCH_RENDER_LIMIT = 200
 
 /** 分享与剪贴板单次可承载的文本上限，超出时提示改用「另存为文件」。 */
 private const val SHARE_TEXT_LIMIT = 150_000
@@ -105,6 +107,7 @@ fun NotificationHistoryScreen(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onClear: (channel: String?) -> Unit,
+    onDeleteEntry: ((NotifyHistoryEntry) -> Unit)? = null,
     onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
     onToggleDebugLog: (Boolean) -> Unit = {},
     onUpdateRetention: (HistoryRetentionPolicy) -> Unit = {},
@@ -128,6 +131,7 @@ fun NotificationHistoryScreen(
     var menuOpen by remember { mutableStateOf(false) }
     var filterDialogOpen by remember { mutableStateOf(false) }
     var inspectedEntry by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
+    var deleteTarget by remember { mutableStateOf<NotifyHistoryEntry?>(null) }
     var clearRequest by remember { mutableStateOf<HistoryClearRequest?>(null) }
     var pendingSavePayload by remember { mutableStateOf<String?>(null) }
     var pullRefreshing by remember { mutableStateOf(false) }
@@ -186,19 +190,34 @@ fun NotificationHistoryScreen(
         snapshot.entries.any { it.transport.isNotBlank() }
     }
 
+    val filterKeyWithoutQuery = remember(filter) { filter.copy(query = "") }
+    var visibleLimit by remember(filterKeyWithoutQuery) { mutableStateOf(PAGE_CHUNK_SIZE) }
+
     val filteredEntries = remember(snapshot.entries, filter, snapshot.hideContent, appLabels) {
         // 隐私模式下按脱敏后的文本匹配，避免搜索命中被隐藏的正文（否则等于把正文内容当检索预言机）。
         // 应用名可能只存在于 appLabels 里（记录没写 appName），卡片显示的就是它，所以一并参与匹配。
-        snapshot.entries
-            .filter { filter.matches(it.maskedForDisplay(snapshot.hideContent), appLabels) }
+        filter.filterEntries(snapshot.entries, snapshot.hideContent, appLabels)
     }
 
-    val groupedEntries = remember(filteredEntries) {
-        val groups = LinkedHashMap<String, MutableList<NotifyHistoryEntry>>()
-        filteredEntries.forEach { entry ->
-            groups.getOrPut(historyDayLabel(effectiveTimeMs(entry))) { mutableListOf() }.add(entry)
+    val displayedEntries = remember(filteredEntries, visibleLimit) {
+        if (filteredEntries.size > visibleLimit) filteredEntries.take(visibleLimit) else filteredEntries
+    }
+
+    val groupedEntries = remember(displayedEntries) {
+        groupHistoryEntriesByDay(displayedEntries)
+    }
+
+    val groupedSearchEntries = remember(filteredEntries, searchExpanded, filter.query) {
+        if (!searchExpanded || filter.query.isBlank()) {
+            emptyList()
+        } else {
+            val capped = if (filteredEntries.size > SEARCH_RENDER_LIMIT) {
+                filteredEntries.take(SEARCH_RENDER_LIMIT)
+            } else {
+                filteredEntries
+            }
+            groupHistoryEntriesByDay(capped)
         }
-        groups.toList()
     }
 
     val failedCount = remember(snapshot.entries) {
@@ -357,6 +376,13 @@ fun NotificationHistoryScreen(
                     filter = filter.copy(packageName = pkg, packageLabel = label, query = "")
                     inspectedEntry = null
                     searchExpanded = false
+                },
+                appLabels = appLabels,
+                onRequestDelete = onDeleteEntry?.let {
+                    { target ->
+                        inspectedEntry = null
+                        deleteTarget = target
+                    }
                 }
             )
 
@@ -392,6 +418,21 @@ fun NotificationHistoryScreen(
                     onClear(channel)
                 }
             )
+
+            val pendingDelete = deleteTarget
+            ConfirmDestructiveDialog(
+                show = pendingDelete != null,
+                title = "删除这条记录？",
+                summary = "将从本地记录与系统缓存中移除此条通知，删除后无法恢复。",
+                confirmText = "确认删除",
+                onDismiss = { deleteTarget = null },
+                onConfirm = {
+                    deleteTarget = null
+                    if (pendingDelete != null) {
+                        onDeleteEntry?.invoke(pendingDelete)
+                    }
+                }
+            )
         },
         overlayContent = {
             HistorySearchOverlay(
@@ -404,7 +445,17 @@ fun NotificationHistoryScreen(
                 hasActiveFilter = filter.hasDialogFilter,
                 onClearFilter = { filter = filter.clearDialogFilters() },
                 results = {
-                    historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+                    historyEntryItems(groupedSearchEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+                    if (filteredEntries.size > SEARCH_RENDER_LIMIT) {
+                        item(key = "history_search_truncated_hint") {
+                            Text(
+                                text = "仅展示前 $SEARCH_RENDER_LIMIT 条命中，可输入更精确关键词缩小范围",
+                                fontSize = 12.sp,
+                                color = MiuixTheme.colorScheme.onSurfaceVariantSummary,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+                            )
+                        }
+                    }
                 }
             )
             HistoryTopBarMenu(
@@ -424,8 +475,8 @@ fun NotificationHistoryScreen(
                     .navigationBarsPadding()
             )
         },
-        // 进出搜索或清空关键词后回到列表顶部，避免取消搜索后停在结果中段。
-        scrollToTopKey = searchExpanded
+        // 进出搜索或调整筛选条件后回到列表顶部，避免停留在结果中段。
+        scrollToTopKey = searchExpanded to filterKeyWithoutQuery
     ) {
         if (!snapshot.enabled) {
             item(key = "history_banner_disabled") {
@@ -438,7 +489,7 @@ fun NotificationHistoryScreen(
             }
         }
 
-        val disconnected = disconnectedChannelSummary(snapshot)
+        val disconnected = if (snapshot.loading) null else disconnectedChannelSummary(snapshot)
         if (disconnected != null) {
             item(key = "history_banner_disconnected") {
                 HistoryNoticeCard(
@@ -472,7 +523,8 @@ fun NotificationHistoryScreen(
                     failedCount = failedCount,
                     blockedCount = blockedCount,
                     skippedCount = skippedCount,
-                    onFilterChange = { filter = it }
+                    onFilterChange = { filter = it },
+                    onOpenFilter = { filterDialogOpen = true }
                 )
             }
         }
@@ -488,6 +540,23 @@ fun NotificationHistoryScreen(
             }
         } else {
             historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+            if (filteredEntries.size > visibleLimit) {
+                val remaining = filteredEntries.size - visibleLimit
+                item(key = "history_load_more") {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        TextButton(
+                            text = "加载更多（剩余 $remaining 条）",
+                            onClick = { visibleLimit += PAGE_CHUNK_SIZE },
+                            insideMargin = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                        )
+                    }
+                }
+            }
         }
     }
 }
@@ -851,7 +920,8 @@ private fun HistoryQuickFilterRow(
     failedCount: Int,
     blockedCount: Int,
     skippedCount: Int,
-    onFilterChange: (HistoryFilterState) -> Unit
+    onFilterChange: (HistoryFilterState) -> Unit,
+    onOpenFilter: () -> Unit
 ) {
     FlowRow(
         modifier = Modifier
@@ -864,7 +934,7 @@ private fun HistoryQuickFilterRow(
             HistoryQuickChip(
                 text = filter.summary,
                 selected = true,
-                onClick = { }
+                onClick = onOpenFilter
             )
             HistoryQuickChip(
                 text = "× 重置筛选",

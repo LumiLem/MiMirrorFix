@@ -61,13 +61,17 @@ internal fun HistoryDetailSheet(
     onDismiss: () -> Unit,
     onCopy: (String) -> Unit,
     onToggleBlock: ((Boolean) -> Unit)? = null,
-    onFilterByApp: ((packageName: String, appLabel: String) -> Unit)? = null
+    onFilterByApp: ((packageName: String, appLabel: String) -> Unit)? = null,
+    appLabels: Map<String, String> = emptyMap(),
+    onRequestDelete: ((NotifyHistoryEntry) -> Unit)? = null
 ) {
     var lastEntry by remember { mutableStateOf(entry) }
     if (entry != null) lastEntry = entry
     // 存储里保留着完整正文，隐私模式只在这里脱敏：面板、字段行与「复制详情」统一用同一份数据，
     // 否则会出现列表已隐藏、点进详情又看得到的分裂。
-    val display = (lastEntry ?: return).maskedForDisplay(hideContent)
+    val rawSelected = lastEntry ?: return
+    val display = rawSelected.maskedForDisplay(hideContent)
+    val appDisplay = display.displayAppName(appLabels)
 
     val canBlock = display.channel == NotifyHistoryStore.CHANNEL_VA &&
         display.direction == NotifyHistoryStore.DIR_INCOMING &&
@@ -77,7 +81,7 @@ internal fun HistoryDetailSheet(
     AdaptiveSheetOrDialog(
         show = entry != null,
         onDismissRequest = onDismiss,
-        title = display.appName.ifBlank { display.packageName.ifBlank { "记录详情" } },
+        title = appDisplay,
         summary = historyFullTimestamp(effectiveTimeMs(display))
     ) {
         Column(
@@ -96,6 +100,13 @@ internal fun HistoryDetailSheet(
                     tone = if (isOutgoing) BadgeTone.PRIMARY else BadgeTone.SUCCESS
                 )
                 StatusBadge(text = channelLabelOf(display), tone = BadgeTone.NEUTRAL)
+                val kindLabel = kindLabelOf(display)
+                if (kindLabel.isNotEmpty()) {
+                    StatusBadge(
+                        text = kindLabel,
+                        tone = if (kindLabel == "超级岛") BadgeTone.PRIMARY else BadgeTone.SUCCESS
+                    )
+                }
                 StatusBadge(text = statusLabelOf(display.status), tone = statusToneOf(display.status))
                 val transport = transportLabelOf(display.transport)
                 if (transport.isNotEmpty()) {
@@ -121,7 +132,7 @@ internal fun HistoryDetailSheet(
                             .verticalScroll(rememberScrollState()),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        detailRows(display, hideContent).forEach { (label, value, color) ->
+                        detailRows(display, hideContent, appDisplay).forEach { (label, value, color) ->
                             HistoryInfoLine(label = label, value = value, valueColor = color)
                         }
                         if (display.debugInfo.isNotBlank()) {
@@ -159,62 +170,111 @@ internal fun HistoryDetailSheet(
             }
 
             val canFilterApp = display.packageName.isNotBlank() && onFilterByApp != null
-            val hasMultiButtons = canBlock || canFilterApp
-            val compactMargin = if (canBlock && canFilterApp) {
-                PaddingValues(horizontal = 10.dp)
-            } else {
-                PaddingValues(horizontal = 16.dp)
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                GlassDialogButton(
-                    onClick = { onCopy(buildHistoryDetailText(display)) },
-                    role = if (hasMultiButtons) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
-                    insideMargin = compactMargin,
-                    modifier = Modifier.weight(1f)
+            val canDelete = rawSelected.id.isNotBlank() && onRequestDelete != null
+            if (canBlock && canDelete) {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = "复制详情",
-                        style = MiuixTheme.textStyles.button,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (canFilterApp) {
-                    GlassDialogButton(
-                        onClick = {
-                            onFilterByApp?.invoke(
-                                display.packageName,
-                                display.appName.ifBlank { display.packageName }
-                            )
-                        },
-                        role = if (canBlock) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
-                        insideMargin = compactMargin,
-                        modifier = Modifier.weight(1f)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Text(
-                            text = "只看应用",
-                            style = MiuixTheme.textStyles.button,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        GlassDialogButton(
+                            onClick = { onCopy(buildHistoryDetailText(display)) },
+                            role = GlassDialogButtonRole.Normal,
+                            insideMargin = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("复制详情", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        if (canFilterApp) {
+                            GlassDialogButton(
+                                onClick = { onFilterByApp?.invoke(display.packageName, appDisplay) },
+                                role = GlassDialogButtonRole.Normal,
+                                insideMargin = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Text("只看应用", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        GlassDialogButton(
+                            onClick = { onRequestDelete?.invoke(rawSelected) },
+                            role = GlassDialogButtonRole.Destructive,
+                            insideMargin = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("删除记录", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        GlassDialogButton(
+                            onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
+                            role = GlassDialogButtonRole.Primary,
+                            insideMargin = PaddingValues(horizontal = 14.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (isPackageBlocked) "移出拒收" else "加入拒收",
+                                style = MiuixTheme.textStyles.button,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
-                if (canBlock) {
+            } else {
+                val actionCount = 1 + (if (canFilterApp) 1 else 0) + (if (canBlock) 1 else 0) + (if (canDelete) 1 else 0)
+                val compactMargin = if (actionCount >= 3) PaddingValues(horizontal = 10.dp) else PaddingValues(horizontal = 16.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canDelete) {
+                        GlassDialogButton(
+                            onClick = { onRequestDelete?.invoke(rawSelected) },
+                            role = GlassDialogButtonRole.Destructive,
+                            insideMargin = compactMargin,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("删除", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
                     GlassDialogButton(
-                        onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
-                        role = GlassDialogButtonRole.Primary,
+                        onClick = { onCopy(buildHistoryDetailText(display)) },
+                        role = if (canBlock || canFilterApp) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
                         insideMargin = compactMargin,
                         modifier = Modifier.weight(1f)
                     ) {
-                        Text(
-                            text = if (isPackageBlocked) "移出拒收" else "加入拒收",
-                            style = MiuixTheme.textStyles.button,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        Text("复制详情", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (canFilterApp) {
+                        GlassDialogButton(
+                            onClick = { onFilterByApp?.invoke(display.packageName, appDisplay) },
+                            role = if (canBlock) GlassDialogButtonRole.Normal else GlassDialogButtonRole.Primary,
+                            insideMargin = compactMargin,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text("只看应用", style = MiuixTheme.textStyles.button, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                    }
+                    if (canBlock) {
+                        GlassDialogButton(
+                            onClick = { onToggleBlock?.invoke(!isPackageBlocked) },
+                            role = GlassDialogButtonRole.Primary,
+                            insideMargin = compactMargin,
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = if (isPackageBlocked) "移出拒收" else "加入拒收",
+                                style = MiuixTheme.textStyles.button,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -256,7 +316,11 @@ private fun HistoryInfoLine(
  * @param hideContent 隐私模式是否开启，仅用于把「空白正文」的提示写准确
  */
 @Composable
-private fun detailRows(entry: NotifyHistoryEntry, hideContent: Boolean): List<Triple<String, String, Color>> {
+private fun detailRows(
+    entry: NotifyHistoryEntry,
+    hideContent: Boolean,
+    appDisplay: String
+): List<Triple<String, String, Color>> {
     val errorColor = MiuixTheme.colorScheme.error
     val normalColor = MiuixTheme.colorScheme.onSurface
     return buildList {
@@ -271,7 +335,10 @@ private fun detailRows(entry: NotifyHistoryEntry, hideContent: Boolean): List<Tr
                 )
             )
         }
-        if (entry.appName.isNotBlank()) add(Triple("应用名", entry.appName, normalColor))
+        val resolvedName = entry.appName.takeIf { it.isNotBlank() && it != entry.packageName }
+            ?: appDisplay.takeIf { it.isNotBlank() && it != entry.packageName }
+            ?: entry.appName
+        if (resolvedName.isNotBlank()) add(Triple("应用名", resolvedName, normalColor))
         if (entry.packageName.isNotBlank()) add(Triple("包名", entry.packageName, normalColor))
         if (entry.peerName.isNotBlank()) add(Triple("对方设备", entry.peerName, normalColor))
         if (entry.peerId.isNotBlank()) add(Triple("设备 ID", entry.peerId, normalColor))

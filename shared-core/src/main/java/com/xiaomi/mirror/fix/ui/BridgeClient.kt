@@ -961,6 +961,18 @@ class BridgeClient(private val context: Context) {
         }
     }
 
+    suspend fun deleteNotifyHistoryEntry(channel: String, entryId: String): Pair<Boolean, String> =
+        withContext(Dispatchers.IO) {
+            val localDeleted = historyArchive.deleteEntry(channel, entryId)
+            val payload = JSONObject().put("id", entryId)
+            val hostRes = when (channel) {
+                "voiceassist" -> callVoiceAssist("delete_history_entry", payload)
+                "milink" -> callMilinkNotif("delete_native_history_entry", payload)
+                else -> BridgeResult(ok = true)
+            }
+            (localDeleted || hostRes.ok) to (if (hostRes.ok) "" else hostRes.error)
+        }
+
     suspend fun setHistoryConfig(
         enabled: Boolean?,
         hideContent: Boolean?,

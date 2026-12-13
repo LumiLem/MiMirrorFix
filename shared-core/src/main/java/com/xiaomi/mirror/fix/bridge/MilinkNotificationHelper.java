@@ -2384,6 +2384,12 @@ public final class MilinkNotificationHelper {
         return sHistoryStore.clear(context);
     }
 
+    public static JSONObject handleDeleteHistoryEntry(Context context, JSONObject payload) throws Exception {
+        captureAppContext(context);
+        String id = payload != null ? payload.optString("id", "") : "";
+        return sHistoryStore.deleteEntry(context, id);
+    }
+
     public static JSONObject handleSetHistoryConfig(Context context, JSONObject payload) throws Exception {
         captureAppContext(context);
         Boolean enabled = (payload != null && payload.has("enabled")) ? payload.optBoolean("enabled") : null;

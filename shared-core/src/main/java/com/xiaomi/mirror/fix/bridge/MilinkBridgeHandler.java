@@ -140,6 +140,8 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleGetHistory(context, cl).toString());
                 case "clear_native_history":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleClearHistory(context).toString());
+                case "delete_native_history_entry":
+                    return BridgeProtocol.okBundle(MilinkNotificationHelper.handleDeleteHistoryEntry(context, payload).toString());
                 case "set_native_history_config":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetHistoryConfig(context, payload).toString());
                 case "get_feature_notify_pending_intent":
@@ -162,6 +164,7 @@ public final class MilinkBridgeHandler {
                 || "fetch_remote_apps".equals(action)
                 || "get_native_history".equals(action)
                 || "clear_native_history".equals(action)
+                || "delete_native_history_entry".equals(action)
                 || "set_native_history_config".equals(action);
     }
 

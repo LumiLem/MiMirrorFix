@@ -1804,6 +1804,10 @@ public final class VoiceAssistBridgeHandler {
                     return BridgeProtocol.okBundle(handleListHistory(context).toString());
                 case "clear_history":
                     return BridgeProtocol.okBundle(sHistoryStore.clear(context).toString());
+                case "delete_history_entry": {
+                    String id = payload.optString("id", "");
+                    return BridgeProtocol.okBundle(sHistoryStore.deleteEntry(context, id).toString());
+                }
                 case "set_history_config": {
                     Boolean enabled = payload.has("enabled") ? payload.optBoolean("enabled") : null;
                     Boolean hideContent = payload.has("hideContent") ? payload.optBoolean("hideContent") : null;
