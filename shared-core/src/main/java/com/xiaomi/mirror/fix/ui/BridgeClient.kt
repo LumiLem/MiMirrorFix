@@ -25,6 +25,9 @@ class BridgeClient(private val context: Context) {
     private companion object {
         const val KEY_HISTORY_ENABLED = "history_enabled"
         const val KEY_HISTORY_HIDE_CONTENT = "history_hide_content"
+        const val KEY_HISTORY_RETENTION = "history_retention_policy"
+        const val KEY_VA_CLEARED_AT_MS = "history_va_cleared_at_ms"
+        const val KEY_MILINK_CLEARED_AT_MS = "history_milink_cleared_at_ms"
     }
 
     data class BridgeResult(
@@ -50,6 +53,36 @@ class BridgeClient(private val context: Context) {
 
     private val historyConfigPrefs by lazy {
         context.getSharedPreferences("mmf_ui_history_prefs", Context.MODE_PRIVATE)
+    }
+
+    private val historyArchive by lazy {
+        NotifyHistoryArchiveStore(context)
+    }
+
+    fun getHistoryRetentionPolicy(): HistoryRetentionPolicy =
+        HistoryRetentionPolicy.fromKey(historyConfigPrefs.getString(KEY_HISTORY_RETENTION, null))
+
+    suspend fun loadCachedNotifyHistory(): NotifyHistorySnapshot = withContext(Dispatchers.IO) {
+        val prefs = historyConfigPrefs
+        val policy = getHistoryRetentionPolicy()
+        val entries = runCatching { historyArchive.queryEntries(policy) }.getOrDefault(emptyList())
+        NotifyHistorySnapshot(
+            loading = false,
+            enabled = prefs.getBoolean(KEY_HISTORY_ENABLED, true),
+            hideContent = prefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false),
+            retentionPolicy = policy,
+            entries = entries
+        )
+    }
+
+    suspend fun updateHistoryRetention(
+        policy: HistoryRetentionPolicy,
+        current: NotifyHistorySnapshot
+    ): NotifyHistorySnapshot = withContext(Dispatchers.IO) {
+        historyConfigPrefs.edit().putString(KEY_HISTORY_RETENTION, policy.key).apply()
+        val entries = runCatching { historyArchive.pruneAndQuery(policy) }
+            .getOrDefault(current.entries)
+        current.copy(retentionPolicy = policy, entries = entries)
     }
 
     suspend fun callMilink(action: String, payload: JSONObject = JSONObject()): BridgeResult =
@@ -816,17 +849,23 @@ class BridgeClient(private val context: Context) {
             val vaRes = vaDeferred.await()
             val milinkRes = milinkDeferred.await()
 
+            val prefs = historyConfigPrefs
+            val vaClearedAtMs = prefs.getLong(KEY_VA_CLEARED_AT_MS, 0L)
+            val milinkClearedAtMs = prefs.getLong(KEY_MILINK_CLEARED_AT_MS, 0L)
+            val policy = getHistoryRetentionPolicy()
+
             val entries = mutableListOf<NotifyHistoryEntry>()
             if (vaRes.ok) {
                 entries += parseHistoryArray(vaRes.data.optJSONArray("entries"), defaultChannel = "voiceassist")
+                    .filter { maxOf(it.timestampMs, it.lastTimestampMs) > vaClearedAtMs }
             }
             if (milinkRes.ok) {
                 entries += parseHistoryArray(milinkRes.data.optJSONArray("entries"), defaultChannel = "milink")
+                    .filter { maxOf(it.timestampMs, it.lastTimestampMs) > milinkClearedAtMs }
             }
 
             val enabled: Boolean
             val hideContent: Boolean
-            val prefs = historyConfigPrefs
             if (prefs.contains(KEY_HISTORY_ENABLED)) {
                 enabled = prefs.getBoolean(KEY_HISTORY_ENABLED, true)
                 hideContent = prefs.getBoolean(KEY_HISTORY_HIDE_CONTENT, false)
@@ -861,11 +900,15 @@ class BridgeClient(private val context: Context) {
                 callMilinkNotif("set_native_history_config", syncPayload)
             }
 
+            val archivedEntries = runCatching { historyArchive.upsertAndQuery(entries, policy) }
+                .getOrElse { entries.sortedByDescending { maxOf(it.timestampMs, it.lastTimestampMs) } }
+
             NotifyHistorySnapshot(
                 loading = false,
                 enabled = enabled,
                 hideContent = hideContent,
-                entries = entries.sortedByDescending { maxOf(it.timestampMs, it.lastTimestampMs) },
+                retentionPolicy = policy,
+                entries = archivedEntries,
                 vaAlive = vaRes.ok,
                 vaError = if (vaRes.ok) null else vaRes.error,
                 milinkAlive = milinkRes.ok,
@@ -875,6 +918,13 @@ class BridgeClient(private val context: Context) {
     }
 
     suspend fun clearNotifyHistory(channel: String? = null): Pair<Boolean, String> = withContext(Dispatchers.IO) {
+        val clearNowMs = System.currentTimeMillis()
+        historyConfigPrefs.edit().apply {
+            if (channel == null || channel == "voiceassist") putLong(KEY_VA_CLEARED_AT_MS, clearNowMs)
+            if (channel == null || channel == "milink") putLong(KEY_MILINK_CLEARED_AT_MS, clearNowMs)
+        }.apply()
+        val localCleared = historyArchive.clear(channel)
+
         coroutineScope {
             val vaJob = if (channel == null || channel == "voiceassist") {
                 async { callVoiceAssist("clear_history") }
@@ -885,7 +935,7 @@ class BridgeClient(private val context: Context) {
 
             val vaRes = vaJob?.await()
             val milinkRes = milinkJob?.await()
-            val anyOk = (vaRes?.ok == true) || (milinkRes?.ok == true)
+            val anyOk = (vaRes?.ok == true) || (milinkRes?.ok == true) || localCleared
             val err = listOfNotNull(
                 vaRes?.takeIf { !it.ok }?.let { "超级小爱: ${it.error}" },
                 milinkRes?.takeIf { !it.ok }?.let { "设备互联: ${it.error}" }

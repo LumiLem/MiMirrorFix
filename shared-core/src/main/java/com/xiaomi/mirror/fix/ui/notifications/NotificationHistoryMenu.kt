@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.xiaomi.mirror.fix.ui.HistoryRetentionPolicy
 import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
@@ -28,6 +29,7 @@ internal class HistoryMenuActions(
     val onToggleRecording: () -> Unit,
     val onToggleHideContent: () -> Unit,
     val onOpenFilter: () -> Unit,
+    val onUpdateRetention: (HistoryRetentionPolicy) -> Unit,
     val onCopyAll: () -> Unit,
     val onShare: () -> Unit,
     val onSaveToFile: () -> Unit,
@@ -87,6 +89,17 @@ internal fun BoxScope.HistoryTopBarMenu(
                     text = "筛选",
                     summary = filter.summary,
                     onClick = actions.onOpenFilter
+                ),
+                DropdownItem(
+                    text = "本地归档",
+                    summary = "保留${snapshot.retentionPolicy.label}",
+                    children = HistoryRetentionPolicy.entries.map { policy ->
+                        DropdownItem(
+                            text = policy.detail,
+                            selected = snapshot.retentionPolicy == policy,
+                            onClick = { actions.onUpdateRetention(policy) }
+                        )
+                    }
                 )
             )
         ),
@@ -101,11 +114,7 @@ internal fun BoxScope.HistoryTopBarMenu(
                         DropdownItem(text = "系统分享…", onClick = actions.onShare),
                         DropdownItem(text = "另存为文件…", onClick = actions.onSaveToFile)
                     )
-                )
-            )
-        ),
-        DropdownEntry(
-            items = listOf(
+                ),
                 DropdownItem(
                     text = "清空历史",
                     children = listOf(

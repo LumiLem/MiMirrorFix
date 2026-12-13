@@ -51,6 +51,7 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
+import com.xiaomi.mirror.fix.ui.HistoryRetentionPolicy
 import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
 import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
@@ -105,6 +106,7 @@ fun NotificationHistoryScreen(
     onRefresh: () -> Unit,
     onClear: (channel: String?) -> Unit,
     onUpdateConfig: (enabled: Boolean?, hideContent: Boolean?) -> Unit,
+    onUpdateRetention: (HistoryRetentionPolicy) -> Unit = {},
     onSilentRefresh: () -> Unit = {},
     blockedIncomingPackages: Set<String> = emptySet(),
     onToggleBlockIncomingPackage: ((String, Boolean) -> Unit)? = null,
@@ -257,6 +259,11 @@ fun NotificationHistoryScreen(
             menuOpen = false
             filterDialogOpen = true
         },
+        onUpdateRetention = { policy ->
+            menuOpen = false
+            onUpdateRetention(policy)
+            notify("已设置为保留${policy.detail}")
+        },
         onCopyAll = {
             menuOpen = false
             copyEntries()
@@ -365,9 +372,9 @@ fun NotificationHistoryScreen(
                     "清空「${request?.label.orEmpty()}」历史？"
                 },
                 summary = if (clearsAllChannels) {
-                    "将删除超级小爱与原生通知两侧缓存的全部历史记录，不影响当前规则和订阅配置。"
+                    "将删除双端宿主缓存与本机 SQLite 归档中的全部历史记录，不影响当前规则和订阅配置。"
                 } else {
-                    "仅删除「${request?.label.orEmpty()}」通道的已记录历史，另一通道保持不变。"
+                    "仅删除「${request?.label.orEmpty()}」通道的缓存与本地归档，另一通道保持不变。"
                 },
                 confirmText = "确认清空",
                 onDismiss = { clearRequest = null },

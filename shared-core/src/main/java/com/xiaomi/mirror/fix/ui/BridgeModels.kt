@@ -767,11 +767,30 @@ data class NotifyHistoryEntry(
     val lastTimestampMs: Long = 0L
 )
 
+enum class HistoryRetentionPolicy(
+    val key: String,
+    val label: String,
+    val detail: String,
+    val maxAgeDays: Int,
+    val maxEntries: Int
+) {
+    DAYS_7("7d", "7 天", "最近 7 天（最多 2,000 条）", 7, 2_000),
+    DAYS_30("30d", "30 天", "最近 30 天（最多 5,000 条）", 30, 5_000),
+    DAYS_90("90d", "90 天", "最近 90 天（最多 10,000 条）", 90, 10_000),
+    DAYS_365("365d", "1 年", "最近 1 年（最多 20,000 条）", 365, 20_000);
+
+    companion object {
+        fun fromKey(key: String?): HistoryRetentionPolicy =
+            entries.find { it.key == key } ?: DAYS_30
+    }
+}
+
 @Immutable
 data class NotifyHistorySnapshot(
     val loading: Boolean = false,
     val enabled: Boolean = true,
     val hideContent: Boolean = false,
+    val retentionPolicy: HistoryRetentionPolicy = HistoryRetentionPolicy.DAYS_30,
     val entries: List<NotifyHistoryEntry> = emptyList(),
     val vaAlive: Boolean = false,
     val vaError: String? = null,

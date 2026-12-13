@@ -55,6 +55,9 @@ public final class NotifyHistoryStore {
     private static final int DEDUP_SCAN_LIMIT = 24;
     private static final long FLUSH_DEBOUNCE_MS = 2500L;
     public static final long FOCUS_COALESCE_WINDOW_MS = 10 * 60 * 1000L;
+    private static final String PROCESS_TAG = Integer.toHexString(
+            System.identityHashCode(NotifyHistoryStore.class) ^ (int) System.nanoTime()
+    );
 
     private final String fileName;
     private final int maxEntries;
@@ -256,7 +259,7 @@ public final class NotifyHistoryStore {
 
             try {
                 JSONObject item = new JSONObject();
-                item.put("id", now + "_" + seq.getAndIncrement());
+                item.put("id", now + "_" + PROCESS_TAG + "_" + seq.getAndIncrement());
                 item.put("timestampMs", now);
                 item.put("channel", safeChannel);
                 item.put("direction", safeDir);

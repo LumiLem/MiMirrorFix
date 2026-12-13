@@ -467,7 +467,9 @@ private fun ControlCenterApp(
 
     fun refreshHistory(silent: Boolean = false) {
         scope.launch {
-            if (!silent) {
+            if (!silent && historySnapshot.entries.isEmpty()) {
+                historySnapshot = client.loadCachedNotifyHistory().copy(loading = true)
+            } else if (!silent) {
                 historySnapshot = historySnapshot.copy(loading = true)
             }
             historySnapshot = client.fetchNotifyHistory()
@@ -1473,8 +1475,12 @@ private fun ControlCenterApp(
                                 scope.launch {
                                     val (ok, err) = client.clearNotifyHistory(channel)
                                     showStatus(
-                                        if (ok) "已清空收发历史" else "清空失败: $err",
-                                        longDuration = !ok
+                                        when {
+                                            ok && err.isBlank() -> "已清空收发历史"
+                                            ok -> "已清空本地归档（$err）"
+                                            else -> "清空失败: $err"
+                                        },
+                                        longDuration = !ok || err.isNotBlank()
                                     )
                                     refreshHistory(silent = true)
                                 }
@@ -1491,6 +1497,11 @@ private fun ControlCenterApp(
                                         showStatus("保存设置失败: $err", longDuration = true)
                                     }
                                     refreshHistory(silent = true)
+                                }
+                            },
+                            onUpdateRetention = { policy ->
+                                scope.launch {
+                                    historySnapshot = client.updateHistoryRetention(policy, historySnapshot)
                                 }
                             },
                             onSilentRefresh = { refreshHistory(silent = true) },
