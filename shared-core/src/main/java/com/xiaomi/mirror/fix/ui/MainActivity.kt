@@ -473,7 +473,11 @@ private fun ControlCenterApp(
             } else if (!silent) {
                 historySnapshot = historySnapshot.copy(loading = true)
             }
-            historySnapshot = client.fetchNotifyHistory()
+            try {
+                historySnapshot = client.fetchNotifyHistory()
+            } catch (_: Throwable) {
+                historySnapshot = historySnapshot.copy(loading = false)
+            }
         }
     }
 

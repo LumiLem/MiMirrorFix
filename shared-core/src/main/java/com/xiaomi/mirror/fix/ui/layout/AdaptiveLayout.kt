@@ -639,6 +639,8 @@ fun AdaptiveSheetOrDialog(
     }
 }
 
+private val CHINESE_REFRESH_TEXTS = listOf("下拉刷新", "释放刷新", "正在刷新…", "刷新完成")
+
 @Composable
 fun AdaptiveTabScaffold(
     title: String,
@@ -746,6 +748,8 @@ fun AdaptiveTabScaffold(
                     isRefreshing = isRefreshing,
                     onRefresh = onPullToRefresh,
                     contentPadding = listContentPadding,
+                    topAppBarScrollBehavior = topBarScrollBehavior,
+                    refreshTexts = CHINESE_REFRESH_TEXTS,
                     modifier = Modifier.fillMaxSize(),
                     content = listBody
                 )

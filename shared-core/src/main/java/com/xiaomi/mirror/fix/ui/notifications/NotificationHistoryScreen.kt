@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -77,6 +78,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Collections
@@ -135,11 +137,14 @@ fun NotificationHistoryScreen(
     var clearRequest by remember { mutableStateOf<HistoryClearRequest?>(null) }
     var pendingSavePayload by remember { mutableStateOf<String?>(null) }
     var pullRefreshing by remember { mutableStateOf(false) }
+    val currentLoading by rememberUpdatedState(snapshot.loading)
 
     LaunchedEffect(pullRefreshing) {
         if (!pullRefreshing) return@LaunchedEffect
         delay(250L)
-        snapshotFlow { snapshot.loading }.first { !it }
+        withTimeoutOrNull(8_000L) {
+            snapshotFlow { currentLoading }.first { !it }
+        }
         pullRefreshing = false
     }
 
@@ -283,7 +288,7 @@ fun NotificationHistoryScreen(
         onUpdateRetention = { policy ->
             menuOpen = false
             onUpdateRetention(policy)
-            notify("已设置为保留${policy.detail}")
+            notify("已设为保留 ${policy.label}")
         },
         onToggleDebugLog = {
             val next = !snapshot.debugLog

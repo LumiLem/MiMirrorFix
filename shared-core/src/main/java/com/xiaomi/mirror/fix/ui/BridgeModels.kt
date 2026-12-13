@@ -775,10 +775,10 @@ enum class HistoryRetentionPolicy(
     val maxAgeDays: Int,
     val maxEntries: Int
 ) {
-    DAYS_7("7d", "7 天", "最近 7 天（最多 2,000 条）", 7, 2_000),
-    DAYS_30("30d", "30 天", "最近 30 天（最多 5,000 条）", 30, 5_000),
-    DAYS_90("90d", "90 天", "最近 90 天（最多 10,000 条）", 90, 10_000),
-    DAYS_365("365d", "1 年", "最近 1 年（最多 20,000 条）", 365, 20_000);
+    DAYS_7("7d", "7 天", "最多 2 千条", 7, 2_000),
+    DAYS_30("30d", "30 天", "最多 5 千条", 30, 5_000),
+    DAYS_90("90d", "90 天", "最多 1 万条", 90, 10_000),
+    DAYS_365("365d", "1 年", "最多 2 万条", 365, 20_000);
 
     companion object {
         fun fromKey(key: String?): HistoryRetentionPolicy =

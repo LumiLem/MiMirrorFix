@@ -100,13 +100,14 @@ internal fun BoxScope.HistoryTopBarMenu(
                     },
                     children = HistoryRetentionPolicy.entries.map { policy ->
                         DropdownItem(
-                            text = "保留 ${policy.detail}",
+                            text = "保留 ${policy.label}",
+                            summary = policy.detail,
                             selected = snapshot.retentionPolicy == policy,
                             onClick = { actions.onUpdateRetention(policy) }
                         )
                     } + DropdownItem(
-                        text = "详细调试日志",
-                        summary = "排查问题时开启，记录技术信息",
+                        text = "调试日志",
+                        summary = "排查问题时记录技术信息",
                         selected = snapshot.debugLog,
                         onClick = actions.onToggleDebugLog
                     )
