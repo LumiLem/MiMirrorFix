@@ -493,7 +493,7 @@ public final class VoiceAssistBridgeHandler {
                 int srcId = notifJson.optInt("notificationId", 0);
                 Context ctx = resolveBestContext();
                 FocusIslandSyncHelper.cancelIncomingFocusBySlot(ctx, sourceDev, pkg, srcTag, srcId);
-                String expectedTag = FocusIslandSyncHelper.computeVoiceAssistForwardTag(sourceDev, pkg, srcTag, srcId);
+                String expectedTag = FocusIslandSyncHelper.computeVoiceAssistForwardTag(sourceDev, pkg, srcTag);
                 sHistoryStore.markSlotWithdrawn(
                         ctx, NotifyHistoryStore.CHANNEL_VA, pkg, expectedTag, " · 已随手机端关闭自动撤回"
                 );
