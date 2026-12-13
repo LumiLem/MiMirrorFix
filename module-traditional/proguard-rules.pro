@@ -9,5 +9,6 @@
     protected java.lang.Object replaceHookedMethod(...);
 }
 -keep class com.xiaomi.mirror.fix.bridge.** { *; }
+-keep class com.xiaomi.mirror.fix.hook.** { *; }
 
 -dontwarn de.robv.android.xposed.**

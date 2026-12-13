@@ -3,6 +3,12 @@ package com.xiaomi.mirror.fix.traditional;
 import android.os.SystemClock;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+import com.xiaomi.mirror.fix.hook.HookBackend;
+import com.xiaomi.mirror.fix.hook.MilinkHooks;
+import com.xiaomi.mirror.fix.hook.MirrorHooks;
+import com.xiaomi.mirror.fix.hook.SystemServerHooks;
+import com.xiaomi.mirror.fix.hook.SystemUIHooks;
+import com.xiaomi.mirror.fix.hook.VoiceAssistHooks;
 import de.robv.android.xposed.IXposedHookLoadPackage;
 import de.robv.android.xposed.XSharedPreferences;
 import de.robv.android.xposed.XposedBridge;
@@ -11,6 +17,7 @@ import de.robv.android.xposed.callbacks.XC_LoadPackage.LoadPackageParam;
 public class MainHook implements IXposedHookLoadPackage {
 
     private static final String TAG = "[MiMirrorFix-Trad] ";
+    private static final HookBackend sBackend = new TraditionalHookBackend();
     private static volatile boolean sConfigInitialized = false;
     private static volatile long sLastReloadMs = 0L;
 
@@ -46,19 +53,19 @@ public class MainHook implements IXposedHookLoadPackage {
         initConfigReader();
         if (BridgeProtocol.MIRROR_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
-            MirrorHook.hook(lpparam.classLoader);
+            MirrorHooks.hook(sBackend, lpparam.classLoader);
         } else if ("android".equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: android (system_server)");
-            SystemServerHook.hook(lpparam.classLoader);
+            SystemServerHooks.hook(sBackend, lpparam.classLoader);
         } else if (BridgeProtocol.MILINK_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
-            MilinkHook.hook(lpparam.classLoader);
+            MilinkHooks.hook(sBackend, lpparam.classLoader);
         } else if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
-            VoiceAssistHook.hook(lpparam.classLoader);
+            VoiceAssistHooks.hook(sBackend, lpparam.classLoader);
         } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
-            SystemUIHook.hook(lpparam.classLoader);
+            SystemUIHooks.hook(sBackend, lpparam.classLoader);
         }
     }
 }

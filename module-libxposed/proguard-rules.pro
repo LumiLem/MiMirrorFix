@@ -17,6 +17,7 @@
 
 -keep class com.xiaomi.mirror.fix.libxposed.LibXposedConfigApp { *; }
 -keep class com.xiaomi.mirror.fix.bridge.** { *; }
+-keep class com.xiaomi.mirror.fix.hook.** { *; }
 
 -dontwarn io.github.libxposed.annotation.**
 -dontwarn java.lang.reflect.AnnotatedType

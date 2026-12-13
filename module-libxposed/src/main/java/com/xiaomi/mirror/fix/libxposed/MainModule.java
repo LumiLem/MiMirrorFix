@@ -6,7 +6,12 @@ import android.os.Looper;
 import android.util.Log;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
-import com.xiaomi.mirror.fix.bridge.SystemUIFocusHandler;
+import com.xiaomi.mirror.fix.hook.HookBackend;
+import com.xiaomi.mirror.fix.hook.MilinkHooks;
+import com.xiaomi.mirror.fix.hook.MirrorHooks;
+import com.xiaomi.mirror.fix.hook.SystemServerHooks;
+import com.xiaomi.mirror.fix.hook.SystemUIHooks;
+import com.xiaomi.mirror.fix.hook.VoiceAssistHooks;
 import io.github.libxposed.api.XposedModule;
 import io.github.libxposed.api.XposedModuleInterface.ModuleLoadedParam;
 import io.github.libxposed.api.XposedModuleInterface.PackageLoadedParam;
@@ -93,7 +98,7 @@ public class MainModule extends XposedModule {
         initConfigReader();
         if (sHookedTargets.add("android")) {
             log("SystemServer starting: android (system_server)");
-            SystemServerHooker.hook(this, param.getClassLoader());
+            SystemServerHooks.hook(new LibXposedHookBackend(this), param.getClassLoader());
         }
     }
 
@@ -110,23 +115,20 @@ public class MainModule extends XposedModule {
             return;
         }
         ClassLoader classLoader = param.getDefaultClassLoader();
+        HookBackend backend = new LibXposedHookBackend(this);
 
         if (BridgeProtocol.MIRROR_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
-            MirrorHooker.hook(this, classLoader);
+            MirrorHooks.hook(backend, classLoader);
         } else if (BridgeProtocol.MILINK_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
-            MilinkHooker.hook(this, classLoader);
+            MilinkHooks.hook(backend, classLoader);
         } else if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
-            VoiceAssistHooker.hook(this, classLoader);
+            VoiceAssistHooks.hook(backend, classLoader);
         } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
-            runOrObserve(
-                    "SystemUI.focusEnhanced",
-                    SystemUIFocusHandler::isEnhancedModeEnabled,
-                    () -> SystemUIHooker.hook(this, classLoader)
-            );
+            SystemUIHooks.hook(backend, classLoader);
         }
     }
 

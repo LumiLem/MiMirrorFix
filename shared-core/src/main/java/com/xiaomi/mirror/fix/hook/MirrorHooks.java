@@ -1,4 +1,4 @@
-package com.xiaomi.mirror.fix.libxposed;
+package com.xiaomi.mirror.fix.hook;
 
 import android.content.ComponentName;
 import android.content.ContentProvider;
@@ -6,79 +6,94 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
+
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
-import io.github.libxposed.api.XposedInterface;
-import io.github.libxposed.api.XposedModule;
+
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.List;
 
-public class MirrorHooker {
+/**
+ * 跨屏协同服务 (com.xiaomi.mirror) 统一 Hook 安装器。
+ */
+public final class MirrorHooks {
 
-    public static void hook(XposedModule module, ClassLoader cl) {
-        hookBridgeProviderCall(module, cl);
-        MainModule.runOrObserve(
-                "Mirror.lockPassword",
-                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
-                () -> hookLockPasswordCheck(module, cl)
-        );
-        MainModule.runOrObserve(
-                "Mirror.transitionReady",
-                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY),
-                () -> hookTransitionReadyState(module, cl)
-        );
-        MainModule.runOrObserve(
-                "Mirror.supportSubScreen",
-                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
-                () -> hookSupportSubScreen(module, cl)
-        );
-        hookForegroundInfoCompat(module, cl);
+    private MirrorHooks() {
     }
 
-    private static void hookBridgeProviderCall(XposedModule module, ClassLoader cl) {
-        XposedInterface.Hooker providerHooker = chain -> {
-            String method = (String) chain.getArgs().get(0);
-            ContentProvider provider = (ContentProvider) chain.getThisObject();
-            String arg = (String) chain.getArgs().get(1);
-            Bundle extras = (Bundle) chain.getArgs().get(2);
-            if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
-                Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
-                if (handled != null) {
-                    return handled;
+    public static void hook(HookBackend backend, ClassLoader cl) {
+        if (backend == null || cl == null) return;
+        hookBridgeProviderCall(backend, cl);
+        backend.runOrObserve(
+                "Mirror.lockPassword",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD),
+                () -> hookLockPasswordCheck(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.transitionReady",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY),
+                () -> hookTransitionReadyState(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.supportSubScreen",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
+                () -> hookSupportSubScreen(backend, cl)
+        );
+        hookForegroundInfoCompat(backend, cl);
+    }
+
+    private static void hookBridgeProviderCall(HookBackend backend, ClassLoader cl) {
+        MethodHookCallback providerCallback = new MethodHookCallback() {
+            @Override
+            public void before(HookParam param) {
+                String method = (String) param.getArg(0);
+                ContentProvider provider = (ContentProvider) param.getThisObject();
+                String arg = (String) param.getArg(1);
+                Bundle extras = (Bundle) param.getArg(2);
+                if (BridgeProtocol.CALL_METHOD_BRIDGE.equals(method)) {
+                    Bundle handled = MirrorBridgeHandler.handleProviderCall(provider, method, arg, extras);
+                    if (handled != null) {
+                        param.setResult(handled);
+                        return;
+                    }
+                }
+                Bundle beforeHandled = MirrorBridgeHandler.handleBeforeProviderCall(provider, method, arg, extras);
+                if (beforeHandled != null) {
+                    param.setResult(beforeHandled);
                 }
             }
-            Bundle beforeHandled = MirrorBridgeHandler.handleBeforeProviderCall(provider, method, arg, extras);
-            if (beforeHandled != null) {
-                return beforeHandled;
+
+            @Override
+            public void after(HookParam param) {
+                String method = (String) param.getArg(0);
+                Bundle override = MirrorBridgeHandler.handleAfterProviderCall(
+                        (ContentProvider) param.getThisObject(),
+                        method,
+                        (Bundle) param.getArg(2),
+                        (Bundle) param.getResult()
+                );
+                if (override != null) {
+                    param.setResult(override);
+                }
             }
-            Bundle result = (Bundle) chain.proceed();
-            Bundle override = MirrorBridgeHandler.handleAfterProviderCall(provider, method, extras, result);
-            return override != null ? override : result;
         };
         try {
             Method callMethod = ContentProvider.class.getDeclaredMethod(
                     "call", String.class, String.class, Bundle.class
             );
-            callMethod.setAccessible(true);
-            module.hook(callMethod)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(providerHooker);
-            MainModule.log("Hooked ContentProvider.call bridge in com.xiaomi.mirror");
+            backend.hookMethod(callMethod, providerCallback);
+            backend.log("Hooked ContentProvider.call bridge in com.xiaomi.mirror");
         } catch (Throwable t) {
-            MainModule.log("Failed to hook ContentProvider.call in mirror: " + t.getMessage());
+            backend.log("Failed to hook ContentProvider.call in mirror: " + t.getMessage());
         }
         try {
             Class<?> callProviderCls = cl.loadClass("com.xiaomi.mirror.provider.CallProvider");
             Method overrideCall = callProviderCls.getDeclaredMethod(
                     "call", String.class, String.class, Bundle.class
             );
-            overrideCall.setAccessible(true);
-            module.hook(overrideCall)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(providerHooker);
-            MainModule.log("Hooked CallProvider.call in com.xiaomi.mirror");
+            backend.hookMethod(overrideCall, providerCallback);
+            backend.log("Hooked CallProvider.call in com.xiaomi.mirror");
         } catch (Throwable ignored) {
         }
     }
@@ -89,7 +104,7 @@ public class MirrorHooker {
      * 旧版为 com.xiaomi.mirror.trust.y.P() / K() 及弹窗 m4.m。
      * 注意在新版 APK 中旧混淆类名 (trust.y / m4.m) 被复用于其它不相关类，需先校验方法签名再 Hook。
      */
-    private static void hookLockPasswordCheck(XposedModule module, ClassLoader cl) {
+    private static void hookLockPasswordCheck(HookBackend backend, ClassLoader cl) {
         boolean hookedTrust = false;
 
         // 18.03+ 新版 RemoteTrustManager: com.xiaomi.mirror.trust.U0
@@ -102,18 +117,18 @@ public class MirrorHooker {
                     && methodN.getReturnType() == boolean.class
                     && Modifier.isStatic(methodE.getModifiers())
                     && methodE.getReturnType() == u0Class) {
-                methodS.setAccessible(true);
-                methodN.setAccessible(true);
-                module.hook(methodS)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
-                module.hook(methodN)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
+                MethodHookCallback returnFalseIfEnabled = MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
+                        param.setResult(false);
+                    }
+                });
+                backend.hookMethod(methodS, returnFalseIfEnabled);
+                backend.hookMethod(methodN, returnFalseIfEnabled);
                 hookedTrust = true;
-                MainModule.log("Hooked com.xiaomi.mirror.trust.U0 S() & N() -> false");
+                backend.log("Hooked com.xiaomi.mirror.trust.U0 S() & N() -> false");
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
 
         // 旧版 RemoteTrustManager: com.xiaomi.mirror.trust.y (校验存在无参 boolean P() 与 K() 时才生效)
         if (!hookedTrust) {
@@ -122,84 +137,85 @@ public class MirrorHooker {
                 Method methodP = trustClass.getDeclaredMethod("P");
                 Method methodK = trustClass.getDeclaredMethod("K");
                 if (methodP.getReturnType() == boolean.class && methodK.getReturnType() == boolean.class) {
-                    methodP.setAccessible(true);
-                    methodK.setAccessible(true);
-                    module.hook(methodP)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
-                    module.hook(methodK)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? false : chain.proceed());
-                    MainModule.log("Hooked com.xiaomi.mirror.trust.y P() & K() -> false");
+                    MethodHookCallback returnFalseIfEnabled = MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
+                            param.setResult(false);
+                        }
+                    });
+                    backend.hookMethod(methodP, returnFalseIfEnabled);
+                    backend.hookMethod(methodK, returnFalseIfEnabled);
+                    backend.log("Hooked com.xiaomi.mirror.trust.y P() & K() -> false");
                 }
             } catch (Throwable t) {
-                MainModule.log("Failed to hook RemoteTrustManager lock check: " + t.getMessage());
+                backend.log("Failed to hook RemoteTrustManager lock check: " + t.getMessage());
             }
         }
 
         // 双重保险：拦截 ToSetPasswordDialog 弹窗展示 (18.06+ E4.n / 18.03+ q4.n / 旧版 m4.m)
-        hookToSetPasswordDialog(module, cl, "E4.n");
-        hookToSetPasswordDialog(module, cl, "q4.n");
-        hookToSetPasswordDialog(module, cl, "m4.m");
+        hookToSetPasswordDialog(backend, cl, "E4.n");
+        hookToSetPasswordDialog(backend, cl, "q4.n");
+        hookToSetPasswordDialog(backend, cl, "m4.m");
     }
 
-    private static void hookToSetPasswordDialog(XposedModule module, ClassLoader cl, String className) {
+    private static void hookToSetPasswordDialog(HookBackend backend, ClassLoader cl, String className) {
         try {
             Class<?> dialogClass = cl.loadClass(className);
             // 通过签名校验确认确为 ToSetPasswordDialog，防止误伤新版复用的 m4.m Runnable 类
             dialogClass.getDeclaredMethod("g", Context.class);
             Method showMethod = dialogClass.getDeclaredMethod("h", Context.class, DialogInterface.OnClickListener.class);
-            showMethod.setAccessible(true);
-            module.hook(showMethod)
-                .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? null : chain.proceed());
+            MethodHookCallback doNothingIfEnabled = MethodHookCallback.before(param -> {
+                if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD)) {
+                    param.setResult(null);
+                }
+            });
+            backend.hookMethod(showMethod, doNothingIfEnabled);
 
             for (Method m : dialogClass.getDeclaredMethods()) {
                 if ("d".equals(m.getName()) && m.getReturnType() == void.class) {
-                    m.setAccessible(true);
-                    module.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_LOCK_PASSWORD) ? null : chain.proceed());
+                    backend.hookMethod(m, doNothingIfEnabled);
                 }
             }
-            MainModule.log("Disabled ToSetPasswordDialog (" + className + ".h/d)");
-        } catch (Throwable ignored) {}
+            backend.log("Disabled ToSetPasswordDialog (" + className + ".h/d)");
+        } catch (Throwable ignored) {
+        }
     }
 
     /**
-     * 2. 解决旧系统缺失 getTransitionReadyState 导致的死循环
+     * 2. 解决旧系统缺失 IWindowManager.getTransitionReadyState 导致的死循环
      * 新版 (18.03+) 为 s4.t0.P()；旧版为 o4.u0.O()。
      * 校验类中同时存在 getTopActivity(int) -> ComponentName 以精确定位 SystemUtils 类。
      */
-    private static void hookTransitionReadyState(XposedModule module, ClassLoader cl) {
+    private static void hookTransitionReadyState(HookBackend backend, ClassLoader cl) {
         String[][] variants = new String[][]{
-            {"G4.x0", "M", "P"}, // 18.06+
-            {"s4.t0", "M", "P"}, // 18.03+
-            {"o4.u0", "L", "O"}, // 旧版
+                {"G4.x0", "M", "P"}, // 18.06+
+                {"s4.t0", "M", "P"}, // 18.03+
+                {"o4.u0", "L", "O"}, // 旧版
         };
         for (String[] v : variants) {
-            if (tryHookTransitionReadyVariant(module, cl, v[0], v[1], v[2])) {
+            if (tryHookTransitionReadyVariant(backend, cl, v[0], v[1], v[2])) {
                 return;
             }
         }
-        MainModule.log("Failed to hook getTransitionReadyState: no matching SystemUtils variant");
+        backend.log("Failed to hook getTransitionReadyState: no matching SystemUtils variant");
     }
 
     private static boolean tryHookTransitionReadyVariant(
-            XposedModule module, ClassLoader cl, String clsName, String topMethod, String readyMethod) {
+            HookBackend backend, ClassLoader cl, String clsName, String topMethod, String readyMethod) {
         try {
             Class<?> cls = cl.loadClass(clsName);
             cls.getDeclaredMethod(topMethod, int.class);
             Method method = cls.getDeclaredMethod(readyMethod);
             if (Modifier.isStatic(method.getModifiers()) && method.getReturnType() == boolean.class) {
-                method.setAccessible(true);
-                module.hook(method)
-                    .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                    .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY) ? true : chain.proceed());
-                MainModule.log("Hooked " + clsName + "." + readyMethod + "() -> true");
+                backend.hookMethod(method, MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_TRANSITION_READY)) {
+                        param.setResult(true);
+                    }
+                }));
+                backend.log("Hooked " + clsName + "." + readyMethod + "() -> true");
                 return true;
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
         return false;
     }
 
@@ -208,22 +224,22 @@ public class MirrorHooker {
      * 18.06+ 为 n4.c.p() & p4.d；18.03+ 为 Z3.c.p() & b4.d；旧版为 W3.c.o() & Y3.d。
      * 注意新版中旧混淆类名被复用为其它类，通过校验静态方法签名避免误伤。
      */
-    private static void hookSupportSubScreen(XposedModule module, ClassLoader cl) {
+    private static void hookSupportSubScreen(HookBackend backend, ClassLoader cl) {
         String[][] variants = new String[][]{
-            {"n4.c", "p4.d", "p"}, // 18.06+
-            {"Z3.c", "b4.d", "p"}, // 18.03+
-            {"W3.c", "Y3.d", "o"}, // 旧版
+                {"n4.c", "p4.d", "p"}, // 18.06+
+                {"Z3.c", "b4.d", "p"}, // 18.03+
+                {"W3.c", "Y3.d", "o"}, // 旧版
         };
         for (String[] v : variants) {
-            if (tryHookSupportSubScreenVariant(module, cl, v[0], v[1], v[2])) {
+            if (tryHookSupportSubScreenVariant(backend, cl, v[0], v[1], v[2])) {
                 return;
             }
         }
-        MainModule.log("Failed to hook SupportSubScreen: no matching variant");
+        backend.log("Failed to hook SupportSubScreen: no matching variant");
     }
 
     private static boolean tryHookSupportSubScreenVariant(
-            XposedModule module, ClassLoader cl, String flagClsName, String listClsName, String flagMethodName) {
+            HookBackend backend, ClassLoader cl, String flagClsName, String listClsName, String flagMethodName) {
         try {
             Class<?> listCls = cl.loadClass(listClsName);
             Method iMethod = listCls.getDeclaredMethod("i", String.class);
@@ -232,28 +248,28 @@ public class MirrorHooker {
                     || !Modifier.isStatic(mMethod.getModifiers())) {
                 return false;
             }
+            MethodHookCallback subScreenTrueHook = MethodHookCallback.before(param -> {
+                if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT)) {
+                    param.setResult(true);
+                }
+            });
             try {
                 Class<?> flagCls = cl.loadClass(flagClsName);
                 Method flagMethod = flagCls.getDeclaredMethod(flagMethodName);
                 if (Modifier.isStatic(flagMethod.getModifiers()) && flagMethod.getReturnType() == boolean.class) {
-                    flagMethod.setAccessible(true);
-                    module.hook(flagMethod)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT) ? true : chain.proceed());
-                    MainModule.log("Hooked " + flagClsName + "." + flagMethodName + "() -> true (enable all apps subscreen)");
+                    backend.hookMethod(flagMethod, subScreenTrueHook);
+                    backend.log("Hooked " + flagClsName + "." + flagMethodName + "() -> true (enable all apps subscreen)");
                 }
-            } catch (Throwable ignored) {}
+            } catch (Throwable ignored) {
+            }
 
             for (Method m : listCls.getDeclaredMethods()) {
                 if (Modifier.isStatic(m.getModifiers())
                         && m.getReturnType() == boolean.class
                         && m.getParameterTypes().length == 1
                         && m.getParameterTypes()[0] == String.class) {
-                    m.setAccessible(true);
-                    module.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT) ? true : chain.proceed());
-                    MainModule.log("Hooked " + listClsName + "." + m.getName() + "(String) -> true");
+                    backend.hookMethod(m, subScreenTrueHook);
+                    backend.log("Hooked " + listClsName + "." + m.getName() + "(String) -> true");
                 }
             }
             return true;
@@ -267,70 +283,61 @@ public class MirrorHooker {
      * 若当前系统存在 mForegroundDisplayId 字段（Android 14+ / HyperOS 2~4），直接保留原生行为不干预；
      * 仅在 Android 13 缺失该字段时拦截 ShareNotificationHelper 监听器 (新版 J3.g$b / 旧版 G3.h$b)。
      */
-    private static void hookForegroundInfoCompat(XposedModule module, ClassLoader cl) {
+    private static void hookForegroundInfoCompat(HookBackend backend, ClassLoader cl) {
         try {
             Class<?> fiClass = cl.loadClass("miui.process.ForegroundInfo");
             fiClass.getField("mForegroundDisplayId");
-            MainModule.log("ForegroundInfo.mForegroundDisplayId exists, skip Android 13 compat hook.");
+            backend.log("ForegroundInfo.mForegroundDisplayId exists, skip Android 13 compat hook.");
             return;
         } catch (Throwable ignored) {
-            // Android 13 缺失该字段，按开关惰性挂载兼容 Hook
         }
 
-        MainModule.runOrObserve(
+        backend.runOrObserve(
                 "Mirror.foregroundCompat",
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT),
-                () -> installForegroundInfoCompatHooks(module, cl)
+                () -> installForegroundInfoCompatHooks(backend, cl)
         );
     }
 
-    private static void installForegroundInfoCompatHooks(XposedModule module, ClassLoader cl) {
-
+    private static void installForegroundInfoCompatHooks(HookBackend backend, ClassLoader cl) {
         // 新版 18.03+: J3.g$b.onForegroundInfoChanged
         try {
             Class<?> jbClass = cl.loadClass("J3.g$b");
             for (Method m : jbClass.getDeclaredMethods()) {
                 if ("onForegroundInfoChanged".equals(m.getName())) {
-                    m.setAccessible(true);
-                    module.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
-                                return chain.proceed();
-                            }
-                            handleSafeForegroundInfoChangedNew(cl);
-                            return null;
-                        });
-                    MainModule.log("Hooked J3.g$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
+                            handleSafeForegroundInfoChangedNew(backend, cl);
+                            param.setResult(null);
+                        }
+                    }));
+                    backend.log("Hooked J3.g$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
                     return;
                 }
             }
-        } catch (Throwable ignored) {}
+        } catch (Throwable ignored) {
+        }
 
         // 旧版: G3.h$b.onForegroundInfoChanged
         try {
             Class<?> hbClass = cl.loadClass("G3.h$b");
             for (Method m : hbClass.getDeclaredMethods()) {
                 if ("onForegroundInfoChanged".equals(m.getName())) {
-                    m.setAccessible(true);
-                    module.hook(m)
-                        .setExceptionMode(XposedInterface.ExceptionMode.PROTECTIVE)
-                        .intercept(chain -> {
-                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
-                                return chain.proceed();
-                            }
-                            handleSafeForegroundInfoChangedOld(cl);
-                            return null;
-                        });
-                    MainModule.log("Hooked G3.h$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_FOREGROUND_COMPAT)) {
+                            handleSafeForegroundInfoChangedOld(backend, cl);
+                            param.setResult(null);
+                        }
+                    }));
+                    backend.log("Hooked G3.h$b.onForegroundInfoChanged (bypassed mForegroundDisplayId)");
                 }
             }
         } catch (Throwable t) {
-            MainModule.log("Direct hook ShareNotificationHelper failed: " + t.getMessage());
+            backend.log("Direct hook ShareNotificationHelper failed: " + t.getMessage());
         }
     }
 
-    private static void handleSafeForegroundInfoChangedNew(ClassLoader cl) {
+    private static void handleSafeForegroundInfoChangedNew(HookBackend backend, ClassLoader cl) {
         try {
             Class<?> gClass = cl.loadClass("J3.g");
             Method bMethod = gClass.getDeclaredMethod("b");
@@ -349,7 +356,7 @@ public class MirrorHooker {
             ComponentName topActivity = (ComponentName) mMethod.invoke(null, displayId);
 
             ComponentName videoInvite = new ComponentName(
-                "com.tencent.mobileqq", "com.tencent.av.ui.VideoInviteActivity"
+                    "com.tencent.mobileqq", "com.tencent.av.ui.VideoInviteActivity"
             );
             if (videoInvite.equals(topActivity)) {
                 Class<?> mirrorClass = cl.loadClass("com.xiaomi.mirror.Mirror");
@@ -366,11 +373,11 @@ public class MirrorHooker {
                 }
             }
         } catch (Throwable t) {
-            MainModule.log("Error in safe onForegroundInfoChanged (new): " + t.getMessage());
+            backend.log("Error in safe onForegroundInfoChanged (new): " + t.getMessage());
         }
     }
 
-    private static void handleSafeForegroundInfoChangedOld(ClassLoader cl) {
+    private static void handleSafeForegroundInfoChangedOld(HookBackend backend, ClassLoader cl) {
         try {
             Class<?> hClass = cl.loadClass("G3.h");
             Method cMethod = hClass.getDeclaredMethod("c");
@@ -389,7 +396,7 @@ public class MirrorHooker {
             ComponentName topActivity = (ComponentName) lMethod.invoke(null, displayId);
 
             ComponentName videoInvite = new ComponentName(
-                "com.tencent.mobileqq", "com.tencent.av.ui.VideoInviteActivity"
+                    "com.tencent.mobileqq", "com.tencent.av.ui.VideoInviteActivity"
             );
             if (videoInvite.equals(topActivity)) {
                 Class<?> mirrorClass = cl.loadClass("com.xiaomi.mirror.Mirror");
@@ -415,7 +422,7 @@ public class MirrorHooker {
                 }
             }
         } catch (Throwable t) {
-            MainModule.log("Error in safe onForegroundInfoChanged (old): " + t.getMessage());
+            backend.log("Error in safe onForegroundInfoChanged (old): " + t.getMessage());
         }
     }
 }
