@@ -254,4 +254,109 @@ public class NotifyHistoryStoreTest {
         assertEquals("OldTitle", old.getString("title"));
         assertEquals("OldBody", old.getString("content"));
     }
+
+    @Test
+    public void recordCoalesced_foldsDownloadProgressUpdatesAndKeepsNormalChatSeparate() throws Exception {
+        NotifyHistoryStore store = new NotifyHistoryStore("test_download_coalesce.json", 50);
+        String[][] samples = new String[][]{
+                {"异人之下 (已下载 1.0%)", "0.0MB/1.85GB (0.0MB/s)"},
+                {"异人之下 (已下载 1.63%)", "30.81MB/1.85GB (24.2MB/s)"},
+                {"异人之下 (已下载 40.52%)", "766.4MB/1.85GB (39.27MB/s)"},
+                {"异人之下 (已下载 80.06%)", "1.48GB/1.85GB (39.04MB/s)"}
+        };
+        for (String[] sample : samples) {
+            store.record(
+                    null,
+                    NotifyHistoryStore.CHANNEL_MILINK,
+                    NotifyHistoryStore.DIR_OUTGOING,
+                    "com.tencent.mobileqq",
+                    "QQ",
+                    "pad1",
+                    "Pad",
+                    sample[0],
+                    sample[1],
+                    NotifyHistoryStore.TRANSPORT_CLOUD,
+                    NotifyHistoryStore.STATUS_SENT,
+                    "已通过云端发出",
+                    ""
+            );
+        }
+        // 普通群聊通知带数字括号不能被误判为下载进度而折叠
+        store.record(
+                null,
+                NotifyHistoryStore.CHANNEL_MILINK,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.tencent.mobileqq",
+                "QQ",
+                "pad1",
+                "Pad",
+                "小橘羊毛日记1(2条新消息)",
+                "快手扫码领美团38-18，11点前可领",
+                NotifyHistoryStore.TRANSPORT_CLOUD,
+                NotifyHistoryStore.STATUS_SENT,
+                "已通过云端发出",
+                ""
+        );
+        store.record(
+                null,
+                NotifyHistoryStore.CHANNEL_MILINK,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.tencent.mobileqq",
+                "QQ",
+                "pad1",
+                "Pad",
+                "小橘羊毛日记1",
+                "今天优惠50%不要错过",
+                NotifyHistoryStore.TRANSPORT_CLOUD,
+                NotifyHistoryStore.STATUS_SENT,
+                "已通过云端发出",
+                ""
+        );
+
+        JSONArray entries = store.exportJson(null).getJSONArray("entries");
+        assertEquals(3, entries.length());
+        JSONObject downloadEntry = entries.getJSONObject(2);
+        assertEquals("异人之下 (已下载 80.06%)", downloadEntry.getString("title"));
+        assertEquals("1.48GB/1.85GB (39.04MB/s)", downloadEntry.getString("content"));
+        assertEquals(4, downloadEntry.getInt("repeatCount"));
+    }
+
+    @Test
+    public void record_deduplicatesSkippedProgressTitleChanges() throws Exception {
+        NotifyHistoryStore store = new NotifyHistoryStore("test_skip_progress.json", 50);
+        store.record(
+                null,
+                NotifyHistoryStore.CHANNEL_MILINK,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.android.browser",
+                "浏览器",
+                "",
+                "",
+                "安装包.apk (已下载 12%)",
+                "12MB/100MB",
+                "",
+                NotifyHistoryStore.STATUS_SKIPPED,
+                "带进度条的常驻通知已过滤",
+                ""
+        );
+        store.record(
+                null,
+                NotifyHistoryStore.CHANNEL_MILINK,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.android.browser",
+                "浏览器",
+                "",
+                "",
+                "安装包.apk (已下载 68%)",
+                "68MB/100MB",
+                "",
+                NotifyHistoryStore.STATUS_SKIPPED,
+                "带进度条的常驻通知已过滤",
+                ""
+        );
+
+        JSONArray entries = store.exportJson(null).getJSONArray("entries");
+        assertEquals(1, entries.length());
+        assertEquals(2, entries.getJSONObject(0).getInt("repeatCount"));
+    }
 }

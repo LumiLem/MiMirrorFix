@@ -58,6 +58,25 @@ public final class NotifyHistoryStore {
     private static final int DEDUP_SCAN_LIMIT = 24;
     private static final long FLUSH_DEBOUNCE_MS = 2500L;
     public static final long FOCUS_COALESCE_WINDOW_MS = 10 * 60 * 1000L;
+    public static final long PROGRESS_COALESCE_WINDOW_MS = 10 * 60 * 1000L;
+    private static final java.util.regex.Pattern PROGRESS_SPEED_OR_RATIO_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:\\d+(?:\\.\\d+)?\\s*(?:[kmgt]?i?b)/s|\\d+(?:\\.\\d+)?\\s*(?:kb|mb|gb|kib|mib|gib)\\s*/\\s*\\d+(?:\\.\\d+)?\\s*(?:kb|mb|gb|kib|mib|gib))"
+            );
+    private static final java.util.regex.Pattern PROGRESS_ACTION_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:已下载|下载中|正在下载|已上传|上传中|正在上传|更新中|正在更新|安装中|正在安装|解压中|正在解压|downloading|uploading|installing|updating)"
+            );
+    private static final java.util.regex.Pattern PROGRESS_PERCENT_OR_FRACTION_PATTERN =
+            java.util.regex.Pattern.compile("(?:\\d+(?:\\.\\d+)?\\s*%|\\b\\d+\\s*/\\s*\\d+\\b)");
+    private static final java.util.regex.Pattern PROGRESS_CLEAN_PARENS_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "[\\(（\\[【][^\\)）\\]】]*(?:已下载|下载中|正在下载|已上传|上传中|正在上传|更新中|正在更新|安装中|正在安装|解压中|正在解压|进度|%|(?i:[kmgt]?i?b/s))[^\\)）\\]】]*[\\)）\\]】]"
+            );
+    private static final java.util.regex.Pattern PROGRESS_NUMBERS_STRIP_PATTERN =
+            java.util.regex.Pattern.compile(
+                    "(?i)(?:\\d+(?:\\.\\d+)?\\s*(?:%|(?:[kmgt]?i?b)/s|(?:kb|mb|gb|kib|mib|gib)\\s*/\\s*\\d+(?:\\.\\d+)?\\s*(?:kb|mb|gb|kib|mib|gib))|\\b\\d+\\s*/\\s*\\d+\\b)"
+            );
     private static final String PROCESS_TAG = Integer.toHexString(
             System.identityHashCode(NotifyHistoryStore.class) ^ (int) System.nanoTime()
     );
@@ -210,6 +229,20 @@ public final class NotifyHistoryStore {
         String safeReason = safeTrim(reason);
         String safeExtra = safeTrim(extra);
         String safeCoalesceKey = safeTrim(coalesceKey);
+        long effectiveCoalesceWindowMs = coalesceWindowMs;
+        // 统一兜底：下载/安装/更新等高频进度通知自动按归一化标题折叠，避免每秒刷屏
+        if (safeCoalesceKey.isEmpty() && !STATUS_FAILED.equals(safeStatus) && !STATUS_BLOCKED.equals(safeStatus)) {
+            String autoProgressKey = resolveProgressCoalesceKey(
+                    "progress:" + safeChannel + ":" + safeDir,
+                    safePkg,
+                    title,
+                    content
+            );
+            if (!autoProgressKey.isEmpty()) {
+                safeCoalesceKey = autoProgressKey;
+                effectiveCoalesceWindowMs = Math.max(effectiveCoalesceWindowMs, PROGRESS_COALESCE_WINDOW_MS);
+            }
+        }
         boolean isAbnormalStatus = STATUS_FAILED.equals(safeStatus)
                 || STATUS_BLOCKED.equals(safeStatus)
                 || STATUS_SKIPPED.equals(safeStatus);
@@ -222,10 +255,13 @@ public final class NotifyHistoryStore {
         // 去重比对使用未脱敏的原始文本，避免隐私模式下不同正文被误判为同一条。
         String matchTitle = truncate(safeTrim(title), MAX_TITLE_CHARS);
         String matchContent = truncate(safeTrim(content), MAX_CONTENT_CHARS);
+        String skipNormTitle = STATUS_SKIPPED.equals(safeStatus)
+                ? normalizeProgressTitle(matchTitle)
+                : matchTitle;
         String matchSig = safeChannel + "\u0001" + safeDir + "\u0001" + safePkg + "\u0001"
                 + safePeerId + "\u0001" + safeStatus + "\u0001"
                 + (STATUS_SKIPPED.equals(safeStatus) ? "" : safeReason) + "\u0001"
-                + matchTitle + "\u0001"
+                + skipNormTitle + "\u0001"
                 + (STATUS_SKIPPED.equals(safeStatus) ? "" : matchContent);
 
         synchronized (lock) {
@@ -233,14 +269,14 @@ public final class NotifyHistoryStore {
             int checked = 0;
             JSONObject matchedPrev = null;
             boolean matchedByCoalesce = false;
-            long maxLookbackMs = Math.max(SKIP_DEDUP_WINDOW_MS, coalesceWindowMs);
+            long maxLookbackMs = Math.max(SKIP_DEDUP_WINDOW_MS, effectiveCoalesceWindowMs);
             for (JSONObject prev : entries) {
                 if (checked++ >= DEDUP_SCAN_LIMIT) break;
                 long prevTs = Math.max(prev.optLong("timestampMs", 0L), prev.optLong("lastTimestampMs", 0L));
                 long age = now - prevTs;
                 if (age > maxLookbackMs) break;
                 boolean prevSkipped = STATUS_SKIPPED.equals(prev.optString("status", ""));
-                if (!safeCoalesceKey.isEmpty() && coalesceWindowMs > 0L && age <= coalesceWindowMs) {
+                if (!safeCoalesceKey.isEmpty() && effectiveCoalesceWindowMs > 0L && age <= effectiveCoalesceWindowMs) {
                     String prevCk = coalesceKeys.get(prev);
                     if (safeCoalesceKey.equals(prevCk)
                             && safeChannel.equals(prev.optString("channel", ""))
@@ -576,6 +612,47 @@ public final class NotifyHistoryStore {
             }
         }
         return sb.toString();
+    }
+
+    public static boolean isProgressUpdateText(String title, String content) {
+        String t = safeTrim(title);
+        String c = safeTrim(content);
+        if (t.isEmpty() && c.isEmpty()) return false;
+        String combined = t + " " + c;
+        if (PROGRESS_SPEED_OR_RATIO_PATTERN.matcher(combined).find()) {
+            return true;
+        }
+        return PROGRESS_ACTION_PATTERN.matcher(combined).find()
+                && PROGRESS_PERCENT_OR_FRACTION_PATTERN.matcher(combined).find();
+    }
+
+    public static String normalizeProgressTitle(String title) {
+        String s = safeTrim(title);
+        if (s.isEmpty()) return "";
+        s = PROGRESS_CLEAN_PARENS_PATTERN.matcher(s).replaceAll(" ");
+        s = PROGRESS_NUMBERS_STRIP_PATTERN.matcher(s).replaceAll(" ");
+        s = s.replaceAll("\\s+", " ").trim();
+        while (!s.isEmpty()) {
+            char last = s.charAt(s.length() - 1);
+            if (last == '-' || last == ':' || last == '：' || last == '·') {
+                s = s.substring(0, s.length() - 1).trim();
+            } else {
+                break;
+            }
+        }
+        return s;
+    }
+
+    public static String resolveProgressCoalesceKey(
+            String scopePrefix,
+            String pkg,
+            String title,
+            String content
+    ) {
+        if (!isProgressUpdateText(title, content)) return "";
+        String normTitle = normalizeProgressTitle(title);
+        String base = safeTrim(scopePrefix) + ":" + safeTrim(pkg);
+        return normTitle.isEmpty() ? base : (base + ":" + normTitle);
     }
 
     private static String safeTrim(String s) {
