@@ -35,6 +35,7 @@
 ### 4. Miuix 现代化界面与平板自适应
 - 基于 Miuix (`0.9.5-rc05`) 构建，支持浅色 / 深色 / 跟随系统、AMOLED 纯黑深色背景、可选 Monet 动态取色、HyperOS 4 实时毛玻璃与渐进模糊、平滑圆角及界面缩放。
 - 适配手机底部悬浮导航与平板/折叠屏宽屏侧边栏（支持折叠状态记忆）+ 单列自适应宽度布局；LibXposed 版支持按功能自动检测并向 LSPosed 发起作用域申请。
+- **配置一键备份与恢复**：在「模块」页支持将跨设备通知、超级小爱转发规则与设备互联开关等配置导出为 JSON 备份或从 JSON 恢复，换机或重装后可快速迁移。
 
 ---
 
@@ -65,3 +66,4 @@
 
 - **Android Studio**：打开 `MiMirrorFix` 目录并等待 Gradle 同步完成，执行 `:module-libxposed:assembleRelease` 或 `:module-traditional:assembleRelease`。
 - **命令行**：在 `MiMirrorFix` 根目录运行 `gradle assembleRelease`（产物位于各子模块 `build/outputs/apk/release/`，也可直接前往 GitHub Actions / Releases 获取签名构建产物）。
+- **单元测试**：运行 `gradle :shared-core:testDebugUnitTest`（纯 JVM 执行，无需连接设备即可验证超级岛编解码、历史存储、配置备份与混淆类名解析逻辑）。
