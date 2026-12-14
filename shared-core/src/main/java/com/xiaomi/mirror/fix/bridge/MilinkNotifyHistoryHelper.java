@@ -131,6 +131,9 @@ final class MilinkNotifyHistoryHelper {
             }
 
             Context bestCtx = context != null ? context : MilinkNotificationHelper.getAppContext();
+            if (!pkg.isEmpty()) {
+                NotifyHistoryIconCache.cacheFromMilinkNotificationMessage(bestCtx, pkg, notifMsg);
+            }
             ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : MilinkNotificationHelper.getHostClassLoader();
             String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
             boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
@@ -474,6 +477,9 @@ final class MilinkNotifyHistoryHelper {
             }
 
             Context bestCtx = context != null ? context : MilinkNotificationHelper.getAppContext();
+            if (!pkg.isEmpty()) {
+                NotifyHistoryIconCache.cacheFromMilinkNotificationMessage(bestCtx, pkg, notifMsg);
+            }
             boolean isLiveFocus = (showType == 1 || showType == 2) && !focusParam.isEmpty() && verifyCode.isEmpty();
             String debugInfo = "showType=" + showType
                     + "; forcedNearby=" + (forcedNearby ? 1 : 0)

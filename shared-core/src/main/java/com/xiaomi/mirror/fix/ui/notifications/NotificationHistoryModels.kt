@@ -196,6 +196,9 @@ internal fun channelLabelOf(entry: NotifyHistoryEntry): String =
 internal fun directionLabelOf(entry: NotifyHistoryEntry): String =
     if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "发出" else "收到"
 
+internal fun isWithdrawnEntry(entry: NotifyHistoryEntry): Boolean =
+    entry.reason.contains("自动撤回") || entry.debugInfo.contains("withdrawn=1")
+
 internal fun statusLabelOf(status: String): String = when (status) {
     NotifyHistoryStore.STATUS_SENT -> "已发出"
     NotifyHistoryStore.STATUS_RECEIVED -> "已收到"
@@ -205,10 +208,58 @@ internal fun statusLabelOf(status: String): String = when (status) {
     else -> status.ifBlank { "记录" }
 }
 
+internal fun statusLabelOf(entry: NotifyHistoryEntry): String =
+    if (isWithdrawnEntry(entry)) "已撤回" else statusLabelOf(entry.status)
+
 internal fun statusToneOf(status: String): BadgeTone = when (status) {
-    NotifyHistoryStore.STATUS_SENT, NotifyHistoryStore.STATUS_RECEIVED -> BadgeTone.SUCCESS
-    NotifyHistoryStore.STATUS_BLOCKED, NotifyHistoryStore.STATUS_FAILED -> BadgeTone.WARNING
+    NotifyHistoryStore.STATUS_SENT -> BadgeTone.PRIMARY
+    NotifyHistoryStore.STATUS_RECEIVED -> BadgeTone.SUCCESS
+    NotifyHistoryStore.STATUS_BLOCKED -> BadgeTone.WARNING
+    NotifyHistoryStore.STATUS_FAILED -> BadgeTone.ERROR
     else -> BadgeTone.NEUTRAL
+}
+
+internal fun statusToneOf(entry: NotifyHistoryEntry): BadgeTone =
+    if (isWithdrawnEntry(entry)) BadgeTone.NEUTRAL else statusToneOf(entry.status)
+
+private val REDUNDANT_CARD_REASONS = setOf(
+    "已通过云端发出",
+    "已通过云端发出 · 含焦点样式",
+    "已通过云端发出 · 验证码",
+    "已通过附近直连发出",
+    "已通过附近直连发出 · 含焦点样式",
+    "已通过附近直连发出 · 验证码",
+    "已发出 · 普通通知",
+    "已发出 · 超级岛样式",
+    "已发出 · 兼容超级岛",
+    "已发出 · 验证码",
+    "已收到 · 普通通知",
+    "已收到 · 超级岛样式",
+    "已收到 · 兼容超级岛",
+    "已收到 · 验证码",
+    "已收到 · 弹窗展示",
+    "已收到 · 弹窗展示 · 含焦点样式",
+    "已收到 · 弹窗展示 · 验证码",
+    "已收到 · 支持小窗打开镜像",
+    "已收到 · 支持小窗打开镜像 · 含焦点样式",
+    "已收到 · 支持小窗打开镜像 · 验证码"
+)
+
+/**
+ * 卡片底部的补充说明：成功记录若仅重复状态、连接方式与类型标签，则在卡片上省略，
+ * 点进详情面板仍可查看完整原文；异常状态、重定向降级与自动撤回提示则保留展示。
+ */
+internal fun cardReasonSummary(entry: NotifyHistoryEntry): String {
+    val clean = entry.reason.trim()
+    if (clean.isEmpty()) return ""
+    if (entry.status != NotifyHistoryStore.STATUS_SENT &&
+        entry.status != NotifyHistoryStore.STATUS_RECEIVED
+    ) {
+        return clean
+    }
+    if (isWithdrawnEntry(entry)) return clean
+    if (clean in REDUNDANT_CARD_REASONS) return ""
+    return clean
 }
 
 internal fun transportLabelOf(transport: String): String = when (transport) {

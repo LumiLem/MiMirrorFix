@@ -486,6 +486,13 @@ final class FocusIslandCodec {
         }
     }
 
+    static String encodeIconOrBitmapBase64(Context hostCtx, String pkg, Object iconOrBitmap) {
+        if (iconOrBitmap == null) return null;
+        Context pkgCtx = resolvePackageContext(hostCtx, pkg);
+        Bitmap bmp = toScaledBitmap(pkgCtx, hostCtx, iconOrBitmap, MAX_ICON_PX);
+        return bmp != null ? encodeBitmapBase64(bmp, WEBP_ENCODE_QUALITY) : null;
+    }
+
     static void populateFallbackPicKeys(String paramJson, Icon fallbackIcon, Bundle outBundle) {
         if (paramJson == null || fallbackIcon == null || outBundle == null) return;
         int idx = 0;

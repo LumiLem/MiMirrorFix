@@ -107,13 +107,13 @@ internal fun HistoryDetailSheet(
                         tone = if (kindLabel == "超级岛") BadgeTone.PRIMARY else BadgeTone.SUCCESS
                     )
                 }
-                StatusBadge(text = statusLabelOf(display.status), tone = statusToneOf(display.status))
+                StatusBadge(text = statusLabelOf(display), tone = statusToneOf(display))
                 val transport = transportLabelOf(display.transport)
                 if (transport.isNotEmpty()) {
                     StatusBadge(text = transport, tone = BadgeTone.NEUTRAL)
                 }
                 if (display.repeatCount > 1) {
-                    StatusBadge(text = "×${display.repeatCount}", tone = BadgeTone.NEUTRAL)
+                    StatusBadge(text = "更新 ${display.repeatCount} 次", tone = BadgeTone.NEUTRAL)
                 }
             }
 

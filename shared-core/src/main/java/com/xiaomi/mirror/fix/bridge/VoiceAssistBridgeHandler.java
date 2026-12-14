@@ -891,6 +891,9 @@ public final class VoiceAssistBridgeHandler {
         if (appName.isEmpty() && !pkg.isEmpty()) {
             appName = resolveLocalPackageLabel(pkg);
         }
+        if (!pkg.isEmpty()) {
+            NotifyHistoryIconCache.cacheFromVoiceAssistNotification(resolveBestContext(), pkg, notification);
+        }
 
         String verifyCodeExtra = extras.getString("verify_code", "");
         String modeLabel;
@@ -1334,6 +1337,10 @@ public final class VoiceAssistBridgeHandler {
                     Boolean debugLog = payload.has("debugLog") ? payload.optBoolean("debugLog") : null;
                     return BridgeProtocol.okBundle(sHistoryStore.setConfig(context, enabled, hideContent, debugLog).toString());
                 }
+                case "get_history_icons":
+                    return BridgeProtocol.okBundle(
+                            NotifyHistoryIconCache.exportIconsForPackages(context, payload.optJSONArray("packages")).toString()
+                    );
                 default:
                     return BridgeProtocol.errorBundle("unknown voiceassist action: " + action);
             }

@@ -31,6 +31,7 @@ enum class BadgeTone {
     SUCCESS,
     PRIMARY,
     WARNING,
+    ERROR,
     NEUTRAL
 }
 
@@ -105,6 +106,8 @@ internal object AppStatusColors {
     private val BannerDangerContainerLight = Color(0xFFFFE5E3)
     private val BannerDangerContainerDark = Color(0xFF3E1C1A)
     private val BannerDangerAccent = Color(0xFFFF5A52)
+    private val ErrorContentLight = Color(0xFFD32F2F)
+    private val ErrorContentDark = Color(0xFFFF8A80)
 
     @Composable
     fun bannerContainer(isActivated: Boolean, isDark: Boolean): Color = when {
@@ -116,6 +119,15 @@ internal object AppStatusColors {
 
     fun bannerAccent(isActivated: Boolean): Color =
         if (isActivated) SuccessAccent else BannerDangerAccent
+
+    @Composable
+    fun statusTextColor(tone: BadgeTone, isDark: Boolean): Color = when (tone) {
+        BadgeTone.PRIMARY -> MiuixTheme.colorScheme.primary
+        BadgeTone.SUCCESS -> if (isDark) SuccessContentDark else SuccessContentLight
+        BadgeTone.WARNING -> if (isDark) WarningContentDark else WarningContentLight
+        BadgeTone.ERROR -> MiuixTheme.colorScheme.error
+        BadgeTone.NEUTRAL -> MiuixTheme.colorScheme.onSurfaceVariantSummary
+    }
 
     @Composable
     fun badgeColors(
@@ -139,6 +151,11 @@ internal object AppStatusColors {
             WarningContainerLight to WarningContentLight
         } else {
             WarningContainerDark to WarningContentDark
+        }
+        BadgeTone.ERROR -> if (!isDark) {
+            BannerDangerContainerLight to ErrorContentLight
+        } else {
+            BannerDangerContainerDark to ErrorContentDark
         }
         BadgeTone.NEUTRAL -> {
             MiuixTheme.colorScheme.secondaryContainer to MiuixTheme.colorScheme.onSurfaceVariantSummary

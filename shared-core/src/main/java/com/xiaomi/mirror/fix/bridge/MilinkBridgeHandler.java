@@ -144,6 +144,10 @@ public final class MilinkBridgeHandler {
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleDeleteHistoryEntry(context, payload).toString());
                 case "set_native_history_config":
                     return BridgeProtocol.okBundle(MilinkNotificationHelper.handleSetHistoryConfig(context, payload).toString());
+                case "get_native_history_icons":
+                    return BridgeProtocol.okBundle(
+                            NotifyHistoryIconCache.exportIconsForPackages(context, payload.optJSONArray("packages")).toString()
+                    );
                 case "get_feature_notify_pending_intent":
                     return MilinkNotificationHelper.handleGetFeatureNotificationPendingIntent(context, cl, payload);
                 default:
@@ -165,7 +169,8 @@ public final class MilinkBridgeHandler {
                 || "get_native_history".equals(action)
                 || "clear_native_history".equals(action)
                 || "delete_native_history_entry".equals(action)
-                || "set_native_history_config".equals(action);
+                || "set_native_history_config".equals(action)
+                || "get_native_history_icons".equals(action);
     }
 
     private static Bundle forwardToCrossDeviceServiceIfNeeded(

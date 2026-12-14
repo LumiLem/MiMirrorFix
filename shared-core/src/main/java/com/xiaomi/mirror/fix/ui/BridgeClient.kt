@@ -1009,6 +1009,44 @@ class BridgeClient(private val context: Context) {
             }
         }
 
+    suspend fun fetchHistoryIcons(packages: List<String>): Map<String, String> = withContext(Dispatchers.IO) {
+        val clean = packages.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (clean.isEmpty()) return@withContext emptyMap()
+        val result = linkedMapOf<String, String>()
+        val payload = JSONObject().put("packages", JSONArray(clean))
+        val vaRes = callVoiceAssist("get_history_icons", payload)
+        if (vaRes.ok) {
+            val iconsObj = vaRes.data.optJSONObject("icons")
+            if (iconsObj != null) {
+                val keys = iconsObj.keys()
+                while (keys.hasNext()) {
+                    val pkg = keys.next()
+                    val b64 = iconsObj.optString(pkg, "")
+                    if (b64.isNotEmpty()) result[pkg] = b64
+                }
+            }
+        }
+        val remaining = clean.filter { !result.containsKey(it) }
+        if (remaining.isNotEmpty()) {
+            val milinkRes = callMilinkNotif(
+                "get_native_history_icons",
+                JSONObject().put("packages", JSONArray(remaining))
+            )
+            if (milinkRes.ok) {
+                val iconsObj = milinkRes.data.optJSONObject("icons")
+                if (iconsObj != null) {
+                    val keys = iconsObj.keys()
+                    while (keys.hasNext()) {
+                        val pkg = keys.next()
+                        val b64 = iconsObj.optString(pkg, "")
+                        if (b64.isNotEmpty() && !result.containsKey(pkg)) result[pkg] = b64
+                    }
+                }
+            }
+        }
+        result
+    }
+
     private fun parseHistoryArray(arr: JSONArray?, defaultChannel: String): List<NotifyHistoryEntry> {
         if (arr == null || arr.length() == 0) return emptyList()
         val list = ArrayList<NotifyHistoryEntry>(arr.length())

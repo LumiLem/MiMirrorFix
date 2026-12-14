@@ -2,6 +2,7 @@ package com.xiaomi.mirror.fix.ui.notifications
 
 import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
 import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
+import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -210,5 +211,32 @@ class NotificationHistoryModelsTest {
         val detail = buildHistoryDetailText(entry)
         assertTrue(detail.contains("重复: 3 次"))
         assertTrue(detail.contains("技术详情: channel=va; retry=1"))
+    }
+
+    @Test
+    fun statusTones_withdrawnAndCardReasonSummary_behaveConsistently() {
+        val sent = sampleEntry(status = NotifyHistoryStore.STATUS_SENT, reason = "已通过云端发出")
+        val received = sampleEntry(status = NotifyHistoryStore.STATUS_RECEIVED, reason = "已收到 · 超级岛样式")
+        val withdrawn = sampleEntry(
+            status = NotifyHistoryStore.STATUS_RECEIVED,
+            reason = "已收到 · 超级岛样式 · 已随手机端关闭自动撤回"
+        )
+        val redirect = sampleEntry(status = NotifyHistoryStore.STATUS_SENT, reason = "已自动改用附近直连发出")
+        val blocked = sampleEntry(status = NotifyHistoryStore.STATUS_BLOCKED, reason = "已拦截：该应用在拒收名单中")
+        val failed = sampleEntry(status = NotifyHistoryStore.STATUS_FAILED, reason = "发送异常: timeout")
+
+        assertEquals(BadgeTone.PRIMARY, statusToneOf(sent))
+        assertEquals(BadgeTone.SUCCESS, statusToneOf(received))
+        assertEquals(BadgeTone.NEUTRAL, statusToneOf(withdrawn))
+        assertEquals("已撤回", statusLabelOf(withdrawn))
+        assertEquals(BadgeTone.WARNING, statusToneOf(blocked))
+        assertEquals(BadgeTone.ERROR, statusToneOf(failed))
+
+        assertEquals("", cardReasonSummary(sent))
+        assertEquals("", cardReasonSummary(received))
+        assertEquals("已收到 · 超级岛样式 · 已随手机端关闭自动撤回", cardReasonSummary(withdrawn))
+        assertEquals("已自动改用附近直连发出", cardReasonSummary(redirect))
+        assertEquals("已拦截：该应用在拒收名单中", cardReasonSummary(blocked))
+        assertEquals("发送异常: timeout", cardReasonSummary(failed))
     }
 }

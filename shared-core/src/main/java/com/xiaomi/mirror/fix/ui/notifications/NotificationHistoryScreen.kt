@@ -5,7 +5,9 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.util.Base64
 import android.util.LruCache
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -30,6 +32,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -40,6 +43,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -52,14 +56,17 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.xiaomi.mirror.fix.bridge.NotifyHistoryStore
+import com.xiaomi.mirror.fix.ui.BridgeClient
 import com.xiaomi.mirror.fix.ui.HistoryRetentionPolicy
 import com.xiaomi.mirror.fix.ui.NotifyHistoryEntry
 import com.xiaomi.mirror.fix.ui.NotifyHistorySnapshot
+import com.xiaomi.mirror.fix.ui.components.AppStatusColors
 import com.xiaomi.mirror.fix.ui.components.AppSymbols
 import com.xiaomi.mirror.fix.ui.components.BadgeTone
 import com.xiaomi.mirror.fix.ui.components.StatusBadge
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveSubpageScaffold
 import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
+import com.xiaomi.mirror.fix.ui.theme.LocalAppDarkMode
 import com.xiaomi.mirror.fix.ui.theme.LocalPageContentBackdrop
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.Icon
@@ -80,6 +87,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
+import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Collections
 import java.util.Date
@@ -137,7 +145,52 @@ fun NotificationHistoryScreen(
     var clearRequest by remember { mutableStateOf<HistoryClearRequest?>(null) }
     var pendingSavePayload by remember { mutableStateOf<String?>(null) }
     var pullRefreshing by remember { mutableStateOf(false) }
+    var remoteIconRevision by remember { mutableIntStateOf(0) }
     val currentLoading by rememberUpdatedState(snapshot.loading)
+
+    LaunchedEffect(snapshot.entries) {
+        val candidatePkgs = snapshot.entries
+            .asSequence()
+            .map { it.packageName.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+            .toList()
+        if (candidatePkgs.isEmpty()) return@LaunchedEffect
+        val updated = withContext(Dispatchers.IO) {
+            var anyLoaded = false
+            val needRemote = mutableListOf<String>()
+            for (pkg in candidatePkgs) {
+                if (sHistoryIconCache.get(pkg) != null) continue
+                val diskBmp = readHistoryDiskIcon(context, pkg)
+                if (diskBmp != null) {
+                    sHistoryIconCache.put(pkg, diskBmp)
+                    anyLoaded = true
+                    continue
+                }
+                if (sRemoteIconFetchedPkgs.contains(pkg)) continue
+                val installed = runCatching { context.packageManager.getApplicationInfo(pkg, 0) }.isSuccess
+                if (!installed) {
+                    needRemote += pkg
+                }
+            }
+            if (needRemote.isNotEmpty()) {
+                sRemoteIconFetchedPkgs.addAll(needRemote)
+                val fetched = runCatching {
+                    BridgeClient(context).fetchHistoryIcons(needRemote.take(40))
+                }.getOrDefault(emptyMap())
+                for ((pkg, b64) in fetched) {
+                    val bmp = decodeBase64ImageBitmap(b64) ?: continue
+                    sHistoryIconCache.put(pkg, bmp)
+                    writeHistoryDiskIcon(context, pkg, b64)
+                    anyLoaded = true
+                }
+            }
+            anyLoaded
+        }
+        if (updated) {
+            remoteIconRevision++
+        }
+    }
 
     LaunchedEffect(pullRefreshing) {
         if (!pullRefreshing) return@LaunchedEffect
@@ -450,7 +503,13 @@ fun NotificationHistoryScreen(
                 hasActiveFilter = filter.hasDialogFilter,
                 onClearFilter = { filter = filter.clearDialogFilters() },
                 results = {
-                    historyEntryItems(groupedSearchEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+                    historyEntryItems(
+                        groupedEntries = groupedSearchEntries,
+                        hideContent = snapshot.hideContent,
+                        appLabels = appLabels,
+                        iconRevision = remoteIconRevision,
+                        onClick = { inspectedEntry = it }
+                    )
                     if (filteredEntries.size > SEARCH_RENDER_LIMIT) {
                         item(key = "history_search_truncated_hint") {
                             Text(
@@ -544,7 +603,13 @@ fun NotificationHistoryScreen(
                 )
             }
         } else {
-            historyEntryItems(groupedEntries, snapshot.hideContent, appLabels) { inspectedEntry = it }
+            historyEntryItems(
+                groupedEntries = groupedEntries,
+                hideContent = snapshot.hideContent,
+                appLabels = appLabels,
+                iconRevision = remoteIconRevision,
+                onClick = { inspectedEntry = it }
+            )
             if (filteredEntries.size > visibleLimit) {
                 val remaining = filteredEntries.size - visibleLimit
                 item(key = "history_load_more") {
@@ -580,6 +645,7 @@ private fun LazyListScope.historyEntryItems(
     groupedEntries: List<Pair<String, List<NotifyHistoryEntry>>>,
     hideContent: Boolean,
     appLabels: Map<String, String>,
+    iconRevision: Int,
     onClick: (NotifyHistoryEntry) -> Unit
 ) {
     groupedEntries.forEach { (dayLabel, dayEntries) ->
@@ -594,6 +660,7 @@ private fun LazyListScope.historyEntryItems(
                 entry = entry.maskedForDisplay(hideContent),
                 hideContent = hideContent,
                 appLabels = appLabels,
+                iconRevision = iconRevision,
                 onClick = { onClick(entry) }
             )
         }
@@ -737,19 +804,16 @@ private fun HistoryEntryCard(
     entry: NotifyHistoryEntry,
     hideContent: Boolean,
     appLabels: Map<String, String>,
+    iconRevision: Int,
     onClick: () -> Unit
 ) {
     val appDisplay = entry.displayAppName(appLabels)
     val timeSource = effectiveTimeMs(entry)
     val timeText = remember(timeSource) { historyTimestamp(timeSource) }
     val isOutgoing = entry.direction == NotifyHistoryStore.DIR_OUTGOING
-    val statusColor = if (entry.status == NotifyHistoryStore.STATUS_FAILED) {
-        MiuixTheme.colorScheme.error
-    } else if (statusToneOf(entry.status) == BadgeTone.SUCCESS) {
-        MiuixTheme.colorScheme.primary
-    } else {
-        MiuixTheme.colorScheme.onSurfaceVariantSummary
-    }
+    val statusTone = statusToneOf(entry)
+    val statusColor = AppStatusColors.statusTextColor(statusTone, LocalAppDarkMode.current)
+    val cardReason = cardReasonSummary(entry)
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
 
     Card(
@@ -768,6 +832,7 @@ private fun HistoryEntryCard(
             HistoryAppAvatar(
                 packageName = entry.packageName,
                 appDisplay = appDisplay,
+                iconRevision = iconRevision,
                 modifier = Modifier.align(Alignment.Top)
             )
             Column(
@@ -789,7 +854,7 @@ private fun HistoryEntryCard(
                     )
                     Spacer(modifier = Modifier.size(8.dp))
                     Text(
-                        text = statusLabelOf(entry.status) + (if (isOutgoing) " ↑" else " ↓"),
+                        text = statusLabelOf(entry) + (if (isOutgoing) " ↑" else " ↓"),
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = statusColor,
@@ -814,7 +879,7 @@ private fun HistoryEntryCard(
                         StatusBadge(text = transport, tone = BadgeTone.NEUTRAL)
                     }
                     if (entry.repeatCount > 1) {
-                        StatusBadge(text = "×${entry.repeatCount}", tone = BadgeTone.NEUTRAL)
+                        StatusBadge(text = "更新 ${entry.repeatCount} 次", tone = BadgeTone.NEUTRAL)
                     }
                 }
 
@@ -862,9 +927,9 @@ private fun HistoryEntryCard(
                     }
                 }
 
-                if (entry.reason.isNotBlank()) {
+                if (cardReason.isNotEmpty()) {
                     Text(
-                        text = entry.reason,
+                        text = cardReason,
                         fontSize = 12.sp,
                         color = if (entry.status == NotifyHistoryStore.STATUS_FAILED) {
                             MiuixTheme.colorScheme.error
@@ -1015,26 +1080,81 @@ private fun HistoryQuickChip(
     }
 }
 
-private val sHistoryIconCache = LruCache<String, ImageBitmap>(64)
+private val sHistoryIconCache = LruCache<String, ImageBitmap>(128)
 private val sHistoryMissingIcons = Collections.synchronizedSet(HashSet<String>())
+private val sRemoteIconFetchedPkgs = Collections.synchronizedSet(HashSet<String>())
+
+private data class AvatarPalette(
+    val lightBg: Color,
+    val lightFg: Color,
+    val darkBg: Color,
+    val darkFg: Color
+)
+
+private val HISTORY_AVATAR_PALETTES = listOf(
+    AvatarPalette(Color(0xFFE5F0FF), Color(0xFF1D6FE3), Color(0xFF1A2D4A), Color(0xFF7CB2FF)),
+    AvatarPalette(Color(0xFFE2F6EA), Color(0xFF1B8A49), Color(0xFF173624), Color(0xFF6FE39A)),
+    AvatarPalette(Color(0xFFFFEFE0), Color(0xFFC8640A), Color(0xFF3E2614), Color(0xFFFFB26B)),
+    AvatarPalette(Color(0xFFF3E8FF), Color(0xFF7E3AF2), Color(0xFF2D1E47), Color(0xFFC49BFF)),
+    AvatarPalette(Color(0xFFE0F7FA), Color(0xFF0B8793), Color(0xFF14353A), Color(0xFF67D7E3)),
+    AvatarPalette(Color(0xFFFCE8EE), Color(0xFFC62F62), Color(0xFF3E1C29), Color(0xFFFF88B0)),
+    AvatarPalette(Color(0xFFFFF5D6), Color(0xFFA66F00), Color(0xFF3B2E12), Color(0xFFFFD166)),
+    AvatarPalette(Color(0xFFE8EAF6), Color(0xFF3F51B5), Color(0xFF1F2442), Color(0xFF9FA8DA))
+)
+
+private fun historyDiskIconFile(context: Context, packageName: String): File? {
+    if (packageName.isBlank()) return null
+    val digest = MessageDigest.getInstance("SHA-256")
+        .digest(packageName.trim().toByteArray(Charsets.UTF_8))
+    val hex = digest.take(12).joinToString("") { "%02x".format(Locale.US, it) }
+    val dir = File(context.cacheDir, "mmf_history_icons")
+    return File(dir, "$hex.b64")
+}
+
+private fun decodeBase64ImageBitmap(b64: String): ImageBitmap? = runCatching {
+    val bytes = Base64.decode(b64, Base64.DEFAULT)
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+}.getOrNull()
+
+private fun readHistoryDiskIcon(context: Context, packageName: String): ImageBitmap? = runCatching {
+    val f = historyDiskIconFile(context, packageName) ?: return@runCatching null
+    if (!f.exists() || f.length() <= 0L) return@runCatching null
+    decodeBase64ImageBitmap(f.readText().trim())
+}.getOrNull()
+
+private fun writeHistoryDiskIcon(context: Context, packageName: String, b64: String) {
+    runCatching {
+        val f = historyDiskIconFile(context, packageName) ?: return
+        f.parentFile?.mkdirs()
+        f.writeText(b64)
+    }
+}
 
 @Composable
 private fun HistoryAppAvatar(
     packageName: String,
     appDisplay: String,
+    iconRevision: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val isDark = LocalAppDarkMode.current
     val sizePx = with(LocalDensity.current) { 36.dp.roundToPx().coerceAtLeast(48) }
-    val initialIcon = remember(packageName) {
+    val initialIcon = remember(packageName, iconRevision) {
         if (packageName.isNotBlank()) sHistoryIconCache.get(packageName) else null
     }
-    val icon by produceState(initialValue = initialIcon, key1 = packageName) {
-        if (packageName.isBlank() || value != null || sHistoryMissingIcons.contains(packageName)) {
+    val icon by produceState(initialValue = initialIcon, key1 = packageName, key2 = iconRevision) {
+        if (packageName.isBlank()) return@produceState
+        val memHit = sHistoryIconCache.get(packageName)
+        if (memHit != null) {
+            value = memHit
+            return@produceState
+        }
+        if (sHistoryMissingIcons.contains(packageName)) {
             return@produceState
         }
         val loaded = withContext(Dispatchers.IO) {
-            runCatching {
+            readHistoryDiskIcon(context, packageName) ?: runCatching {
                 val drawable = context.packageManager.getApplicationIcon(packageName)
                 val bmp = Bitmap.createBitmap(sizePx, sizePx, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(bmp)
@@ -1061,20 +1181,34 @@ private fun HistoryAppAvatar(
                 .clip(RoundedCornerShape(10.dp))
         )
     } else {
-        val glyph = appDisplay.trim().firstOrNull()?.uppercaseChar()?.toString() ?: "通"
+        val seed = (packageName.ifBlank { appDisplay }.hashCode() and 0x7fffffff)
+        val palette = HISTORY_AVATAR_PALETTES[seed % HISTORY_AVATAR_PALETTES.size]
+        val bg = if (isDark) palette.darkBg else palette.lightBg
+        val fg = if (isDark) palette.darkFg else palette.lightFg
+        val trimmed = appDisplay.trim()
+        val hasReadableName = trimmed.isNotEmpty() && trimmed != packageName && trimmed != "系统通知"
         Box(
             modifier = modifier
                 .size(36.dp)
                 .clip(RoundedCornerShape(10.dp))
-                .background(MiuixTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                .background(bg),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = glyph,
-                fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MiuixTheme.colorScheme.primary
-            )
+            if (hasReadableName) {
+                Text(
+                    text = trimmed.first().uppercaseChar().toString(),
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = fg
+                )
+            } else {
+                Icon(
+                    imageVector = AppSymbols.Notifications,
+                    contentDescription = null,
+                    tint = fg,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }
