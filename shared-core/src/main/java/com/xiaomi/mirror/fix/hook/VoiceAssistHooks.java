@@ -167,6 +167,10 @@ public final class VoiceAssistHooks {
                         StatusBarNotification sbn = sbnObj instanceof StatusBarNotification
                                 ? (StatusBarNotification) sbnObj
                                 : null;
+                        if (sbn != null && VoiceAssistBridgeHandler.shouldThrottleOutgoingProgress(sbn)) {
+                            param.setResult(null);
+                            return;
+                        }
                         VoiceAssistBridgeHandler.beginOutgoingPost(sbn);
                         if (sbn != null) {
                             Object self = param.getThisObject();

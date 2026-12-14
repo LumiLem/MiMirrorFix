@@ -1101,6 +1101,10 @@ public final class VoiceAssistBridgeHandler {
         return VoiceAssistReflectionUtil.findOnNotificationRemovedMethod(listenerCls);
     }
 
+    public static boolean shouldThrottleOutgoingProgress(StatusBarNotification sbn) {
+        return ProgressNotifyThrottle.shouldThrottleVoiceAssist(sbn);
+    }
+
     public static void beginOutgoingPost(StatusBarNotification sbn) {
         boolean isFocus = false;
         if (sbn != null) {

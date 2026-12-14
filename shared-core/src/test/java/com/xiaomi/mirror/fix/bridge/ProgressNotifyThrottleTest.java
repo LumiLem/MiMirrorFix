@@ -1,0 +1,109 @@
+package com.xiaomi.mirror.fix.bridge;
+
+import org.junit.Test;
+
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class ProgressNotifyThrottleTest {
+
+    @Test
+    public void shouldThrottle_allowsFirstAndTerminal_throttlesIntermediateUpdates() {
+        ProgressNotifyThrottle throttle = new ProgressNotifyThrottle(25_000L);
+        long t0 = 1_000_000L;
+
+        // 首条 1% 立即放行
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 1.0%)",
+                "0.0MB/1.85GB (0.0MB/s)",
+                false, false, false, t0
+        ));
+
+        // 1~24 秒内的中间进度被节流
+        assertTrue(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 40.52%)",
+                "766.4MB/1.85GB (39.27MB/s)",
+                false, false, false, t0 + 10_000L
+        ));
+        assertTrue(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 80.06%)",
+                "1.48GB/1.85GB (39.04MB/s)",
+                false, false, false, t0 + 24_000L
+        ));
+
+        // 超过 25 秒窗口后放行一次
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 85.10%)",
+                "1.57GB/1.85GB (38.0MB/s)",
+                false, false, false, t0 + 25_000L
+        ));
+
+        // 100% 完成立即放行（即使在窗口内），并重置状态
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 100%)",
+                "1.85GB/1.85GB",
+                false, false, false, t0 + 26_000L
+        ));
+
+        // 新一轮下载的首条立即放行
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "异人之下 (已下载 1.0%)",
+                "0.0MB/1.85GB (0.0MB/s)",
+                false, false, false, t0 + 27_000L
+        ));
+    }
+
+    @Test
+    public void shouldThrottle_neverThrottlesFocusVerifyCodeOrNormalChat() {
+        ProgressNotifyThrottle throttle = new ProgressNotifyThrottle(25_000L);
+        long t0 = 2_000_000L;
+
+        // 超级岛实时进度不节流
+        assertFalse(throttle.shouldThrottle(
+                "com.sankuai.meituan",
+                "骑手配送中 40%",
+                "距您 500 米",
+                true, false, true, t0
+        ));
+        assertFalse(throttle.shouldThrottle(
+                "com.sankuai.meituan",
+                "骑手配送中 50%",
+                "距您 300 米",
+                true, false, true, t0 + 1_000L
+        ));
+
+        // 验证码不节流
+        assertFalse(throttle.shouldThrottle(
+                "com.android.mms",
+                "验证码",
+                "您的验证码 123456",
+                false, true, false, t0
+        ));
+        assertFalse(throttle.shouldThrottle(
+                "com.android.mms",
+                "验证码",
+                "您的验证码 654321",
+                false, true, false, t0 + 500L
+        ));
+
+        // 普通群聊不节流
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "小橘羊毛日记1(2条新消息)",
+                "今天优惠50%不要错过",
+                false, false, false, t0
+        ));
+        assertFalse(throttle.shouldThrottle(
+                "com.tencent.mobileqq",
+                "小橘羊毛日记1(3条新消息)",
+                "快手扫码领美团38-18",
+                false, false, false, t0 + 500L
+        ));
+    }
+}

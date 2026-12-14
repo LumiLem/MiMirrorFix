@@ -264,8 +264,13 @@ public final class MilinkNotificationHelper {
     public static boolean shouldSkipUnknownOngoing(Context context, ClassLoader cl, StatusBarNotification sbn) {
         captureAppContext(context);
         if (sbn == null || sbn.getNotification() == null) return false;
-        if (!isNativeNotifyUnlockedForCurrentDevice()
-                || !FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
+        if (!isNativeNotifyUnlockedForCurrentDevice()) {
+            return false;
+        }
+        if (ProgressNotifyThrottle.shouldThrottleMilink(sbn)) {
+            return true;
+        }
+        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {
             return false;
         }
         try {
