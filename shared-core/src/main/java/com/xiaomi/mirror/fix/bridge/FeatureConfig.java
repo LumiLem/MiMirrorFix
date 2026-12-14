@@ -45,6 +45,7 @@ public final class FeatureConfig {
     // 跨设备通知方案状态 (UI 同步给宿主用于动态适配设备互联入口)
     public static final String KEY_SOLUTION_VOICEASSIST_ENABLED = "solution_voiceassist_enabled";
     public static final String KEY_SOLUTION_NATIVE_ENABLED = "solution_native_enabled";
+    public static final String KEY_THROTTLE_BURST_PROGRESS = "throttle_burst_progress";
 
     public static final String[] ALL_KEYS = new String[]{
             KEY_FIX_LOCK_PASSWORD,
@@ -63,7 +64,8 @@ public final class FeatureConfig {
             KEY_FORWARD_FOCUS_ISLAND,
             KEY_FOCUS_SYSTEMUI_ENHANCED,
             KEY_SOLUTION_VOICEASSIST_ENABLED,
-            KEY_SOLUTION_NATIVE_ENABLED
+            KEY_SOLUTION_NATIVE_ENABLED,
+            KEY_THROTTLE_BURST_PROGRESS
     };
 
     public static boolean isLowVersionCompatSdk() {
@@ -80,7 +82,8 @@ public final class FeatureConfig {
                 || KEY_NATIVE_NOTIFY_ALL_APPS.equals(key)
                 || KEY_BYPASS_VA_LOCKSCREEN_FOCUS.equals(key)
                 || KEY_FORWARD_FOCUS_ISLAND.equals(key)
-                || KEY_SOLUTION_VOICEASSIST_ENABLED.equals(key)) {
+                || KEY_SOLUTION_VOICEASSIST_ENABLED.equals(key)
+                || KEY_THROTTLE_BURST_PROGRESS.equals(key)) {
             return true;
         }
         if (KEY_FIX_FOREGROUND_COMPAT.equals(key)) {

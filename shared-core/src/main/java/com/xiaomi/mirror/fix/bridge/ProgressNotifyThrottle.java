@@ -9,42 +9,76 @@ import java.util.Map;
 import java.util.regex.Pattern;
 
 /**
- * 发送端下载 / 进度类通知时间窗口节流器：
- * - 首条进度立即放行，同一任务在时间窗口内（默认 25 秒）最多同步一次；
- * - 到达 100% / 完成 / 失败 / 暂停等终态时不受窗口限制，立即放行并重置状态；
- * - 超级岛（焦点通知）与验证码通知始终跳过节流。
+ * 发送端高频进度与同槽位突发刷屏通知节流器：
+ * 1. 明确进度特征（系统进度条 / 网速 / 百分比下载等）：首条放行，25 秒内同任务节流，到达 100%/完成/失败等终态立即放行；
+ * 2. 同槽位突发刷屏兜底：同一通知槽位（sbn.getKey）在 4 秒内连续更新 >= 3 次，自动进入 12 秒节流窗口；
+ * 3. 超级岛（焦点通知）与验证码始终豁免，不受节流影响。
  */
 public final class ProgressNotifyThrottle {
 
     public static final long DEFAULT_WINDOW_MS = 25_000L;
+    public static final long BURST_DETECT_WINDOW_MS = 4_000L;
+    public static final int BURST_TRIGGER_COUNT = 3;
+    public static final long BURST_THROTTLE_WINDOW_MS = 12_000L;
     private static final int MAX_ENTRIES = 64;
 
     private static final Pattern TERMINAL_PROGRESS_PATTERN = Pattern.compile(
             "(?i)(?:\\b100(?:\\.0+)?\\s*%|下载完成|已下载完成|安装完成|更新完成|上传完成|解压完成|下载失败|安装失败|更新失败|上传失败|已暂停|已取消|download\\s+complete|completed|failed)"
     );
 
-    private static final ProgressNotifyThrottle MILINK = new ProgressNotifyThrottle(DEFAULT_WINDOW_MS);
-    private static final ProgressNotifyThrottle VOICE_ASSIST = new ProgressNotifyThrottle(DEFAULT_WINDOW_MS);
+    private static final ProgressNotifyThrottle MILINK =
+            new ProgressNotifyThrottle(DEFAULT_WINDOW_MS, BURST_DETECT_WINDOW_MS, BURST_TRIGGER_COUNT, BURST_THROTTLE_WINDOW_MS);
+    private static final ProgressNotifyThrottle VOICE_ASSIST =
+            new ProgressNotifyThrottle(DEFAULT_WINDOW_MS, BURST_DETECT_WINDOW_MS, BURST_TRIGGER_COUNT, BURST_THROTTLE_WINDOW_MS);
 
-    private final long windowMs;
+    private static final class SlotState {
+        long lastSentAtMs = -1L;
+        long burstWindowStartMs = -1L;
+        int burstHits = 0;
+        long burstThrottledUntilMs = -1L;
+    }
+
+    private final long progressWindowMs;
+    private final long burstDetectWindowMs;
+    private final int burstTriggerCount;
+    private final long burstThrottleWindowMs;
     private final Object lock = new Object();
-    private final Map<String, Long> lastSentAtMs = new LinkedHashMap<String, Long>(32, 0.75f, true) {
+    private final Map<String, SlotState> slotStates = new LinkedHashMap<String, SlotState>(32, 0.75f, true) {
         @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Long> eldest) {
+        protected boolean removeEldestEntry(Map.Entry<String, SlotState> eldest) {
             return size() > MAX_ENTRIES;
         }
     };
 
-    ProgressNotifyThrottle(long windowMs) {
-        this.windowMs = Math.max(0L, windowMs);
+    ProgressNotifyThrottle(long progressWindowMs) {
+        this(progressWindowMs, BURST_DETECT_WINDOW_MS, BURST_TRIGGER_COUNT, BURST_THROTTLE_WINDOW_MS);
+    }
+
+    ProgressNotifyThrottle(
+            long progressWindowMs,
+            long burstDetectWindowMs,
+            int burstTriggerCount,
+            long burstThrottleWindowMs
+    ) {
+        this.progressWindowMs = Math.max(0L, progressWindowMs);
+        this.burstDetectWindowMs = Math.max(500L, burstDetectWindowMs);
+        this.burstTriggerCount = Math.max(2, burstTriggerCount);
+        this.burstThrottleWindowMs = Math.max(0L, burstThrottleWindowMs);
+    }
+
+    public static boolean isEnabled() {
+        return FeatureConfig.isEnabled(
+                FeatureConfig.KEY_THROTTLE_BURST_PROGRESS,
+                FeatureConfig.getDefaultValue(FeatureConfig.KEY_THROTTLE_BURST_PROGRESS)
+        );
     }
 
     public static boolean shouldThrottleMilink(StatusBarNotification sbn) {
-        return shouldThrottleSbn(MILINK, sbn);
+        return isEnabled() && shouldThrottleSbn(MILINK, sbn);
     }
 
     public static boolean shouldThrottleVoiceAssist(StatusBarNotification sbn) {
-        return shouldThrottleSbn(VOICE_ASSIST, sbn);
+        return isEnabled() && shouldThrottleSbn(VOICE_ASSIST, sbn);
     }
 
     private static boolean shouldThrottleSbn(ProgressNotifyThrottle tracker, StatusBarNotification sbn) {
@@ -76,8 +110,13 @@ public final class ProgressNotifyThrottle {
             if (t != null) title = t.toString();
             if (c != null) content = c.toString();
         }
+        String rawSlotKey = sbn.getKey();
+        if (isBlank(rawSlotKey)) {
+            rawSlotKey = pkg.trim() + "#" + sbn.getId() + "#" + (tag != null ? tag : "");
+        }
         return tracker.shouldThrottle(
                 pkg,
+                rawSlotKey,
                 title,
                 content,
                 hasFocus,
@@ -96,31 +135,82 @@ public final class ProgressNotifyThrottle {
             boolean hasSystemProgress,
             long nowMs
     ) {
+        return shouldThrottle(pkg, "", title, content, hasFocus, hasVerifyCode, hasSystemProgress, nowMs);
+    }
+
+    boolean shouldThrottle(
+            String pkg,
+            String rawSlotKey,
+            String title,
+            String content,
+            boolean hasFocus,
+            boolean hasVerifyCode,
+            boolean hasSystemProgress,
+            long nowMs
+    ) {
         if (isBlank(pkg) || hasFocus || hasVerifyCode) {
             return false;
         }
-        boolean isProgress = hasSystemProgress || NotifyHistoryStore.isProgressUpdateText(title, content);
-        if (!isProgress) {
-            return false;
-        }
-        String normTitle = NotifyHistoryStore.normalizeProgressTitle(title);
-        String key = pkg.trim() + "|" + normTitle;
+        boolean isExplicitProgress = hasSystemProgress || NotifyHistoryStore.isProgressUpdateText(title, content);
+        String normTitle = isExplicitProgress ? NotifyHistoryStore.normalizeProgressTitle(title) : "";
+        String progressKey = pkg.trim() + "|" + normTitle;
+        String slotKey = !isBlank(rawSlotKey) ? ("slot:" + rawSlotKey.trim()) : progressKey;
 
-        if (isTerminalProgress(title, content)) {
+        if (isExplicitProgress && isTerminalProgress(title, content)) {
             synchronized (lock) {
-                lastSentAtMs.remove(key);
+                slotStates.remove(progressKey);
+                slotStates.remove(slotKey);
             }
             return false;
         }
 
         synchronized (lock) {
-            Long prev = lastSentAtMs.get(key);
-            if (prev == null || (nowMs - prev) >= windowMs || nowMs < prev) {
-                lastSentAtMs.put(key, nowMs);
+            // 1. 明确进度通知：按归一化任务键执行 25 秒窗口节流
+            if (isExplicitProgress) {
+                SlotState state = getOrCreateStateLocked(progressKey);
+                if (state.lastSentAtMs < 0L
+                        || (nowMs - state.lastSentAtMs) >= progressWindowMs
+                        || nowMs < state.lastSentAtMs) {
+                    state.lastSentAtMs = nowMs;
+                    return false;
+                }
+                return true;
+            }
+
+            // 2. 非明确进度文案：按同通知槽位检测 4 秒内 >= 3 次突发刷屏，触发 12 秒节流
+            SlotState slotState = getOrCreateStateLocked(slotKey);
+            if (slotState.burstThrottledUntilMs > 0L && nowMs < slotState.burstThrottledUntilMs) {
+                return true;
+            }
+            if (slotState.burstThrottledUntilMs > 0L && nowMs >= slotState.burstThrottledUntilMs) {
+                slotState.burstThrottledUntilMs = -1L;
+                slotState.burstWindowStartMs = nowMs;
+                slotState.burstHits = 1;
                 return false;
             }
-            return true;
+            if (slotState.burstWindowStartMs < 0L
+                    || nowMs < slotState.burstWindowStartMs
+                    || (nowMs - slotState.burstWindowStartMs) > burstDetectWindowMs) {
+                slotState.burstWindowStartMs = nowMs;
+                slotState.burstHits = 1;
+                return false;
+            }
+            slotState.burstHits++;
+            if (slotState.burstHits >= burstTriggerCount && burstThrottleWindowMs > 0L) {
+                slotState.burstThrottledUntilMs = nowMs + burstThrottleWindowMs;
+                return true;
+            }
+            return false;
         }
+    }
+
+    private SlotState getOrCreateStateLocked(String key) {
+        SlotState state = slotStates.get(key);
+        if (state == null) {
+            state = new SlotState();
+            slotStates.put(key, state);
+        }
+        return state;
     }
 
     static boolean isTerminalProgress(String title, String content) {

@@ -480,6 +480,11 @@ private fun ControlCenterApp(
                     grantedScopes = viewModel.grantedScopes,
                     onRequestScope = { pkgs -> viewModel.requestScopes(pkgs) },
                     onChangeSolutionMode = { mode -> viewModel.changeSolutionMode(mode) },
+                    throttleBurstProgress = featureStates[FeatureConfig.KEY_THROTTLE_BURST_PROGRESS]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_THROTTLE_BURST_PROGRESS),
+                    onToggleThrottleBurstProgress = { enabled ->
+                        viewModel.toggleFeature(FeatureConfig.KEY_THROTTLE_BURST_PROGRESS, enabled)
+                    },
                     bypassLockScreen = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN),
                     onToggleBypassLockScreen = { enabled ->

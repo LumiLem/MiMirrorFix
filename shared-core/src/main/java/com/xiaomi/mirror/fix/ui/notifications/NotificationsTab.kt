@@ -38,6 +38,7 @@ import com.xiaomi.mirror.fix.ui.layout.AdaptiveTopBarIconButton
 import top.yukonga.miuix.kmp.basic.Card
 import top.yukonga.miuix.kmp.basic.HorizontalDivider
 import top.yukonga.miuix.kmp.basic.SmallTitle
+import top.yukonga.miuix.kmp.preference.SwitchPreference
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -57,6 +58,8 @@ fun NotificationsTab(
     grantedScopes: Set<String>,
     onRequestScope: (List<String>) -> Unit,
     onChangeSolutionMode: (NotificationSolutionMode) -> Unit,
+    throttleBurstProgress: Boolean = true,
+    onToggleThrottleBurstProgress: (Boolean) -> Unit = {},
     bypassLockScreen: Boolean,
     onToggleBypassLockScreen: (Boolean) -> Unit,
     bypassLockScreenFocus: Boolean,
@@ -198,6 +201,17 @@ fun NotificationsTab(
                     onSelectedIndexChange = { idx ->
                         NotificationSolutionMode.entries.getOrNull(idx)?.let(onChangeSolutionMode)
                     }
+                )
+                HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
+                SwitchPreference(
+                    title = "高频刷屏通知节流",
+                    summary = if (throttleBurstProgress) {
+                        "已开启：下载进度或 4 秒内连续刷屏自动降频同步，完成或失败立即放行"
+                    } else {
+                        "已关闭：所有通知按原始频率实时转发（可能增加耗电与刷屏）"
+                    },
+                    checked = throttleBurstProgress,
+                    onCheckedChange = onToggleThrottleBurstProgress
                 )
                 HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
                 FlowRow(

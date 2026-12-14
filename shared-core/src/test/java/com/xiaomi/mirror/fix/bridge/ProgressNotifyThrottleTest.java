@@ -106,4 +106,29 @@ public class ProgressNotifyThrottleTest {
                 false, false, false, t0 + 500L
         ));
     }
+
+    @Test
+    public void shouldThrottle_detectsSameSlotBurstWithoutProgressKeywords_andRecovers() {
+        ProgressNotifyThrottle throttle = new ProgressNotifyThrottle(25_000L, 4_000L, 3, 12_000L);
+        long t0 = 3_000_000L;
+        String slot = "0|com.example.sync|101|sync|10001";
+
+        // 4 秒内前 2 次放行，第 3 次触发同槽位突发节流
+        assertFalse(throttle.shouldThrottle(
+                "com.example.sync", slot, "正在同步相册", "项目 A", false, false, false, t0));
+        assertFalse(throttle.shouldThrottle(
+                "com.example.sync", slot, "正在同步相册", "项目 B", false, false, false, t0 + 800L));
+        assertTrue(throttle.shouldThrottle(
+                "com.example.sync", slot, "正在同步相册", "项目 C", false, false, false, t0 + 1_600L));
+        assertTrue(throttle.shouldThrottle(
+                "com.example.sync", slot, "正在同步相册", "项目 D", false, false, false, t0 + 5_000L));
+
+        // 不同槽位不受影响
+        assertFalse(throttle.shouldThrottle(
+                "com.example.sync", "0|com.example.sync|202|chat|10001", "好友消息", "你好", false, false, false, t0 + 1_700L));
+
+        // 12 秒突发节流窗口结束后恢复正常放行
+        assertFalse(throttle.shouldThrottle(
+                "com.example.sync", slot, "正在同步相册", "项目 E", false, false, false, t0 + 14_000L));
+    }
 }
