@@ -14,7 +14,6 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.os.SystemClock;
 import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
@@ -24,17 +23,12 @@ import com.xiaomi.mirror.fix.hook.ObfuscatedClassResolver;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileInputStream;
-import java.io.InputStreamReader;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
-import java.lang.reflect.Modifier;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashSet;
@@ -42,22 +36,18 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * 运行在 com.miui.voiceassist (超级小爱) 进程内的桥接服务端：
  * 捕获 NotificationSubscriptionStore / NotificationForwardPermissionStore / DeviceService /
  * ManageNotificationTool / NotificationForwardListener 实例，并提供可视化读/写与权限激活能力。
+ * 反射工具与协程调用委托给 {@link VoiceAssistReflectionUtil}，焦点撤回与 Intent 兜底缓存委托给
+ * {@link VoiceAssistFocusRemovalHelper}。
  */
 public final class VoiceAssistBridgeHandler {
 
@@ -91,7 +81,6 @@ public final class VoiceAssistBridgeHandler {
     private static final long INCOMING_PEER_TTL_MS = 30_000L;
     private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_va_history_v1.json", 300);
 
-    private static volatile String sCachedNativeDeviceName = "";
     private static final Object sPrefsLock = new Object();
     private static volatile boolean sPrefsLoaded = false;
     private static final Set<String> sPausedRuleIds = new LinkedHashSet<>();
@@ -104,75 +93,7 @@ public final class VoiceAssistBridgeHandler {
     private static final Map<String, String> sDeviceNameCache = new LinkedHashMap<>();
     private static final Map<String, String> sDeviceTransportCache = new LinkedHashMap<>();
     private static final Map<String, RecentIncomingPeer> sRecentIncomingPeers = new LinkedHashMap<>(32, 0.75f, true);
-    private static final ExecutorService sBgSendExecutor = Executors.newSingleThreadExecutor();
     private static final ThreadLocal<Boolean> sCurrentOutgoingIsFocus = new ThreadLocal<>();
-    private static final long SENT_FOCUS_TTL_MS = 24 * 60 * 60_000L;
-    private static final long INTENT_CACHE_TTL_MS = 10 * 60_000L;
-    private static final int MAX_SENT_FOCUS_RECORDS = 64;
-    private static final Map<String, SentFocusRecord> sSentFocusRecords = new LinkedHashMap<>(32, 0.75f, true);
-    private static final Map<String, CachedOutgoingIntent> sOutgoingIntentByKey = new LinkedHashMap<>(32, 0.75f, true);
-    private static final Map<String, CachedOutgoingIntent> sOutgoingIntentByPkg = new LinkedHashMap<>(32, 0.75f, true);
-
-    private static final class SentTargetChannel {
-        final String deviceId;
-        final int channel;
-
-        SentTargetChannel(String deviceId, int channel) {
-            this.deviceId = deviceId != null ? deviceId : "";
-            this.channel = channel;
-        }
-    }
-
-    private static final class SentFocusRecord {
-        final String notifKey;
-        final String pkg;
-        final String srcTag;
-        final int srcId;
-        final String sourceDeviceId;
-        final String sourceDeviceName;
-        final long updatedAtMs;
-        final List<SentTargetChannel> targets = new ArrayList<>();
-
-        SentFocusRecord(
-                String notifKey,
-                String pkg,
-                String srcTag,
-                int srcId,
-                String sourceDeviceId,
-                String sourceDeviceName,
-                long updatedAtMs
-        ) {
-            this.notifKey = notifKey;
-            this.pkg = pkg;
-            this.srcTag = srcTag;
-            this.srcId = srcId;
-            this.sourceDeviceId = sourceDeviceId;
-            this.sourceDeviceName = sourceDeviceName;
-            this.updatedAtMs = updatedAtMs;
-        }
-
-        void addTarget(String deviceId, int channel) {
-            if (deviceId == null || deviceId.isEmpty()) return;
-            for (SentTargetChannel tc : targets) {
-                if (deviceId.equals(tc.deviceId)) return;
-            }
-            targets.add(new SentTargetChannel(deviceId, channel));
-        }
-    }
-
-    private static final class CachedOutgoingIntent {
-        final String notifKey;
-        final String pkg;
-        final PendingIntent contentIntent;
-        final long updatedAtMs;
-
-        CachedOutgoingIntent(String notifKey, String pkg, PendingIntent contentIntent, long updatedAtMs) {
-            this.notifKey = notifKey != null ? notifKey : "";
-            this.pkg = pkg != null ? pkg : "";
-            this.contentIntent = contentIntent;
-            this.updatedAtMs = updatedAtMs;
-        }
-    }
 
     private static final class RecentIncomingPeer {
         final String peerId;
@@ -328,14 +249,7 @@ public final class VoiceAssistBridgeHandler {
     }
 
     public static Method findGetActiveRulesMethod(Class<?> subStoreCls) {
-        if (subStoreCls == null) return null;
-        try {
-            Method m = subStoreCls.getDeclaredMethod("getActiveRules", String.class);
-            m.setAccessible(true);
-            return m;
-        } catch (Throwable ignored) {
-            return null;
-        }
+        return VoiceAssistReflectionUtil.findGetActiveRulesMethod(subStoreCls);
     }
 
     public static boolean isRulePaused(String ruleId) {
@@ -361,7 +275,7 @@ public final class VoiceAssistBridgeHandler {
         List<Object> filtered = new ArrayList<>(list.size());
         for (Object rule : list) {
             if (rule == null) continue;
-            String ruleId = callString(rule, "getRuleId");
+            String ruleId = VoiceAssistReflectionUtil.callString(rule, "getRuleId");
             if (!isRulePaused(ruleId)) {
                 filtered.add(rule);
             }
@@ -570,8 +484,8 @@ public final class VoiceAssistBridgeHandler {
             blocked = sBlockedIncomingPackages.contains(pkg);
         }
         if (blocked && (tag == null || !tag.startsWith("nf_summary:"))) {
-            String title = charSequenceToString(extras.getCharSequence("android.title"));
-            String content = charSequenceToString(extras.getCharSequence("android.text"));
+            String title = VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence("android.title"));
+            String content = VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence("android.text"));
             RecentIncomingPeer peer = findIncomingPeer(pkg, title, content);
             String peerId = peer != null ? peer.peerId : "";
             String finalAppName = !appName.trim().isEmpty()
@@ -623,7 +537,7 @@ public final class VoiceAssistBridgeHandler {
                 clearPendingOutgoing(pkg);
             }
             if (error == null && (notifJson.has("mmfFocus") || !notifJson.optString("verifyCode", "").isEmpty())) {
-                trackSentFocusRecord(args, extraIdx, rpcParams, notifJson);
+                VoiceAssistFocusRemovalHelper.trackSentFocusRecord(args, extraIdx, rpcParams, notifJson);
             }
             String appName = notifJson.optString("mmfAppName", "").trim();
             if (appName.isEmpty()) {
@@ -635,7 +549,7 @@ public final class VoiceAssistBridgeHandler {
             String title = notifJson.optString("title", "");
             String content = notifJson.optString("content", "");
             String verifyCode = notifJson.optString("verifyCode", "");
-            String targetDeviceId = resolveTargetDeviceIdFromArgs(args, extraIdx);
+            String targetDeviceId = VoiceAssistReflectionUtil.resolveTargetDeviceIdFromArgs(args, extraIdx);
 
             JSONObject focusObj = notifJson.optJSONObject("mmfFocus");
             String modeDesc;
@@ -967,8 +881,8 @@ public final class VoiceAssistBridgeHandler {
         }
         String appName = extras.getString("hyperOs.appName", "");
         appName = appName != null ? appName.trim() : "";
-        String title = charSequenceToString(extras.getCharSequence("android.title"));
-        String content = charSequenceToString(extras.getCharSequence("android.text"));
+        String title = VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence("android.title"));
+        String content = VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence("android.text"));
         RecentIncomingPeer peer = findIncomingPeer(pkg, title, content);
         String peerId = peer != null ? peer.peerId : "";
         if (appName.isEmpty() && peer != null && !peer.appName.isEmpty()) {
@@ -1026,24 +940,6 @@ public final class VoiceAssistBridgeHandler {
         );
     }
 
-    private static String resolveTargetDeviceIdFromArgs(Object[] args, int extraIdx) {
-        if (args == null) return "";
-        for (int i = 0; i < Math.min(args.length, extraIdx); i++) {
-            if (args[i] instanceof String) {
-                String s = ((String) args[i]).trim();
-                if (!s.isEmpty()) return s;
-            }
-        }
-        if (args.length > 1 && args[1] instanceof List) {
-            for (Object item : (List<?>) args[1]) {
-                if (item instanceof String && !((String) item).trim().isEmpty()) {
-                    return ((String) item).trim();
-                }
-            }
-        }
-        return "";
-    }
-
     private static void cacheIncomingPeer(
             String peerId,
             String pkg,
@@ -1055,7 +951,11 @@ public final class VoiceAssistBridgeHandler {
         if (pkg == null || pkg.isEmpty()) return;
         RecentIncomingPeer entry = new RecentIncomingPeer(peerId, appName, renderHint, System.currentTimeMillis());
         synchronized (sRecentIncomingPeers) {
-            sRecentIncomingPeers.put(pkg + "\u0000" + safeStr(title) + "\u0000" + safeStr(content), entry);
+            sRecentIncomingPeers.put(
+                    pkg + "\u0000" + VoiceAssistReflectionUtil.safeStr(title)
+                            + "\u0000" + VoiceAssistReflectionUtil.safeStr(content),
+                    entry
+            );
             if (title != null && !title.isEmpty()) {
                 sRecentIncomingPeers.put(pkg + "\u0000" + title, entry);
             }
@@ -1072,7 +972,11 @@ public final class VoiceAssistBridgeHandler {
     private static RecentIncomingPeer findIncomingPeer(String pkg, String title, String content) {
         long now = System.currentTimeMillis();
         synchronized (sRecentIncomingPeers) {
-            RecentIncomingPeer hit = getValidPeerLocked(pkg + "\u0000" + safeStr(title) + "\u0000" + safeStr(content), now);
+            RecentIncomingPeer hit = getValidPeerLocked(
+                    pkg + "\u0000" + VoiceAssistReflectionUtil.safeStr(title)
+                            + "\u0000" + VoiceAssistReflectionUtil.safeStr(content),
+                    now
+            );
             if (hit != null) return hit;
             if (title != null && !title.isEmpty()) {
                 hit = getValidPeerLocked(pkg + "\u0000" + title, now);
@@ -1134,8 +1038,8 @@ public final class VoiceAssistBridgeHandler {
 
     private static void cacheDeviceMetadata(Object dev) {
         if (dev == null) return;
-        String id = callString(dev, "getDeviceId").trim();
-        String name = callString(dev, "getName").trim();
+        String id = VoiceAssistReflectionUtil.callString(dev, "getDeviceId").trim();
+        String name = VoiceAssistReflectionUtil.callString(dev, "getName").trim();
         if (id.isEmpty()) return;
         if (!name.isEmpty()) {
             synchronized (sDeviceNameCache) {
@@ -1144,10 +1048,10 @@ public final class VoiceAssistBridgeHandler {
         }
         boolean mitalkOnline = false;
         boolean continuityReachable = false;
-        Object status = callObj(dev, "getStatus");
+        Object status = VoiceAssistReflectionUtil.callObj(dev, "getStatus");
         if (status != null) {
-            mitalkOnline = callBool(status, "getMitalkOnline");
-            continuityReachable = callBool(status, "getContinuityReachable");
+            mitalkOnline = VoiceAssistReflectionUtil.callBool(status, "getMitalkOnline");
+            continuityReachable = VoiceAssistReflectionUtil.callBool(status, "getContinuityReachable");
         }
         String t = resolveDeviceTransport(id, continuityReachable, mitalkOnline);
         synchronized (sDeviceTransportCache) {
@@ -1174,14 +1078,6 @@ public final class VoiceAssistBridgeHandler {
         return "voiceassist";
     }
 
-    private static String charSequenceToString(CharSequence cs) {
-        return cs != null ? cs.toString() : "";
-    }
-
-    private static String safeStr(String s) {
-        return s != null ? s : "";
-    }
-
     public static Context getAppContext() {
         return sAppContext;
     }
@@ -1191,7 +1087,7 @@ public final class VoiceAssistBridgeHandler {
      * 优先匹配单参数 onNotificationPosted(StatusBarNotification)，回退双参数重载。
      */
     public static Method findOnNotificationPostedMethod(Class<?> listenerCls) {
-        return findNotificationListenerCallbackMethod(listenerCls, "onNotificationPosted");
+        return VoiceAssistReflectionUtil.findOnNotificationPostedMethod(listenerCls);
     }
 
     /**
@@ -1199,42 +1095,20 @@ public final class VoiceAssistBridgeHandler {
      * 优先匹配单参数 onNotificationRemoved(StatusBarNotification)，回退多参数重载。
      */
     public static Method findOnNotificationRemovedMethod(Class<?> listenerCls) {
-        return findNotificationListenerCallbackMethod(listenerCls, "onNotificationRemoved");
-    }
-
-    private static Method findNotificationListenerCallbackMethod(Class<?> listenerCls, String methodName) {
-        if (listenerCls == null) return null;
-        Method fallbackMultiArg = null;
-        for (Method m : listenerCls.getDeclaredMethods()) {
-            if (!methodName.equals(m.getName()) || m.isBridge() || m.isSynthetic()) {
-                continue;
-            }
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == 1
-                    && StatusBarNotification.class.isAssignableFrom(params[0])) {
-                m.setAccessible(true);
-                return m;
-            }
-            if (params.length >= 2
-                    && StatusBarNotification.class.isAssignableFrom(params[0])) {
-                m.setAccessible(true);
-                fallbackMultiArg = m;
-            }
-        }
-        return fallbackMultiArg;
+        return VoiceAssistReflectionUtil.findOnNotificationRemovedMethod(listenerCls);
     }
 
     public static void beginOutgoingPost(StatusBarNotification sbn) {
         boolean isFocus = false;
         if (sbn != null) {
-            String pkg = safeStr(sbn.getPackageName());
+            String pkg = VoiceAssistReflectionUtil.safeStr(sbn.getPackageName());
             String tag = sbn.getTag();
             if (!BridgeProtocol.VOICEASSIST_PACKAGE.equals(pkg)
                     && (tag == null || !tag.startsWith("nf:"))) {
                 isFocus = FocusIslandSyncHelper.isFocusNotification(sbn);
                 Notification n = sbn.getNotification();
                 if (n != null && n.contentIntent != null) {
-                    cacheOutgoingIntent(sbn.getKey(), pkg, n.contentIntent);
+                    VoiceAssistFocusRemovalHelper.cacheOutgoingIntent(sbn.getKey(), pkg, n.contentIntent);
                 }
             }
         }
@@ -1250,46 +1124,7 @@ public final class VoiceAssistBridgeHandler {
      * 在小爱侧异步工作线程短暂等待，给手机端 PendingIntent 落地深层页留出缓冲窗口。
      */
     public static void handleMirrorResolverCallIfNeeded(String authority, String method, Bundle extras) {
-        if (!"com.xiaomi.mirror.callprovider".equals(authority)
-                || !"startRemoteMirrorDisplayByMiclaw".equals(method)
-                || extras == null) {
-            return;
-        }
-        if (extras.getBoolean("mmfDelayed", false)) {
-            return;
-        }
-        if (Looper.myLooper() != Looper.getMainLooper()) {
-            extras.putBoolean("mmfDelayed", true);
-            SystemClock.sleep(280L);
-        }
-    }
-
-    private static void cacheOutgoingIntent(String notifKey, String pkg, PendingIntent intent) {
-        if (intent == null) return;
-        String cleanKey = safeStr(notifKey).trim();
-        String cleanPkg = safeStr(pkg).trim();
-        long now = System.currentTimeMillis();
-        CachedOutgoingIntent entry = new CachedOutgoingIntent(cleanKey, cleanPkg, intent, now);
-        synchronized (sOutgoingIntentByKey) {
-            if (!cleanKey.isEmpty()) {
-                sOutgoingIntentByKey.put(cleanKey, entry);
-                while (sOutgoingIntentByKey.size() > MAX_SENT_FOCUS_RECORDS) {
-                    Iterator<String> it = sOutgoingIntentByKey.keySet().iterator();
-                    if (!it.hasNext()) break;
-                    it.next();
-                    it.remove();
-                }
-            }
-            if (!cleanPkg.isEmpty()) {
-                sOutgoingIntentByPkg.put(cleanPkg, entry);
-                while (sOutgoingIntentByPkg.size() > MAX_SENT_FOCUS_RECORDS) {
-                    Iterator<String> it = sOutgoingIntentByPkg.keySet().iterator();
-                    if (!it.hasNext()) break;
-                    it.next();
-                    it.remove();
-                }
-            }
-        }
+        VoiceAssistFocusRemovalHelper.handleMirrorResolverCallIfNeeded(authority, method, extras);
     }
 
     /**
@@ -1297,220 +1132,15 @@ public final class VoiceAssistBridgeHandler {
      * 若移除的通知曾成功转发为超级岛，则向同源目标设备发送轻量化撤回同步，清除平板端僵尸岛。
      */
     public static void handleOutgoingNotificationRemoved(Object listener, StatusBarNotification sbn) {
-        if (sbn == null || !FocusIslandSyncHelper.isEnabled()) return;
-        String pkg = safeStr(sbn.getPackageName());
-        if (BridgeProtocol.VOICEASSIST_PACKAGE.equals(pkg)) return;
-        String tag = sbn.getTag();
-        if (tag != null && (tag.startsWith("nf:") || tag.startsWith("nf_summary:"))) return;
-
-        final String notifKey = safeStr(sbn.getKey()).trim();
-        if (notifKey.isEmpty()) return;
-
-        final SentFocusRecord record;
-        synchronized (sSentFocusRecords) {
-            record = sSentFocusRecords.remove(notifKey);
-        }
-        if (record == null || record.targets.isEmpty() || sDeviceService == null) {
-            return;
-        }
-
-        final Object service = sDeviceService;
-        final Object listenerRef = listener != null ? listener : sForwardListener;
-        sBgSendExecutor.execute(() -> {
-            // 略微延迟以避开部分应用“先 cancel 再立刻重发同 key”的瞬态替换
-            SystemClock.sleep(150L);
-            if (isNotificationKeyStillActive(listenerRef, notifKey)) {
-                synchronized (sSentFocusRecords) {
-                    sSentFocusRecords.put(notifKey, record);
-                }
-                return;
-            }
-            sendFocusRemovePacket(service, record);
-        });
-    }
-
-    private static boolean isNotificationKeyStillActive(Object listener, String notifKey) {
-        if (!(listener instanceof NotificationListenerService) || notifKey == null || notifKey.isEmpty()) {
-            return false;
-        }
-        try {
-            StatusBarNotification[] active = ((NotificationListenerService) listener).getActiveNotifications();
-            if (active == null) return false;
-            for (StatusBarNotification item : active) {
-                if (item != null && notifKey.equals(item.getKey())) {
-                    return true;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return false;
-    }
-
-    private static void trackSentFocusRecord(
-            Object[] args,
-            int extraIdx,
-            JSONObject rpcParams,
-            JSONObject notifJson
-    ) {
-        String notifKey = safeStr(notifJson.optString("notificationKey", "")).trim();
-        String pkg = safeStr(notifJson.optString("packageName", "")).trim();
-        String targetDeviceId = resolveTargetDeviceIdFromArgs(args, extraIdx);
-        if (notifKey.isEmpty() || pkg.isEmpty() || targetDeviceId.isEmpty()) return;
-
-        String srcTag = safeStr(notifJson.optString("notificationTag", ""));
-        int srcId = notifJson.optInt("notificationId", 0);
-        String sourceDeviceId = safeStr(rpcParams.optString("sourceDeviceId", "")).trim();
-        String sourceDeviceName = safeStr(rpcParams.optString("sourceDeviceName", "")).trim();
-        int channel = 3;
-        if (extraIdx + 1 < args.length && args[extraIdx + 1] instanceof Integer) {
-            channel = (Integer) args[extraIdx + 1];
-        }
-        long now = System.currentTimeMillis();
-        synchronized (sSentFocusRecords) {
-            SentFocusRecord rec = sSentFocusRecords.get(notifKey);
-            if (rec == null || (now - rec.updatedAtMs) > SENT_FOCUS_TTL_MS || rec.srcId != srcId) {
-                rec = new SentFocusRecord(notifKey, pkg, srcTag, srcId, sourceDeviceId, sourceDeviceName, now);
-                sSentFocusRecords.put(notifKey, rec);
-            }
-            rec.addTarget(targetDeviceId, channel);
-            while (sSentFocusRecords.size() > MAX_SENT_FOCUS_RECORDS) {
-                Iterator<String> it = sSentFocusRecords.keySet().iterator();
-                if (!it.hasNext()) break;
-                it.next();
-                it.remove();
-            }
-        }
-    }
-
-    private static void sendFocusRemovePacket(Object deviceService, SentFocusRecord record) {
-        try {
-            Method sendMethod = findPrimarySendMessageMethod(deviceService.getClass());
-            if (sendMethod == null) return;
-            ClassLoader cl = deviceService.getClass().getClassLoader();
-            Class<?> contCls = cl.loadClass("kotlin.coroutines.Continuation");
-            Class<?> emptyCtxCls = cl.loadClass("kotlin.coroutines.EmptyCoroutineContext");
-            final Object emptyCtx = emptyCtxCls.getField("INSTANCE").get(null);
-            Object noOpCont = Proxy.newProxyInstance(cl, new Class<?>[]{contCls}, (proxy, m, a) -> {
-                if ("getContext".equals(m.getName())) return emptyCtx;
-                return null;
-            });
-
-            String sourceDev = record.sourceDeviceId;
-            if (sourceDev.isEmpty()) {
-                sourceDev = callString(deviceService, "getLocalDeviceId");
-            }
-            if (sourceDev.isEmpty()) return;
-
-            for (SentTargetChannel target : record.targets) {
-                String uuid = UUID.randomUUID().toString();
-                String shortId = uuid.length() >= 8 ? uuid.substring(0, 8) : uuid;
-
-                JSONObject notifObj = new JSONObject();
-                notifObj.put("packageName", record.pkg);
-                notifObj.put("notificationId", record.srcId);
-                notifObj.put("notificationTag", record.srcTag);
-                notifObj.put("notificationKey", record.notifKey);
-                notifObj.put("mmfAction", "remove");
-
-                JSONObject rpcParams = new JSONObject();
-                rpcParams.put("sourceDeviceId", sourceDev);
-                if (!record.sourceDeviceName.isEmpty()) {
-                    rpcParams.put("sourceDeviceName", record.sourceDeviceName);
-                }
-                rpcParams.put("forwardId", "nf_rm_" + shortId);
-                rpcParams.put("notification", notifObj);
-
-                JSONObject paramsObj = new JSONObject();
-                paramsObj.put("messageId", uuid);
-                paramsObj.put("role", "agent");
-                paramsObj.put("parts", new JSONArray().put(new JSONObject().put("kind", "text").put("text", "")));
-                paramsObj.put("rpccallMethod", "notif.forward");
-                paramsObj.put("rpccallParams", rpcParams);
-                paramsObj.put("metadata", new JSONObject());
-
-                JSONObject envelope = new JSONObject();
-                envelope.put("jsonrpc", "2.0");
-                envelope.put("id", System.currentTimeMillis());
-                envelope.put("method", "rpc/call");
-                envelope.put("params", paramsObj);
-
-                JSONObject root = new JSONObject();
-                root.put("linkType", "a2a-task");
-                root.put("mid", "mmf_rm_" + shortId);
-                root.put("fromDevice", sourceDev);
-                root.put("toDevices", new JSONArray().put(target.deviceId));
-                root.put("envelope", envelope);
-
-                sendMethod.invoke(
-                        deviceService,
-                        "",
-                        Collections.singletonList(target.deviceId),
-                        root.toString(),
-                        target.channel,
-                        noOpCont
-                );
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static Method findPrimarySendMessageMethod(Class<?> deviceServiceCls) {
-        for (Method m : findSendMessageMethods(deviceServiceCls)) {
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length == 5
-                    && params[0] == String.class
-                    && List.class.isAssignableFrom(params[1])
-                    && params[2] == String.class
-                    && params[3] == int.class) {
-                return m;
-            }
-        }
-        return null;
+        VoiceAssistFocusRemovalHelper.handleOutgoingNotificationRemoved(
+                listener, sbn, sDeviceService, sForwardListener);
     }
 
     /**
      * 查找 NotifClickRpcHandler (em.b 或动态 DEX 解析) 的 findPendingIntent(String) 方法。
      */
     public static Method findNotifClickPendingIntentMethod(ClassLoader cl) {
-        if (cl == null) return null;
-        Class<?> cls = ObfuscatedClassResolver.resolveClass(
-                cl,
-                BridgeProtocol.VOICEASSIST_PACKAGE,
-                "notif_click_rpc",
-                new String[]{"em.b"},
-                name -> ObfuscatedClassResolver.isShortObfuscatedClassName(name)
-                        || name.startsWith("com.aios.osbot."),
-                classCandidate -> findPendingIntentMethodOnClass(classCandidate) != null
-        );
-        return cls != null ? findPendingIntentMethodOnClass(cls) : null;
-    }
-
-    private static Method findPendingIntentMethodOnClass(Class<?> cls) {
-        if (cls == null) return null;
-        try {
-            boolean hasNotifClickHandler = false;
-            for (Method other : cls.getDeclaredMethods()) {
-                if ("handle".equals(other.getName())) {
-                    hasNotifClickHandler = true;
-                    break;
-                }
-            }
-            if (!hasNotifClickHandler) {
-                return null;
-            }
-            for (Method m : cls.getDeclaredMethods()) {
-                if (m.isBridge() || m.isSynthetic()) continue;
-                Class<?>[] params = m.getParameterTypes();
-                if (params.length == 1
-                        && params[0] == String.class
-                        && PendingIntent.class.isAssignableFrom(m.getReturnType())) {
-                    m.setAccessible(true);
-                    return m;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
+        return VoiceAssistReflectionUtil.findNotifClickPendingIntentMethod(cl);
     }
 
     /**
@@ -1518,134 +1148,29 @@ public final class VoiceAssistBridgeHandler {
      * 依次从当前活跃同包名焦点/普通通知与近期缓存中找回有效 PendingIntent，避免跨屏退化为只打开首页。
      */
     public static PendingIntent resolveFallbackPendingIntent(String notifKey, PendingIntent original) {
-        if (original != null || notifKey == null || notifKey.trim().isEmpty()) {
-            return original;
-        }
-        String cleanKey = notifKey.trim();
-        CachedOutgoingIntent byKey;
-        long now = System.currentTimeMillis();
-        synchronized (sOutgoingIntentByKey) {
-            byKey = sOutgoingIntentByKey.get(cleanKey);
-        }
-        String targetPkg = byKey != null ? byKey.pkg : extractPkgFromAndroidNotifKey(cleanKey);
-
-        Object listener = sForwardListener;
-        if (listener instanceof NotificationListenerService && !targetPkg.isEmpty()) {
-            try {
-                StatusBarNotification[] active = ((NotificationListenerService) listener).getActiveNotifications();
-                if (active != null) {
-                    PendingIntent focusMatch = null;
-                    PendingIntent latestMatch = null;
-                    long latestFocusTime = Long.MIN_VALUE;
-                    long latestTime = Long.MIN_VALUE;
-                    for (StatusBarNotification sbn : active) {
-                        if (sbn == null || !targetPkg.equals(sbn.getPackageName())) continue;
-                        Notification n = sbn.getNotification();
-                        if (n == null || n.contentIntent == null) continue;
-                        if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
-                        long pt = sbn.getPostTime();
-                        if (FocusIslandSyncHelper.isFocusNotification(sbn)) {
-                            if (pt >= latestFocusTime) {
-                                latestFocusTime = pt;
-                                focusMatch = n.contentIntent;
-                            }
-                        } else if (pt >= latestTime) {
-                            latestTime = pt;
-                            latestMatch = n.contentIntent;
-                        }
-                    }
-                    if (focusMatch != null) return focusMatch;
-                    if (latestMatch != null) return latestMatch;
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        if (byKey != null && byKey.contentIntent != null && (now - byKey.updatedAtMs) <= INTENT_CACHE_TTL_MS) {
-            return byKey.contentIntent;
-        }
-        if (!targetPkg.isEmpty()) {
-            synchronized (sOutgoingIntentByKey) {
-                CachedOutgoingIntent byPkg = sOutgoingIntentByPkg.get(targetPkg);
-                if (byPkg != null && byPkg.contentIntent != null
-                        && (now - byPkg.updatedAtMs) <= INTENT_CACHE_TTL_MS) {
-                    return byPkg.contentIntent;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static String extractPkgFromAndroidNotifKey(String notifKey) {
-        if (notifKey == null || notifKey.isEmpty()) return "";
-        // Android StatusBarNotification key 标准格式: userId|pkg|id|tag|uid
-        int first = notifKey.indexOf('|');
-        if (first < 0) return "";
-        int second = notifKey.indexOf('|', first + 1);
-        if (second <= first + 1) return "";
-        return notifKey.substring(first + 1, second).trim();
+        return VoiceAssistFocusRemovalHelper.resolveFallbackPendingIntent(
+                notifKey, original, sForwardListener);
     }
 
     /**
      * 查找 DeviceService 实现类 (fm.b) 上的 sendMessage / sendMessage-* 方法。
      */
     public static List<Method> findSendMessageMethods(Class<?> deviceServiceCls) {
-        List<Method> result = new ArrayList<>();
-        if (deviceServiceCls == null) return result;
-        for (Method m : deviceServiceCls.getDeclaredMethods()) {
-            if (m.isBridge() || m.isSynthetic()) continue;
-            String name = m.getName();
-            if (!"sendMessage".equals(name) && !name.startsWith("sendMessage-")) continue;
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length < 3) continue;
-            boolean hasStringParam = false;
-            for (Class<?> p : params) {
-                if (p == String.class) {
-                    hasStringParam = true;
-                    break;
-                }
-            }
-            if (hasStringParam) {
-                m.setAccessible(true);
-                result.add(m);
-            }
-        }
-        return result;
+        return VoiceAssistReflectionUtil.findSendMessageMethods(deviceServiceCls);
     }
 
     /**
      * 在 DeviceService.sendMessage 参数数组中定位包含 "notif.forward" 的 deviceExtra JSON 字符串下标。
      */
     public static int findNotifForwardDeviceExtraIndex(Object[] args) {
-        if (args == null) return -1;
-        for (int i = 0; i < args.length; i++) {
-            Object arg = args[i];
-            if (arg instanceof String) {
-                String s = (String) arg;
-                if (s.contains("\"notif.forward\"") && !s.contains("\"mmfAction\":\"remove\"")) {
-                    return i;
-                }
-            }
-        }
-        return -1;
+        return VoiceAssistReflectionUtil.findNotifForwardDeviceExtraIndex(args);
     }
 
     /**
      * 查找 NotifForwardRpcHandler (com.aios.osbot.interconnect.rpc.a) 的 handle(fromDeviceId, rpcCall, ...) 方法。
      */
     public static List<Method> findRpcHandleMethods(Class<?> rpcCls) {
-        List<Method> result = new ArrayList<>();
-        if (rpcCls == null) return result;
-        for (Method m : rpcCls.getDeclaredMethods()) {
-            if (!"handle".equals(m.getName()) || m.isBridge() || m.isSynthetic()) continue;
-            Class<?>[] params = m.getParameterTypes();
-            if (params.length >= 2 && params[0] == String.class
-                    && params[1] != String.class && !params[1].isPrimitive()) {
-                m.setAccessible(true);
-                result.add(m);
-            }
-        }
-        return result;
+        return VoiceAssistReflectionUtil.findRpcHandleMethods(rpcCls);
     }
 
     public static void onSubscriptionStoreCreated(Object store) {
@@ -1703,7 +1228,8 @@ public final class VoiceAssistBridgeHandler {
                 sPermissionStore = arg;
             } else if (arg instanceof Context && sAppContext == null) {
                 sAppContext = ((Context) arg).getApplicationContext();
-            } else if (hasMethod(arg.getClass(), "getDeviceList") && hasMethod(arg.getClass(), "getLocalDeviceId")) {
+            } else if (VoiceAssistReflectionUtil.hasMethod(arg.getClass(), "getDeviceList")
+                    && VoiceAssistReflectionUtil.hasMethod(arg.getClass(), "getLocalDeviceId")) {
                 onDeviceServiceCreated(arg);
             }
         }
@@ -1732,32 +1258,7 @@ public final class VoiceAssistBridgeHandler {
      * 定位 NotificationForwardListener 的锁屏/息屏门禁判定方法（q()Z），支持 R8 方法名变化后的特征回退匹配。
      */
     public static Method findLockOrScreenOffCheckMethod(Class<?> listenerCls) {
-        if (listenerCls == null) return null;
-        try {
-            Method exact = listenerCls.getDeclaredMethod("q");
-            if (exact.getReturnType() == boolean.class && !Modifier.isStatic(exact.getModifiers())) {
-                exact.setAccessible(true);
-                return exact;
-            }
-        } catch (NoSuchMethodException ignored) {
-        }
-        Method candidate = null;
-        int count = 0;
-        for (Method m : listenerCls.getDeclaredMethods()) {
-            if (m.isSynthetic() || Modifier.isStatic(m.getModifiers())) continue;
-            if (m.getParameterTypes().length == 0 && m.getReturnType() == boolean.class) {
-                String name = m.getName();
-                if (!name.startsWith("on") && !name.startsWith("access$")) {
-                    candidate = m;
-                    count++;
-                }
-            }
-        }
-        if (count == 1 && candidate != null) {
-            candidate.setAccessible(true);
-            return candidate;
-        }
-        return null;
+        return VoiceAssistReflectionUtil.findLockOrScreenOffCheckMethod(listenerCls);
     }
 
     public static void onForwardListenerCreated(Object listener) {
@@ -1771,7 +1272,8 @@ public final class VoiceAssistBridgeHandler {
                 String cn = v.getClass().getName();
                 if (CLS_SUB_STORE.equals(cn)) {
                     sSubscriptionStore = v;
-                } else if (hasMethod(v.getClass(), "getDeviceList") && hasMethod(v.getClass(), "getLocalDeviceId")) {
+                } else if (VoiceAssistReflectionUtil.hasMethod(v.getClass(), "getDeviceList")
+                        && VoiceAssistReflectionUtil.hasMethod(v.getClass(), "getLocalDeviceId")) {
                     onDeviceServiceCreated(v);
                 }
             } catch (Throwable ignored) {
@@ -1860,7 +1362,7 @@ public final class VoiceAssistBridgeHandler {
                     Object fieldVal = f.get(singletonC);
                     if (fieldVal == null) continue;
                     // Hilt/Dagger DoubleCheck 持有 volatile Object instance 字段
-                    Object resolved = unwrapDaggerDoubleCheck(fieldVal);
+                    Object resolved = VoiceAssistReflectionUtil.unwrapDaggerDoubleCheck(fieldVal);
                     if (resolved == null) continue;
                     String cn = resolved.getClass().getName();
                     if (sSubscriptionStore == null && CLS_SUB_STORE.equals(cn)) {
@@ -1869,8 +1371,9 @@ public final class VoiceAssistBridgeHandler {
                         sPermissionStore = resolved;
                     } else if (sManageTool == null && CLS_MANAGE_TOOL.equals(cn)) {
                         sManageTool = resolved;
-                    } else if (sDeviceService == null && hasMethod(resolved.getClass(), "getDeviceList")
-                            && hasMethod(resolved.getClass(), "getLocalDeviceId")) {
+                    } else if (sDeviceService == null
+                            && VoiceAssistReflectionUtil.hasMethod(resolved.getClass(), "getDeviceList")
+                            && VoiceAssistReflectionUtil.hasMethod(resolved.getClass(), "getLocalDeviceId")) {
                         onDeviceServiceCreated(resolved);
                     }
                 } catch (Throwable ignored) {
@@ -1878,28 +1381,6 @@ public final class VoiceAssistBridgeHandler {
             }
         } catch (Throwable ignored) {
         }
-    }
-
-    private static Object unwrapDaggerDoubleCheck(Object candidate) {
-        if (candidate == null) return null;
-        String cn = candidate.getClass().getName();
-        if (CLS_SUB_STORE.equals(cn) || CLS_PERM_STORE.equals(cn) || CLS_MANAGE_TOOL.equals(cn)) {
-            return candidate;
-        }
-        // Dagger DoubleCheck 类通常有两个字段: provider + instance(Object)
-        for (Field inner : candidate.getClass().getDeclaredFields()) {
-            if (inner.getType() == Object.class) {
-                try {
-                    inner.setAccessible(true);
-                    Object inst = inner.get(candidate);
-                    if (inst != null && !inst.getClass().getName().contains("UNINITIALIZED")) {
-                        return inst;
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-        return candidate;
     }
 
     private static JSONObject handlePing(Context context) throws Exception {
@@ -1924,7 +1405,10 @@ public final class VoiceAssistBridgeHandler {
             }
         }
         res.put("localDeviceId", localId);
-        res.put("localDeviceName", resolveLocalDeviceName(context, localId));
+        res.put(
+                "localDeviceName",
+                VoiceAssistReflectionUtil.resolveLocalDeviceName(context, localId, sManageTool, sDeviceService)
+        );
         BridgeProtocol.appendHostRuntimeInfo(res);
         return res;
     }
@@ -1940,7 +1424,8 @@ public final class VoiceAssistBridgeHandler {
         }
         long token = Binder.clearCallingIdentity();
         try {
-            Method setGranted = nm.getClass().getMethod("setNotificationListenerAccessGranted", ComponentName.class, boolean.class);
+            Method setGranted = nm.getClass().getMethod(
+                    "setNotificationListenerAccessGranted", ComponentName.class, boolean.class);
             setGranted.invoke(nm, cn, true);
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 NotificationListenerService.requestRebind(cn);
@@ -1979,33 +1464,33 @@ public final class VoiceAssistBridgeHandler {
         ClassLoader cl = context.getClassLoader();
         Method listMethod = null;
         if (forceRefresh) {
-            listMethod = findMethodByName(sDeviceService.getClass(), "refreshDeviceList", 1);
+            listMethod = VoiceAssistReflectionUtil.findMethodByName(sDeviceService.getClass(), "refreshDeviceList", 1);
         }
         if (listMethod == null) {
-            listMethod = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+            listMethod = VoiceAssistReflectionUtil.findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
         }
         if (listMethod == null) {
             throw new NoSuchMethodException("getDeviceList(Continuation) not found");
         }
-        Object listObj = invokeSuspend(cl, sDeviceService, listMethod);
+        Object listObj = VoiceAssistReflectionUtil.invokeSuspend(cl, sDeviceService, listMethod);
 
         if (listObj instanceof List) {
             for (Object dev : (List<?>) listObj) {
                 if (dev == null) continue;
                 JSONObject d = new JSONObject();
-                String id = callString(dev, "getDeviceId");
-                String name = callString(dev, "getName");
-                String source = callString(dev, "getSource");
-                String continuityId = callString(dev, "getContinuityId");
-                boolean current = callBool(dev, "isCurrentDevice");
-                boolean online = callBool(dev, "isOnline");
+                String id = VoiceAssistReflectionUtil.callString(dev, "getDeviceId");
+                String name = VoiceAssistReflectionUtil.callString(dev, "getName");
+                String source = VoiceAssistReflectionUtil.callString(dev, "getSource");
+                String continuityId = VoiceAssistReflectionUtil.callString(dev, "getContinuityId");
+                boolean current = VoiceAssistReflectionUtil.callBool(dev, "isCurrentDevice");
+                boolean online = VoiceAssistReflectionUtil.callBool(dev, "isOnline");
                 boolean mitalkOnline = false;
                 boolean continuityReachable = false;
-                Object status = callObj(dev, "getStatus");
+                Object status = VoiceAssistReflectionUtil.callObj(dev, "getStatus");
                 if (status != null) {
-                    mitalkOnline = callBool(status, "getMitalkOnline");
-                    continuityReachable = callBool(status, "getContinuityReachable");
-                    if (!online) online = callBool(status, "isOnline");
+                    mitalkOnline = VoiceAssistReflectionUtil.callBool(status, "getMitalkOnline");
+                    continuityReachable = VoiceAssistReflectionUtil.callBool(status, "getContinuityReachable");
+                    if (!online) online = VoiceAssistReflectionUtil.callBool(status, "isOnline");
                 }
                 boolean granted = false;
                 if (sPermissionStore != null && !id.isEmpty()) {
@@ -2041,15 +1526,16 @@ public final class VoiceAssistBridgeHandler {
             if (rules instanceof List) {
                 for (Object rule : (List<?>) rules) {
                     if (rule == null) continue;
-                    rulesArr.put(serializeRule(rule));
+                    String ruleId = VoiceAssistReflectionUtil.callString(rule, "getRuleId");
+                    rulesArr.put(VoiceAssistReflectionUtil.serializeRule(rule, isRulePaused(ruleId)));
                 }
             }
             out.put("source", "store");
         } else {
             // 磁盘直读兜底
-            File file = findJsonFile(context, "notification-subscriptions.json");
+            File file = VoiceAssistReflectionUtil.findJsonFile(context, "notification-subscriptions.json");
             if (file != null && file.exists()) {
-                String content = readFileUtf8(file);
+                String content = VoiceAssistReflectionUtil.readFileUtf8(file);
                 if (!content.trim().isEmpty()) {
                     rulesArr = new JSONArray(content);
                 }
@@ -2066,15 +1552,15 @@ public final class VoiceAssistBridgeHandler {
                 for (Map.Entry<?, ?> entry : ((Map<?, ?>) map).entrySet()) {
                     if (entry.getKey() == null || entry.getValue() == null) continue;
                     JSONObject pObj = new JSONObject();
-                    pObj.put("deviceName", callString(entry.getValue(), "getDeviceName"));
-                    pObj.put("granted", callBool(entry.getValue(), "getGranted"));
+                    pObj.put("deviceName", VoiceAssistReflectionUtil.callString(entry.getValue(), "getDeviceName"));
+                    pObj.put("granted", VoiceAssistReflectionUtil.callBool(entry.getValue(), "getGranted"));
                     permMap.put(entry.getKey().toString(), pObj);
                 }
             }
         } else {
-            File file = findJsonFile(context, "notification-forward-permissions.json");
+            File file = VoiceAssistReflectionUtil.findJsonFile(context, "notification-forward-permissions.json");
             if (file != null && file.exists()) {
-                String content = readFileUtf8(file);
+                String content = VoiceAssistReflectionUtil.readFileUtf8(file);
                 if (!content.trim().isEmpty()) {
                     permMap = new JSONObject(content);
                 }
@@ -2107,7 +1593,8 @@ public final class VoiceAssistBridgeHandler {
         if (sourceId.isEmpty()) {
             throw new IllegalStateException("未获取到本机设备 ID，请确认设备互联与小爱连接服务已初始化");
         }
-        String unifiedSourceName = resolveLocalDeviceName(context, sourceId);
+        String unifiedSourceName = VoiceAssistReflectionUtil.resolveLocalDeviceName(
+                context, sourceId, sManageTool, sDeviceService);
         String payloadSourceName = payload.optString("sourceDeviceName", "");
         String sourceName = (!unifiedSourceName.isEmpty() && !"本机".equals(unifiedSourceName))
                 ? unifiedSourceName
@@ -2250,8 +1737,8 @@ public final class VoiceAssistBridgeHandler {
             if (rules instanceof List) {
                 for (Object rule : (List<?>) rules) {
                     if (rule == null) continue;
-                    Object dst = callObj(rule, "getTarget");
-                    if (dst != null && targetDeviceId.equals(callString(dst, "getDeviceId"))) {
+                    Object dst = VoiceAssistReflectionUtil.callObj(rule, "getTarget");
+                    if (dst != null && targetDeviceId.equals(VoiceAssistReflectionUtil.callString(dst, "getDeviceId"))) {
                         return true;
                     }
                 }
@@ -2269,7 +1756,7 @@ public final class VoiceAssistBridgeHandler {
                 Set<String> existingIds = new HashSet<>();
                 for (Object rule : (List<?>) rules) {
                     if (rule == null) continue;
-                    String id = callString(rule, "getRuleId").trim();
+                    String id = VoiceAssistReflectionUtil.callString(rule, "getRuleId").trim();
                     if (!id.isEmpty()) existingIds.add(id);
                 }
                 sPausedRuleIds.retainAll(existingIds);
@@ -2398,9 +1885,11 @@ public final class VoiceAssistBridgeHandler {
         }
         sDeviceCacheWarmedAtMs = now;
         try {
-            Method listMethod = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
+            Method listMethod = VoiceAssistReflectionUtil.findMethodByName(
+                    sDeviceService.getClass(), "getDeviceList", 1);
             if (listMethod == null) return;
-            Object listObj = invokeSuspend(context.getClassLoader(), sDeviceService, listMethod);
+            Object listObj = VoiceAssistReflectionUtil.invokeSuspend(
+                    context.getClassLoader(), sDeviceService, listMethod);
             if (listObj instanceof List) {
                 for (Object dev : (List<?>) listObj) {
                     cacheDeviceMetadata(dev);
@@ -2414,270 +1903,5 @@ public final class VoiceAssistBridgeHandler {
         if (sSubscriptionStore == null) {
             throw new IllegalStateException("NotificationSubscriptionStore 尚未加载，请先打开/唤醒一次超级小爱或稍后重试");
         }
-    }
-
-    private static JSONObject serializeRule(Object rule) throws Exception {
-        JSONObject obj = new JSONObject();
-        String ruleId = callString(rule, "getRuleId");
-        obj.put("ruleId", ruleId);
-        obj.put("status", callString(rule, "getStatus"));
-        obj.put("paused", isRulePaused(ruleId));
-        Object src = callObj(rule, "getSource");
-        if (src != null) {
-            JSONObject s = new JSONObject();
-            s.put("deviceId", callString(src, "getDeviceId"));
-            s.put("deviceName", callString(src, "getDeviceName"));
-            obj.put("source", s);
-        }
-        Object dst = callObj(rule, "getTarget");
-        if (dst != null) {
-            JSONObject t = new JSONObject();
-            t.put("deviceId", callString(dst, "getDeviceId"));
-            t.put("deviceName", callString(dst, "getDeviceName"));
-            obj.put("target", t);
-        }
-        Object filter = callObj(rule, "getFilter");
-        if (filter != null) {
-            JSONObject fj = new JSONObject();
-            fj.put("ruleText", callString(filter, "getRuleText"));
-            JSONArray groupsArr = new JSONArray();
-            Object groups = callObj(filter, "getAndGroups");
-            if (groups instanceof List) {
-                for (Object g : (List<?>) groups) {
-                    if (g == null) continue;
-                    JSONObject gj = new JSONObject();
-                    JSONArray branchesArr = new JSONArray();
-                    Object branches = callObj(g, "getBranches");
-                    if (branches instanceof List) {
-                        for (Object branch : (List<?>) branches) {
-                            if (!(branch instanceof List)) continue;
-                            JSONArray condsArr = new JSONArray();
-                            for (Object c : (List<?>) branch) {
-                                if (c == null) continue;
-                                JSONObject cj = new JSONObject();
-                                cj.put("field", callString(c, "getField"));
-                                cj.put("op", callString(c, "getOp"));
-                                cj.put("value", callString(c, "getValue"));
-                                condsArr.put(cj);
-                            }
-                            branchesArr.put(condsArr);
-                        }
-                    }
-                    gj.put("branches", branchesArr);
-                    groupsArr.put(gj);
-                }
-            }
-            fj.put("andGroups", groupsArr);
-            obj.put("filter", fj);
-        }
-        return obj;
-    }
-
-    /**
-     * 对齐超级小爱原生 ManageNotificationTool#localDeviceDisplayName 的命名格式：
-     * 优先通过 ManageNotificationTool / DeviceService 获取账号维度本机名并与 Build.DEVICE 用 "/" 拼接
-     * （例如 "柠小芒的 Xiaomi 14/houji"），未就绪时回退至系统设备名与 Build.DEVICE。
-     */
-    private static String resolveLocalDeviceName(Context context, String localDeviceId) {
-        if (context == null) {
-            return Build.DEVICE != null && !Build.DEVICE.isEmpty() ? Build.DEVICE : Build.MODEL;
-        }
-        ClassLoader cl = context.getClassLoader();
-
-        // 1. 若 ManageNotificationTool 已实例化，直接调用原生 localDeviceDisplayName
-        if (sManageTool != null && localDeviceId != null && !localDeviceId.isEmpty()) {
-            try {
-                Method m = findMethodByName(sManageTool.getClass(), "localDeviceDisplayName", 2);
-                if (m != null) {
-                    Object res = invokeSuspend(cl, sManageTool, m, localDeviceId);
-                    if (res instanceof String && !((String) res).trim().isEmpty() && !"本机".equals(((String) res).trim())) {
-                        String trimmed = ((String) res).trim();
-                        sCachedNativeDeviceName = trimmed;
-                        return trimmed;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-
-        // 2. 通过 DeviceService (fm.b) 查询 getDeviceInfo 或 getDeviceList 中的本机记录
-        String accountDevName = "";
-        if (sDeviceService != null) {
-            if (localDeviceId != null && !localDeviceId.isEmpty()) {
-                try {
-                    Method getDevInfo = findMethodByName(sDeviceService.getClass(), "getDeviceInfo", 2);
-                    if (getDevInfo != null) {
-                        Object devInfo = invokeSuspend(cl, sDeviceService, getDevInfo, localDeviceId);
-                        if (devInfo != null) {
-                            String name = callString(devInfo, "getName");
-                            if (!name.trim().isEmpty()) {
-                                accountDevName = name.trim();
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            if (accountDevName.isEmpty()) {
-                try {
-                    Method getDevList = findMethodByName(sDeviceService.getClass(), "getDeviceList", 1);
-                    if (getDevList != null) {
-                        Object listObj = invokeSuspend(cl, sDeviceService, getDevList);
-                        if (listObj instanceof List) {
-                            for (Object dev : (List<?>) listObj) {
-                                if (dev != null && callBool(dev, "isCurrentDevice")) {
-                                    String name = callString(dev, "getName");
-                                    if (!name.trim().isEmpty()) {
-                                        accountDevName = name.trim();
-                                    }
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-        }
-
-        if (!accountDevName.isEmpty()) {
-            String formatted = formatNativeDeviceDisplayName(accountDevName);
-            sCachedNativeDeviceName = formatted;
-            return formatted;
-        }
-        if (!sCachedNativeDeviceName.isEmpty()) {
-            return sCachedNativeDeviceName;
-        }
-
-        // 3. 通道尚未初始化时的系统设置回退（依旧保持 "<名称>/<Build.DEVICE>" 格式）
-        String fallbackName = "";
-        try {
-            String bt = Settings.Secure.getString(context.getContentResolver(), "bluetooth_name");
-            if (bt != null && !bt.trim().isEmpty()) fallbackName = bt.trim();
-        } catch (Throwable ignored) {
-        }
-        if (fallbackName.isEmpty()) {
-            try {
-                String market = Settings.Global.getString(context.getContentResolver(), "device_name");
-                if (market != null && !market.trim().isEmpty()) fallbackName = market.trim();
-            } catch (Throwable ignored) {
-            }
-        }
-        if (fallbackName.isEmpty()) {
-            fallbackName = Build.MODEL != null ? Build.MODEL.trim() : "";
-        }
-        String formatted = formatNativeDeviceDisplayName(fallbackName);
-        return formatted.isEmpty() ? "本机" : formatted;
-    }
-
-    private static String formatNativeDeviceDisplayName(String baseName) {
-        String p1 = baseName != null ? baseName.trim() : "";
-        String p2 = Build.DEVICE != null ? Build.DEVICE.trim() : "";
-        if (!p1.isEmpty() && !p2.isEmpty() && !p1.equals(p2) && !p1.endsWith("/" + p2)) {
-            return p1 + "/" + p2;
-        }
-        return !p1.isEmpty() ? p1 : p2;
-    }
-
-    private static Object invokeSuspend(ClassLoader cl, Object target, Method method, Object... leadingArgs) throws Exception {
-        Class<?> contCls = cl.loadClass("kotlin.coroutines.Continuation");
-        Class<?> emptyCtxCls = cl.loadClass("kotlin.coroutines.EmptyCoroutineContext");
-        final Object emptyCtx = emptyCtxCls.getField("INSTANCE").get(null);
-
-        final CountDownLatch latch = new CountDownLatch(1);
-        final AtomicReference<Object> resultRef = new AtomicReference<>();
-
-        Object continuation = Proxy.newProxyInstance(cl, new Class<?>[]{contCls}, (proxy, m, args) -> {
-            String name = m.getName();
-            if ("getContext".equals(name)) {
-                return emptyCtx;
-            } else if ("resumeWith".equals(name) && args != null && args.length == 1) {
-                resultRef.set(args[0]);
-                latch.countDown();
-                return null;
-            }
-            return null;
-        });
-
-        Object[] fullArgs = new Object[leadingArgs.length + 1];
-        System.arraycopy(leadingArgs, 0, fullArgs, 0, leadingArgs.length);
-        fullArgs[leadingArgs.length] = continuation;
-
-        Object syncOrSuspended = method.invoke(target, fullArgs);
-        boolean isSuspended = syncOrSuspended != null && "COROUTINE_SUSPENDED".equals(syncOrSuspended.toString());
-        Object result;
-        if (!isSuspended) {
-            result = syncOrSuspended;
-        } else {
-            boolean done = latch.await(6, TimeUnit.SECONDS);
-            if (!done) {
-                throw new IllegalStateException(method.getName() + " timed out");
-            }
-            result = resultRef.get();
-        }
-        if (result != null && result.getClass().getName().endsWith("Failure")) {
-            throw new IllegalStateException(method.getName() + " failed: " + result);
-        }
-        return result;
-    }
-
-    private static File findJsonFile(Context context, String fileName) {
-        if (context == null) return null;
-        File[] candidates = new File[]{
-                new File(context.getFilesDir(), fileName),
-                new File(context.getFilesDir(), "osbot/" + fileName)
-        };
-        for (File f : candidates) {
-            if (f.exists()) return f;
-        }
-        return candidates[0];
-    }
-
-    private static String readFileUtf8(File file) throws Exception {
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(file), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                sb.append(line).append('\n');
-            }
-        }
-        return sb.toString();
-    }
-
-    private static boolean hasMethod(Class<?> cls, String name) {
-        for (Method m : cls.getMethods()) {
-            if (name.equals(m.getName())) return true;
-        }
-        return false;
-    }
-
-    private static Method findMethodByName(Class<?> cls, String name, int paramCount) {
-        for (Method m : cls.getMethods()) {
-            if (name.equals(m.getName()) && m.getParameterTypes().length == paramCount) {
-                m.setAccessible(true);
-                return m;
-            }
-        }
-        return null;
-    }
-
-    private static Object callObj(Object target, String method) {
-        try {
-            Method m = target.getClass().getMethod(method);
-            m.setAccessible(true);
-            return m.invoke(target);
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static String callString(Object target, String method) {
-        Object v = callObj(target, method);
-        return v != null ? v.toString() : "";
-    }
-
-    private static boolean callBool(Object target, String method) {
-        Object v = callObj(target, method);
-        return Boolean.TRUE.equals(v);
     }
 }
