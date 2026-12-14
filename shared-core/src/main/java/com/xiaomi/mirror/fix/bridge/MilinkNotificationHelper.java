@@ -5,10 +5,7 @@ import android.app.PendingIntent;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
-import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
-import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.drawable.BitmapDrawable;
@@ -20,41 +17,29 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 import android.text.TextUtils;
-import android.util.Base64;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
-import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.zip.GZIPInputStream;
-import java.util.zip.GZIPOutputStream;
 
 /**
  * 设备互联 (com.milink.service) 原生跨设备通知解锁与管理助手。
  * 运行在 com.milink.service 各个进程内，由 Hook 点与 MilinkBridgeHandler 共用。
+ * 远程应用目录同步委托给 {@link MilinkRemoteAppCatalogHelper}，收发历史与云端回调追踪委托给 {@link MilinkNotifyHistoryHelper}。
  */
 public final class MilinkNotificationHelper {
 
@@ -149,48 +134,9 @@ public final class MilinkNotificationHelper {
 
     private static final String FEATURE_RECEIVE = "notification_receive_feature";
     private static final String FEATURE_TRANS = "notification_trans_feature";
-    private static final String CLASS_MMF_APP_CATALOG = "mmf_app_catalog";
-    private static final String METHOD_QUERY_APPS = "query_apps";
-    private static final String METHOD_APPS_LIST = "apps_list";
-    private static final String METHOD_APPS_CHUNK = "apps_chunk";
-    private static final int APP_CATALOG_CHUNK_CHARS = 1200;
-    private static final String PREF_REMOTE_APPS_CACHE = "mmf_remote_apps_cache";
-    private static final long CACHE_FRESH_MS = 5 * 60 * 1000L;
 
-    private static final ExecutorService IO_EXECUTOR = Executors.newCachedThreadPool();
-    private static final Map<String, CountDownLatch> PENDING_APP_CATALOG_LATCHES = new ConcurrentHashMap<>();
-    private static final Map<String, JSONObject> MEMORY_REMOTE_APPS = new ConcurrentHashMap<>();
-    private static final Map<String, ChunkAssembly> APP_CATALOG_CHUNK_BUFFERS = new ConcurrentHashMap<>();
-
-    private static final class ChunkAssembly {
-        final int total;
-        final String[] parts;
-        final long createdAt = System.currentTimeMillis();
-        int received = 0;
-
-        ChunkAssembly(int total) {
-            this.total = total;
-            this.parts = new String[total];
-        }
-    }
-
-    private static final Map<String, Object> RECENT_BUILT_MESSAGES = new LinkedHashMap<String, Object>(32, 0.75f, true) {
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, Object> eldest) {
-            return size() > 64;
-        }
-    };
     private static final ThreadLocal<Boolean> FORCE_WLAN_OVERRIDE = new ThreadLocal<>();
     private static final ThreadLocal<Boolean> IN_REDIRECT_TRANS = new ThreadLocal<>();
-    private static final NotifyHistoryStore sHistoryStore = new NotifyHistoryStore("mmf_milink_history_v1.json", 300);
-    private static final Map<String, String> DEVICE_NAME_CACHE = new ConcurrentHashMap<>();
-    private static final Map<String, String> LOCAL_APP_LABEL_CACHE = new ConcurrentHashMap<>();
-    private static final Map<String, Long> RECENT_NEARBY_SENDERS = new ConcurrentHashMap<>();
-    private static volatile Set<String> sSubscribedTransPkgs = Collections.emptySet();
-    private static volatile long sSubscribedPkgsLoadedAtMs = 0L;
-    private static volatile long sDeviceNamesWarmedAtMs = 0L;
-    private static volatile String sLocalDeviceId = "";
-    private static volatile String sLocalDeviceName = "";
     private static volatile ClassLoader sHostClassLoader;
     private static volatile Context sAppContext;
 
@@ -203,7 +149,21 @@ public final class MilinkNotificationHelper {
                 sHostClassLoader = context.getClassLoader();
             }
         }
-        sHistoryStore.ensureLoaded(sAppContext);
+        MilinkNotifyHistoryHelper.ensureLoaded(sAppContext);
+    }
+
+    static Context getAppContext() {
+        return sAppContext;
+    }
+
+    static ClassLoader getHostClassLoader() {
+        return sHostClassLoader;
+    }
+
+    static void setHostClassLoader(ClassLoader cl) {
+        if (cl != null) {
+            sHostClassLoader = cl;
+        }
     }
 
     private MilinkNotificationHelper() {
@@ -323,7 +283,7 @@ public final class MilinkNotificationHelper {
             if (Notification.CATEGORY_TRANSPORT.equals(n.category)
                     || Notification.CATEGORY_PROGRESS.equals(n.category)
                     || Notification.CATEGORY_SERVICE.equals(n.category)) {
-                recordOngoingSkipIfSubscribed(context, cl, sbn, "媒体/进度/后台服务类常驻通知已过滤");
+                MilinkNotifyHistoryHelper.recordOngoingSkipIfSubscribed(context, cl, sbn, "媒体/进度/后台服务类常驻通知已过滤");
                 return true;
             }
             if ((n.flags & Notification.FLAG_ONGOING_EVENT) != 0) {
@@ -331,13 +291,13 @@ public final class MilinkNotificationHelper {
                         && (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
                         || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false));
                 if (hasProgress) {
-                    recordOngoingSkipIfSubscribed(context, cl, sbn, "带进度条的常驻通知已过滤");
+                    MilinkNotifyHistoryHelper.recordOngoingSkipIfSubscribed(context, cl, sbn, "带进度条的常驻通知已过滤");
                     return true;
                 }
                 boolean isFgService = (n.flags & Notification.FLAG_FOREGROUND_SERVICE) != 0;
                 boolean hasActions = n.actions != null && n.actions.length > 0;
                 if (isFgService && !hasActions) {
-                    recordOngoingSkipIfSubscribed(context, cl, sbn, "无交互按钮的前台常驻通知已过滤");
+                    MilinkNotifyHistoryHelper.recordOngoingSkipIfSubscribed(context, cl, sbn, "无交互按钮的前台常驻通知已过滤");
                     return true;
                 }
             }
@@ -373,12 +333,7 @@ public final class MilinkNotificationHelper {
             StatusBarNotification sbn,
             Object notificationMessage
     ) {
-        if (TextUtils.isEmpty(targetDeviceId) || sbn == null || notificationMessage == null) return;
-        String pkg = sbn.getPackageName();
-        if (TextUtils.isEmpty(pkg)) return;
-        synchronized (RECENT_BUILT_MESSAGES) {
-            RECENT_BUILT_MESSAGES.put(targetDeviceId + "|" + pkg, notificationMessage);
-        }
+        MilinkNotifyHistoryHelper.cacheBuiltNotificationMessage(targetDeviceId, sbn, notificationMessage);
     }
 
     public static boolean isRedirectTransActive() {
@@ -392,13 +347,8 @@ public final class MilinkNotificationHelper {
             boolean isRedirectLocal,
             Throwable error
     ) {
-        recordOutgoingTransMessage(
-                resolveProcessorContext(mgrObj),
-                targetDeviceId,
-                notifMsg,
-                isRedirectLocal,
-                error
-        );
+        MilinkNotifyHistoryHelper.recordOutgoingTransFromHook(
+                mgrObj, targetDeviceId, notifMsg, isRedirectLocal, error);
     }
 
     public static void recordOutgoingTransMessage(
@@ -408,60 +358,8 @@ public final class MilinkNotificationHelper {
             boolean isRedirectLocal,
             Throwable error
     ) {
-        captureAppContext(context);
-        if (notifMsg == null) return;
-        try {
-            String pkg = invokeStringGetter(notifMsg, "getPackageName");
-            String title = invokeStringGetter(notifMsg, "getTitle");
-            String content = invokeStringGetter(notifMsg, "getContent");
-            String verifyCode = invokeStringGetter(notifMsg, "getVerifyCode");
-            String focusParam = invokeStringGetter(notifMsg, "getFocusParam");
-            String modeSuffix = !verifyCode.isEmpty()
-                    ? " · 验证码"
-                    : (!focusParam.isEmpty() ? " · 含焦点样式" : "");
-
-            String transport = isRedirectLocal
-                    ? NotifyHistoryStore.TRANSPORT_REDIRECT_LOCAL
-                    : NotifyHistoryStore.TRANSPORT_NEARBY;
-            String status = error == null ? NotifyHistoryStore.STATUS_SENT : NotifyHistoryStore.STATUS_FAILED;
-            String reason;
-            if (error != null) {
-                reason = "发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName());
-            } else if (isRedirectLocal) {
-                reason = "已自动改用附近直连发出" + modeSuffix;
-            } else {
-                reason = "已通过附近直连发出" + modeSuffix;
-            }
-
-            Context bestCtx = context != null ? context : sAppContext;
-            ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
-            String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
-            boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
-            String debugInfo = "transport=" + transport
-                    + "; redirect=" + (isRedirectLocal ? 1 : 0)
-                    + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                    + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                    + (error != null ? "; err=" + error.getClass().getSimpleName() + ":" + safeStr(error.getMessage()) : "");
-            sHistoryStore.recordCoalesced(
-                    bestCtx,
-                    NotifyHistoryStore.CHANNEL_MILINK,
-                    NotifyHistoryStore.DIR_OUTGOING,
-                    pkg,
-                    resolveAppLabel(bestCtx, pkg),
-                    targetDeviceId,
-                    peerName,
-                    title,
-                    content,
-                    transport,
-                    status,
-                    reason,
-                    "",
-                    isLiveFocus ? ("milink_focus_out:" + pkg) : "",
-                    isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L,
-                    debugInfo
-            );
-        } catch (Throwable ignored) {
-        }
+        MilinkNotifyHistoryHelper.recordOutgoingTransMessage(
+                context, targetDeviceId, notifMsg, isRedirectLocal, error);
     }
 
     public static void recordOutgoingCloudMessage(
@@ -470,70 +368,7 @@ public final class MilinkNotificationHelper {
             String pkgName,
             Throwable error
     ) {
-        captureAppContext(context);
-        String pkg = safeStr(pkgName).trim();
-        Object cachedMsg = null;
-        if (!TextUtils.isEmpty(targetDeviceId) && !pkg.isEmpty()) {
-            synchronized (RECENT_BUILT_MESSAGES) {
-                cachedMsg = RECENT_BUILT_MESSAGES.get(targetDeviceId + "|" + pkg);
-            }
-        }
-        String title = cachedMsg != null ? invokeStringGetter(cachedMsg, "getTitle") : "";
-        String content = cachedMsg != null ? invokeStringGetter(cachedMsg, "getContent") : "";
-        String verifyCode = cachedMsg != null ? invokeStringGetter(cachedMsg, "getVerifyCode") : "";
-        String focusParam = cachedMsg != null ? invokeStringGetter(cachedMsg, "getFocusParam") : "";
-        String modeSuffix = !verifyCode.isEmpty()
-                ? " · 验证码"
-                : (!focusParam.isEmpty() ? " · 含焦点样式" : "");
-
-        String status = error == null ? NotifyHistoryStore.STATUS_SENT : NotifyHistoryStore.STATUS_FAILED;
-        String reason = error == null
-                ? ("已通过云端发出" + modeSuffix)
-                : ("云端发送异常: " + (error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName()));
-
-        Context bestCtx = context != null ? context : sAppContext;
-        ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : sHostClassLoader;
-        String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
-        boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
-        String debugInfo = "transport=cloud"
-                + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                + (error != null ? "; err=" + error.getClass().getSimpleName() + ":" + safeStr(error.getMessage()) : "");
-        sHistoryStore.recordCoalesced(
-                bestCtx,
-                NotifyHistoryStore.CHANNEL_MILINK,
-                NotifyHistoryStore.DIR_OUTGOING,
-                pkg,
-                resolveAppLabel(bestCtx, pkg),
-                targetDeviceId,
-                peerName,
-                title,
-                content,
-                NotifyHistoryStore.TRANSPORT_CLOUD,
-                status,
-                reason,
-                "",
-                isLiveFocus ? ("milink_focus_out:" + pkg) : "",
-                isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L,
-                debugInfo
-        );
-    }
-
-    private static final long CLOUD_CALLBACK_TIMEOUT_MS = 20_000L;
-    private static volatile Handler sCloudTimeoutHandler;
-
-    private static Handler ensureCloudTimeoutHandler() {
-        Handler h = sCloudTimeoutHandler;
-        if (h != null) return h;
-        synchronized (MilinkNotificationHelper.class) {
-            if (sCloudTimeoutHandler == null) {
-                try {
-                    sCloudTimeoutHandler = new Handler(Looper.getMainLooper());
-                } catch (Throwable ignored) {
-                }
-            }
-            return sCloudTimeoutHandler;
-        }
+        MilinkNotifyHistoryHelper.recordOutgoingCloudMessage(context, targetDeviceId, pkgName, error);
     }
 
     /**
@@ -548,135 +383,7 @@ public final class MilinkNotificationHelper {
             String pkgName,
             Object callback
     ) {
-        if (callback == null) return null;
-        Class<?> callbackIface = findResponseCallbackInterface(callback.getClass());
-        if (callbackIface == null) return null;
-
-        final Class<?> proxyIface = callbackIface;
-        final AtomicBoolean settled = new AtomicBoolean(false);
-        final Handler timeoutHandler = ensureCloudTimeoutHandler();
-        final Runnable timeoutTask = () -> {
-            if (settled.compareAndSet(false, true)) {
-                recordOutgoingCloudMessage(context, targetDeviceId, pkgName,
-                        new IllegalStateException("云端 " + (CLOUD_CALLBACK_TIMEOUT_MS / 1000L) + " 秒内未返回结果"));
-            }
-        };
-
-        final Object proxyCallback;
-        try {
-            proxyCallback = Proxy.newProxyInstance(proxyIface.getClassLoader(), new Class<?>[]{proxyIface},
-                    (proxy, method, args) -> {
-                        try {
-                            String name = method != null && method.getName() != null ? method.getName() : "";
-                            String lower = name.toLowerCase(Locale.ROOT);
-                            if (lower.contains("success")) {
-                                if (settled.compareAndSet(false, true)) {
-                                    cancelTimeout(timeoutHandler, timeoutTask);
-                                    recordOutgoingCloudMessage(context, targetDeviceId, pkgName,
-                                            extractCloudSuccessFailure(args));
-                                }
-                            } else if (lower.contains("fail") || lower.contains("error")) {
-                                if (settled.compareAndSet(false, true)) {
-                                    cancelTimeout(timeoutHandler, timeoutTask);
-                                    recordOutgoingCloudMessage(context, targetDeviceId, pkgName,
-                                            new IllegalStateException(describeCloudCallbackArgs(args)));
-                                }
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                        try {
-                            return method.invoke(callback, args);
-                        } catch (InvocationTargetException ite) {
-                            throw ite.getCause() != null ? ite.getCause() : ite;
-                        }
-                    });
-        } catch (Throwable ignored) {
-            return null;
-        }
-
-        if (timeoutHandler != null) {
-            try {
-                timeoutHandler.postDelayed(timeoutTask, CLOUD_CALLBACK_TIMEOUT_MS);
-            } catch (Throwable ignored) {
-            }
-        }
-        return proxyCallback;
-    }
-
-    private static Class<?> findResponseCallbackInterface(Class<?> cls) {
-        Class<?> cur = cls;
-        while (cur != null) {
-            try {
-                for (Class<?> itf : cur.getInterfaces()) {
-                    if (itf != null && itf.getName().contains("ResponseCallback")) {
-                        return itf;
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            cur = cur.getSuperclass();
-        }
-        return null;
-    }
-
-    private static void cancelTimeout(Handler handler, Runnable task) {
-        if (handler == null || task == null) return;
-        try {
-            handler.removeCallbacks(task);
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static Throwable extractCloudSuccessFailure(Object[] args) {
-        if (args == null || args.length == 0) return null;
-        int httpCode = -1;
-        if (args[0] instanceof Number) {
-            httpCode = ((Number) args[0]).intValue();
-        }
-        Object body = args.length > 1 ? args[1] : null;
-        int bizCode = 0;
-        String bizResult = "";
-        String bizDesc = "";
-        String bizReason = "";
-        if (body != null) {
-            bizCode = invokeIntGetter(body, "getCode", 0);
-            bizResult = invokeStringGetter(body, "getResult");
-            bizDesc = invokeStringGetter(body, "getDescription");
-            bizReason = invokeStringGetter(body, "getReason");
-        }
-        String detail = !bizReason.isEmpty() ? bizReason : bizDesc;
-
-        if (httpCode > 0 && (httpCode < 200 || httpCode >= 300)) {
-            return new IllegalStateException("HTTP " + httpCode + (detail.isEmpty() ? "" : ": " + detail));
-        }
-        boolean okResult = "ok".equalsIgnoreCase(bizResult);
-        if ("error".equalsIgnoreCase(bizResult)
-                || (bizCode != 0 && !(bizCode == 200 && okResult))) {
-            return new IllegalStateException("云端拒绝 (" + bizCode + ")"
-                    + (detail.isEmpty() ? "" : ": " + detail));
-        }
-        return null;
-    }
-
-    private static int invokeIntGetter(Object target, String methodName, int fallback) {
-        if (target == null) return fallback;
-        try {
-            Object val = target.getClass().getMethod(methodName).invoke(target);
-            if (val instanceof Number) return ((Number) val).intValue();
-        } catch (Throwable ignored) {
-        }
-        return fallback;
-    }
-
-    private static String describeCloudCallbackArgs(Object[] args) {
-        if (args == null || args.length == 0) return "未知错误";
-        StringBuilder sb = new StringBuilder();
-        for (Object arg : args) {
-            if (arg == null) continue;
-            if (sb.length() > 0) sb.append(", ");
-            sb.append(arg);
-        }
-        return sb.length() > 0 ? sb.toString() : "未知错误";
+        return MilinkNotifyHistoryHelper.wrapCloudSendCallback(context, targetDeviceId, pkgName, callback);
     }
 
     /**
@@ -700,10 +407,7 @@ public final class MilinkNotificationHelper {
         if (isKnownAppPkg(context, cl, pkgName)) {
             return false;
         }
-        Object msg;
-        synchronized (RECENT_BUILT_MESSAGES) {
-            msg = RECENT_BUILT_MESSAGES.get(targetDeviceId + "|" + pkgName);
-        }
+        Object msg = MilinkNotifyHistoryHelper.getCachedBuiltNotificationMessage(targetDeviceId, pkgName);
         if (msg == null) {
             return false;
         }
@@ -732,7 +436,7 @@ public final class MilinkNotificationHelper {
         return ok;
     }
 
-    private static boolean publishContinuityTransMessage(
+    static boolean publishContinuityTransMessage(
             Context context,
             ClassLoader cl,
             String targetDeviceId,
@@ -763,7 +467,7 @@ public final class MilinkNotificationHelper {
                         }
                     }
                 }
-                boolean forceWlan = CLASS_MMF_APP_CATALOG.equals(className);
+                boolean forceWlan = MilinkRemoteAppCatalogHelper.CLASS_MMF_APP_CATALOG.equals(className);
                 if (forceWlan) {
                     FORCE_WLAN_OVERRIDE.set(Boolean.TRUE);
                 }
@@ -814,80 +518,13 @@ public final class MilinkNotificationHelper {
             String className = safeStr(entityCls.getMethod("getClassName").invoke(entity));
             String methodName = safeStr(entityCls.getMethod("getMethodName").invoke(entity));
 
-            if (CLASS_MMF_APP_CATALOG.equals(className)) {
-                Method getMethod = entityCls.getMethod("get", String.class);
-                if (METHOD_QUERY_APPS.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
-                    final String replyTarget = senderDeviceId;
-                    String reqId = safeStr(getMethod.invoke(entity, "reqId"));
-                    if (reqId.isEmpty()) reqId = String.valueOf(System.currentTimeMillis());
-                    final String finalReqId = reqId;
-                    IO_EXECUTOR.execute(() -> {
-                        try {
-                            String encoded = encodeAppCatalogPayload(buildLocalAppCatalogArray(context));
-                            if (encoded.length() <= APP_CATALOG_CHUNK_CHARS) {
-                                publishContinuityTransMessage(
-                                        context,
-                                        cl,
-                                        replyTarget,
-                                        CLASS_MMF_APP_CATALOG,
-                                        METHOD_APPS_LIST,
-                                        Collections.singletonMap("payload", encoded)
-                                );
-                            } else {
-                                int len = encoded.length();
-                                int total = (len + APP_CATALOG_CHUNK_CHARS - 1) / APP_CATALOG_CHUNK_CHARS;
-                                for (int idx = 0; idx < total; idx++) {
-                                    int start = idx * APP_CATALOG_CHUNK_CHARS;
-                                    int end = Math.min(len, start + APP_CATALOG_CHUNK_CHARS);
-                                    Map<String, Object> fields = new LinkedHashMap<>();
-                                    fields.put("reqId", finalReqId);
-                                    fields.put("idx", String.valueOf(idx));
-                                    fields.put("total", String.valueOf(total));
-                                    fields.put("chunk", encoded.substring(start, end));
-                                    publishContinuityTransMessage(
-                                            context,
-                                            cl,
-                                            replyTarget,
-                                            CLASS_MMF_APP_CATALOG,
-                                            METHOD_APPS_CHUNK,
-                                            fields
-                                    );
-                                    if (idx + 1 < total) {
-                                        try {
-                                            Thread.sleep(25);
-                                        } catch (InterruptedException ignored) {
-                                        }
-                                    }
-                                }
-                            }
-                        } catch (Throwable ignored) {
-                        }
-                    });
-                    return true;
-                }
-                if (METHOD_APPS_LIST.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
-                    Object rawPayload = getMethod.invoke(entity, "payload");
-                    finishRemoteAppsAssembly(context, senderDeviceId, safeStr(rawPayload));
-                    return true;
-                }
-                if (METHOD_APPS_CHUNK.equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
-                    String reqId = safeStr(getMethod.invoke(entity, "reqId"));
-                    int idx = parseIntSafe(safeStr(getMethod.invoke(entity, "idx")), -1);
-                    int total = parseIntSafe(safeStr(getMethod.invoke(entity, "total")), 0);
-                    String chunk = safeStr(getMethod.invoke(entity, "chunk"));
-                    if (!reqId.isEmpty() && total > 0 && idx >= 0 && idx < total) {
-                        String assembled = appendCatalogChunk(senderDeviceId, reqId, idx, total, chunk);
-                        if (assembled != null) {
-                            finishRemoteAppsAssembly(context, senderDeviceId, assembled);
-                        }
-                    }
-                    return true;
-                }
-                return true;
+            if (MilinkRemoteAppCatalogHelper.CLASS_MMF_APP_CATALOG.equals(className)) {
+                return MilinkRemoteAppCatalogHelper.handleCatalogMessage(
+                        context, cl, senderDeviceId, entity, entityCls, methodName);
             }
 
             if ("noti_post".equals(className) && "trans".equals(methodName) && !TextUtils.isEmpty(senderDeviceId)) {
-                RECENT_NEARBY_SENDERS.put(senderDeviceId, System.currentTimeMillis());
+                MilinkNotifyHistoryHelper.noteNearbySender(senderDeviceId);
             }
             if (!isLegacyServer || !"noti_post".equals(className) || !"trans".equals(methodName)) {
                 return false;
@@ -914,7 +551,7 @@ public final class MilinkNotificationHelper {
                 Method allowedMethod = procCls.getDeclaredMethod("isCrossDeviceNotifyAllowed", Context.class);
                 allowedMethod.setAccessible(true);
                 if (!Boolean.TRUE.equals(allowedMethod.invoke(null, context))) {
-                    recordIncomingNotificationMessage(
+                    MilinkNotifyHistoryHelper.recordIncomingNotificationMessage(
                             context, notifMsg, -1, true, "接收端跨设备通知总开关未开启");
                     return true;
                 }
@@ -922,7 +559,7 @@ public final class MilinkNotificationHelper {
             }
 
             if (isLegacyNotificationBlockedBySubscription(context, cl, resolvedSender, msgPkg)) {
-                recordIncomingNotificationMessage(
+                MilinkNotifyHistoryHelper.recordIncomingNotificationMessage(
                         context, notifMsg, -1, true, "未在接收订阅应用列表或来源设备开关未开启");
                 return true;
             }
@@ -939,7 +576,7 @@ public final class MilinkNotificationHelper {
             if (presenter != null) {
                 presenter.getClass().getMethod("handlerNotification", notifData.getClass())
                         .invoke(presenter, notifData);
-                recordIncomingNotificationMessage(context, notifMsg, 1, true, null);
+                MilinkNotifyHistoryHelper.recordIncomingNotificationMessage(context, notifMsg, 1, true, null);
             }
             return true;
         } catch (Throwable ignored) {
@@ -1249,7 +886,7 @@ public final class MilinkNotificationHelper {
             }
         }
         Context procCtx = resolveProcessorContext(processor);
-        recordIncomingNotificationMessage(procCtx, notificationMessage, finalShowType, false, null);
+        MilinkNotifyHistoryHelper.recordIncomingNotificationMessage(procCtx, notificationMessage, finalShowType, false, null);
         return finalShowType;
     }
 
@@ -1468,84 +1105,13 @@ public final class MilinkNotificationHelper {
         // 读取本机作为发送端被订阅的设备 (notification_trans_feature)
         root.put("sendSubscriptions", readSubscriptionsJson(context, cl, FEATURE_TRANS));
         // 附带已缓存的对端应用名映射与列表快照，使卡片摘要与编辑弹窗优先显示对端真实应用名
-        appendCachedRemoteAppSummaries(context, root);
+        MilinkRemoteAppCatalogHelper.appendCachedRemoteAppSummaries(context, root);
 
         return root;
     }
 
     public static JSONObject handleFetchRemoteApps(Context context, ClassLoader cl, JSONObject payload) throws Exception {
-        String deviceId = payload.getString("deviceId");
-        boolean forceRefresh = payload.optBoolean("forceRefresh", true);
-        if (isPadBuild() && FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)) {
-            ensureNotificationServicesEnabled(context, cl);
-        }
-
-        JSONObject cached = readRemoteAppsCache(context, deviceId);
-        if (!forceRefresh && cached != null) {
-            long updatedAt = cached.optLong("updatedAt", 0L);
-            if (System.currentTimeMillis() - updatedAt <= CACHE_FRESH_MS) {
-                JSONObject out = new JSONObject();
-                out.put("success", true);
-                out.put("deviceId", deviceId);
-                out.put("source", "remote_cache");
-                out.put("stale", false);
-                out.put("updatedAt", updatedAt);
-                out.put("apps", cached.optJSONArray("apps"));
-                return out;
-            }
-        }
-
-        CountDownLatch latch = new CountDownLatch(1);
-        PENDING_APP_CATALOG_LATCHES.put(deviceId, latch);
-        String reqId = String.valueOf(System.currentTimeMillis());
-        boolean sent = publishContinuityTransMessage(
-                context,
-                cl,
-                deviceId,
-                CLASS_MMF_APP_CATALOG,
-                METHOD_QUERY_APPS,
-                Collections.singletonMap("reqId", reqId)
-        );
-        boolean arrived = sent && latch.await(6000, TimeUnit.MILLISECONDS);
-        PENDING_APP_CATALOG_LATCHES.remove(deviceId, latch);
-
-        if (arrived) {
-            JSONObject live = readRemoteAppsCache(context, deviceId);
-            if (live != null) {
-                JSONObject out = new JSONObject();
-                out.put("success", true);
-                out.put("deviceId", deviceId);
-                out.put("source", "remote_live");
-                out.put("stale", false);
-                out.put("updatedAt", live.optLong("updatedAt", System.currentTimeMillis()));
-                out.put("apps", live.optJSONArray("apps"));
-                return out;
-            }
-        }
-
-        JSONObject staleCache = readRemoteAppsCache(context, deviceId);
-        if (staleCache != null) {
-            JSONObject out = new JSONObject();
-            out.put("success", true);
-            out.put("deviceId", deviceId);
-            out.put("source", "remote_stale_cache");
-            out.put("stale", true);
-            out.put("updatedAt", staleCache.optLong("updatedAt", 0L));
-            out.put("apps", staleCache.optJSONArray("apps"));
-            return out;
-        }
-
-        JSONObject out = new JSONObject();
-        out.put("success", false);
-        out.put("deviceId", deviceId);
-        out.put("source", "unavailable");
-        out.put("stale", false);
-        out.put("updatedAt", 0L);
-        out.put("apps", new JSONArray());
-        out.put("message", sent
-                ? "对方设备暂未响应应用列表请求（可能离线或未启用本模块）"
-                : "当前跨设备连接未就绪，请确认对方在局域网内并开启互联");
-        return out;
+        return MilinkRemoteAppCatalogHelper.handleFetchRemoteApps(context, cl, payload);
     }
 
     public static JSONObject handleSetPadReceiveState(Context context, ClassLoader cl, JSONObject payload) throws Exception {
@@ -2094,239 +1660,6 @@ public final class MilinkNotificationHelper {
         }
     }
 
-    private static void finishRemoteAppsAssembly(Context context, String senderDeviceId, String rawPayload) {
-        JSONArray appsArr = decodeAppCatalogPayload(rawPayload);
-        if (appsArr != null) {
-            storeRemoteAppsCache(context, senderDeviceId, appsArr);
-            CountDownLatch latch = PENDING_APP_CATALOG_LATCHES.remove(senderDeviceId);
-            if (latch != null) {
-                latch.countDown();
-            }
-        }
-    }
-
-    private static String appendCatalogChunk(String senderDeviceId, String reqId, int idx, int total, String chunk) {
-        String key = senderDeviceId + "|" + reqId;
-        long now = System.currentTimeMillis();
-        synchronized (APP_CATALOG_CHUNK_BUFFERS) {
-            APP_CATALOG_CHUNK_BUFFERS.entrySet().removeIf(e -> now - e.getValue().createdAt > 30_000L);
-            ChunkAssembly buf = APP_CATALOG_CHUNK_BUFFERS.get(key);
-            if (buf == null || buf.total != total) {
-                buf = new ChunkAssembly(total);
-                APP_CATALOG_CHUNK_BUFFERS.put(key, buf);
-            }
-            if (buf.parts[idx] == null) {
-                buf.parts[idx] = chunk;
-                buf.received++;
-            }
-            if (buf.received < buf.total) {
-                return null;
-            }
-            APP_CATALOG_CHUNK_BUFFERS.remove(key);
-            StringBuilder sb = new StringBuilder(buf.total * APP_CATALOG_CHUNK_CHARS);
-            for (int i = 0; i < buf.total; i++) {
-                if (buf.parts[i] != null) sb.append(buf.parts[i]);
-            }
-            return sb.toString();
-        }
-    }
-
-    private static int parseIntSafe(String s, int fallback) {
-        try {
-            return (int) Double.parseDouble(s);
-        } catch (Throwable ignored) {
-            return fallback;
-        }
-    }
-
-    private static JSONArray buildLocalAppCatalogArray(Context context) {
-        JSONArray result = new JSONArray();
-        try {
-            PackageManager pm = context.getPackageManager();
-            if (pm == null) return result;
-            Set<String> launchable = new LinkedHashSet<>();
-            try {
-                Intent mainIntent = new Intent(Intent.ACTION_MAIN);
-                mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
-                List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
-                if (resolved != null) {
-                    for (ResolveInfo ri : resolved) {
-                        if (ri != null && ri.activityInfo != null && ri.activityInfo.packageName != null) {
-                            launchable.add(ri.activityInfo.packageName);
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-
-            List<ApplicationInfo> allApps = pm.getInstalledApplications(0);
-            if (allApps == null) return result;
-            List<Object[]> entries = new ArrayList<>();
-            for (ApplicationInfo ai : allApps) {
-                if (ai == null || TextUtils.isEmpty(ai.packageName)) continue;
-                String pkg = ai.packageName;
-                boolean isSystem = (ai.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
-                boolean isUpdatedSystem = (ai.flags & ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) != 0;
-                boolean systemOnly = isSystem && !isUpdatedSystem;
-                if (systemOnly && !launchable.contains(pkg) && !"com.android.mms".equals(pkg)) {
-                    continue;
-                }
-                String label = pkg;
-                try {
-                    CharSequence cs = pm.getApplicationLabel(ai);
-                    if (!TextUtils.isEmpty(cs)) {
-                        label = cs.toString();
-                    }
-                } catch (Throwable ignored) {
-                }
-                entries.add(new Object[]{pkg, label, systemOnly ? 1 : 0});
-            }
-            Collections.sort(entries, new Comparator<Object[]>() {
-                @Override
-                public int compare(Object[] a, Object[] b) {
-                    int sysCmp = Integer.compare((Integer) a[2], (Integer) b[2]);
-                    if (sysCmp != 0) return sysCmp;
-                    return ((String) a[1]).compareToIgnoreCase((String) b[1]);
-                }
-            });
-            for (Object[] item : entries) {
-                JSONArray row = new JSONArray();
-                row.put(item[0]);
-                row.put(item[1]);
-                row.put(item[2]);
-                result.put(row);
-            }
-        } catch (Throwable ignored) {
-        }
-        return result;
-    }
-
-    private static String encodeAppCatalogPayload(JSONArray compactRows) {
-        try {
-            byte[] raw = compactRows.toString().getBytes(StandardCharsets.UTF_8);
-            ByteArrayOutputStream bos = new ByteArrayOutputStream();
-            try (GZIPOutputStream gz = new GZIPOutputStream(bos)) {
-                gz.write(raw);
-            }
-            return "gz:" + Base64.encodeToString(bos.toByteArray(), Base64.NO_WRAP);
-        } catch (Throwable ignored) {
-            return compactRows.toString();
-        }
-    }
-
-    private static JSONArray decodeAppCatalogPayload(String payload) {
-        if (TextUtils.isEmpty(payload)) return null;
-        try {
-            String jsonText;
-            if (payload.startsWith("gz:")) {
-                byte[] compressed = Base64.decode(payload.substring(3), Base64.NO_WRAP);
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                byte[] buf = new byte[4096];
-                try (GZIPInputStream gz = new GZIPInputStream(new ByteArrayInputStream(compressed))) {
-                    int n;
-                    while ((n = gz.read(buf)) >= 0) {
-                        bos.write(buf, 0, n);
-                    }
-                }
-                jsonText = new String(bos.toByteArray(), StandardCharsets.UTF_8);
-            } else {
-                jsonText = payload;
-            }
-            JSONArray rawArr = new JSONArray(jsonText);
-            JSONArray normalized = new JSONArray();
-            for (int i = 0; i < rawArr.length(); i++) {
-                Object elem = rawArr.opt(i);
-                if (elem instanceof JSONArray) {
-                    JSONArray row = (JSONArray) elem;
-                    String pkg = row.optString(0, "");
-                    if (pkg.isEmpty()) continue;
-                    JSONObject obj = new JSONObject();
-                    obj.put("packageName", pkg);
-                    obj.put("label", row.optString(1, pkg));
-                    obj.put("isSystem", row.optInt(2, 0) != 0);
-                    normalized.put(obj);
-                } else if (elem instanceof JSONObject) {
-                    JSONObject obj = (JSONObject) elem;
-                    if (!obj.optString("packageName", "").isEmpty()) {
-                        normalized.put(obj);
-                    }
-                }
-            }
-            return normalized;
-        } catch (Throwable ignored) {
-            return null;
-        }
-    }
-
-    private static void storeRemoteAppsCache(Context context, String deviceId, JSONArray apps) {
-        if (context == null || TextUtils.isEmpty(deviceId) || apps == null) return;
-        try {
-            JSONObject cache = new JSONObject();
-            cache.put("updatedAt", System.currentTimeMillis());
-            cache.put("apps", apps);
-            MEMORY_REMOTE_APPS.put(deviceId, cache);
-            SharedPreferences sp = context.getSharedPreferences(PREF_REMOTE_APPS_CACHE, Context.MODE_PRIVATE);
-            sp.edit().putString("dev_" + deviceId, cache.toString()).apply();
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static JSONObject readRemoteAppsCache(Context context, String deviceId) {
-        if (TextUtils.isEmpty(deviceId)) return null;
-        JSONObject mem = MEMORY_REMOTE_APPS.get(deviceId);
-        if (mem != null) return mem;
-        if (context == null) return null;
-        try {
-            SharedPreferences sp = context.getSharedPreferences(PREF_REMOTE_APPS_CACHE, Context.MODE_PRIVATE);
-            String raw = sp.getString("dev_" + deviceId, null);
-            if (!TextUtils.isEmpty(raw)) {
-                JSONObject obj = new JSONObject(raw);
-                MEMORY_REMOTE_APPS.put(deviceId, obj);
-                return obj;
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
-    }
-
-    private static void appendCachedRemoteAppSummaries(Context context, JSONObject root) {
-        if (context == null || root == null) return;
-        try {
-            JSONObject labels = new JSONObject();
-            JSONObject cachedCaches = new JSONObject();
-            SharedPreferences sp = context.getSharedPreferences(PREF_REMOTE_APPS_CACHE, Context.MODE_PRIVATE);
-            Map<String, ?> all = sp.getAll();
-            for (Map.Entry<String, ?> entry : all.entrySet()) {
-                String key = entry.getKey();
-                if (key == null || !key.startsWith("dev_")) continue;
-                String devId = key.substring(4);
-                Object val = entry.getValue();
-                if (!(val instanceof String)) continue;
-                try {
-                    JSONObject devObj = new JSONObject((String) val);
-                    MEMORY_REMOTE_APPS.putIfAbsent(devId, devObj);
-                    cachedCaches.put(devId, devObj);
-                    JSONArray apps = devObj.optJSONArray("apps");
-                    if (apps != null) {
-                        for (int i = 0; i < apps.length(); i++) {
-                            JSONObject a = apps.optJSONObject(i);
-                            if (a == null) continue;
-                            String p = a.optString("packageName", "");
-                            String l = a.optString("label", "");
-                            if (!p.isEmpty() && !l.isEmpty() && !labels.has(p)) {
-                                labels.put(p, l);
-                            }
-                        }
-                    }
-                } catch (Throwable ignored) {
-                }
-            }
-            root.put("remoteAppLabels", labels);
-            root.put("remoteAppsCaches", cachedCaches);
-        } catch (Throwable ignored) {
-        }
-    }
-
     public static boolean isCrossDeviceServiceProcess(Context context) {
         String proc = getCurrentProcessName(context);
         return "com.milink.crossdeviceservice".equals(proc) || proc.endsWith(":crossdeviceservice");
@@ -2344,344 +1677,22 @@ public final class MilinkNotificationHelper {
     }
 
     public static JSONObject handleGetHistory(Context context, ClassLoader cl) throws Exception {
-        captureAppContext(context);
-        if (cl != null) {
-            sHostClassLoader = cl;
-        }
-        warmDeviceNameCache(context, cl, true);
-        JSONObject res = sHistoryStore.exportJson(context);
-        JSONArray arr = res.optJSONArray("entries");
-        String localId = sLocalDeviceId;
-        String localName = sLocalDeviceName;
-        if (arr != null) {
-            for (int i = 0; i < arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                String peerId = item.optString("peerId", "").trim();
-                String currentPeerName = item.optString("peerName", "").trim();
-                if (!peerId.isEmpty() && !peerId.equals(localId)) {
-                    String resolvedPeer = lookupDeviceName(peerId);
-                    boolean poisonedAsLocal = !localName.isEmpty() && currentPeerName.equals(localName)
-                            && !resolvedPeer.isEmpty() && !resolvedPeer.equals(localName);
-                    if (!resolvedPeer.isEmpty() && (currentPeerName.isEmpty() || poisonedAsLocal)) {
-                        item.put("peerName", resolvedPeer);
-                    }
-                }
-                String pkg = item.optString("packageName", "").trim();
-                if (!pkg.isEmpty() && item.optString("appName", "").trim().isEmpty()) {
-                    String resolvedApp = resolveAppLabel(context, pkg);
-                    if (!resolvedApp.isEmpty()) {
-                        item.put("appName", resolvedApp);
-                    }
-                }
-            }
-        }
-        return res;
+        return MilinkNotifyHistoryHelper.handleGetHistory(context, cl);
     }
 
     public static JSONObject handleClearHistory(Context context) throws Exception {
-        captureAppContext(context);
-        return sHistoryStore.clear(context);
+        return MilinkNotifyHistoryHelper.handleClearHistory(context);
     }
 
     public static JSONObject handleDeleteHistoryEntry(Context context, JSONObject payload) throws Exception {
-        captureAppContext(context);
-        String id = payload != null ? payload.optString("id", "") : "";
-        return sHistoryStore.deleteEntry(context, id);
+        return MilinkNotifyHistoryHelper.handleDeleteHistoryEntry(context, payload);
     }
 
     public static JSONObject handleSetHistoryConfig(Context context, JSONObject payload) throws Exception {
-        captureAppContext(context);
-        Boolean enabled = (payload != null && payload.has("enabled")) ? payload.optBoolean("enabled") : null;
-        Boolean hideContent = (payload != null && payload.has("hideContent")) ? payload.optBoolean("hideContent") : null;
-        Boolean debugLog = (payload != null && payload.has("debugLog")) ? payload.optBoolean("debugLog") : null;
-        return sHistoryStore.setConfig(context, enabled, hideContent, debugLog);
+        return MilinkNotifyHistoryHelper.handleSetHistoryConfig(context, payload);
     }
 
-    private static void recordIncomingNotificationMessage(
-            Context context,
-            Object notifMsg,
-            int showType,
-            boolean forcedNearby,
-            String customReason
-    ) {
-        captureAppContext(context);
-        if (notifMsg == null) return;
-        try {
-            String pkg = invokeStringGetter(notifMsg, "getPackageName");
-            String senderId = invokeStringGetter(notifMsg, "getSenderDeviceId");
-            String senderName = invokeStringGetter(notifMsg, "getDeviceName");
-            if (!senderId.isEmpty() && !senderName.isEmpty()) {
-                DEVICE_NAME_CACHE.putIfAbsent(senderId, senderName);
-            }
-            String title = invokeStringGetter(notifMsg, "getTitle");
-            String content = invokeStringGetter(notifMsg, "getContent");
-            String focusParam = invokeStringGetter(notifMsg, "getFocusParam");
-            String verifyCode = invokeStringGetter(notifMsg, "getVerifyCode");
-
-            boolean isNearby = forcedNearby;
-            if (!isNearby && !senderId.isEmpty()) {
-                Long seenAt = RECENT_NEARBY_SENDERS.get(senderId);
-                if (seenAt != null && (System.currentTimeMillis() - seenAt) < 5_000L) {
-                    isNearby = true;
-                }
-            }
-            String transport = isNearby ? NotifyHistoryStore.TRANSPORT_NEARBY : NotifyHistoryStore.TRANSPORT_CLOUD;
-            String modeSuffix = !verifyCode.isEmpty()
-                    ? " · 验证码"
-                    : (!focusParam.isEmpty() ? " · 含焦点样式" : "");
-
-            String status;
-            String reason;
-            if (customReason != null && !customReason.isEmpty()) {
-                status = NotifyHistoryStore.STATUS_BLOCKED;
-                reason = customReason;
-            } else if (showType == -1) {
-                status = NotifyHistoryStore.STATUS_BLOCKED;
-                reason = "仅支持默认 6 款应用（可在设置开启「支持全部第三方应用」）";
-            } else if (showType == 0) {
-                status = NotifyHistoryStore.STATUS_SKIPPED;
-                reason = "系统设为静默，未在本机弹出";
-            } else if (showType == 2) {
-                status = NotifyHistoryStore.STATUS_RECEIVED;
-                reason = "已收到 · 支持小窗打开镜像" + modeSuffix;
-            } else {
-                status = NotifyHistoryStore.STATUS_RECEIVED;
-                reason = "已收到 · 弹窗展示" + modeSuffix;
-            }
-
-            Context bestCtx = context != null ? context : sAppContext;
-            boolean isLiveFocus = (showType == 1 || showType == 2) && !focusParam.isEmpty() && verifyCode.isEmpty();
-            String debugInfo = "showType=" + showType
-                    + "; forcedNearby=" + (forcedNearby ? 1 : 0)
-                    + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                    + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                    + "; allApps=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0);
-            sHistoryStore.recordCoalesced(
-                    bestCtx,
-                    NotifyHistoryStore.CHANNEL_MILINK,
-                    NotifyHistoryStore.DIR_INCOMING,
-                    pkg,
-                    resolveAppLabel(bestCtx, pkg),
-                    senderId,
-                    !senderName.isEmpty() ? senderName : lookupDeviceName(senderId),
-                    title,
-                    content,
-                    transport,
-                    status,
-                    reason,
-                    "",
-                    isLiveFocus ? ("milink_focus_in:" + pkg) : "",
-                    isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L,
-                    debugInfo
-            );
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static void recordOngoingSkipIfSubscribed(
-            Context context,
-            ClassLoader cl,
-            StatusBarNotification sbn,
-            String reason
-    ) {
-        if (sbn == null || sbn.getNotification() == null) return;
-        String pkg = safeStr(sbn.getPackageName()).trim();
-        if (pkg.isEmpty() || !isPkgSubscribedForTransCached(context, cl, pkg)) {
-            return;
-        }
-        Notification n = sbn.getNotification();
-        Bundle extras = n.extras;
-        String title = "";
-        String content = "";
-        if (extras != null) {
-            CharSequence t = extras.getCharSequence(Notification.EXTRA_TITLE);
-            CharSequence c = extras.getCharSequence(Notification.EXTRA_TEXT);
-            if (t != null) title = t.toString();
-            if (c != null) content = c.toString();
-        }
-        Context bestCtx = context != null ? context : sAppContext;
-        String debugInfo = "stage=ongoing_skip; allApps="
-                + (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0);
-        sHistoryStore.recordCoalesced(
-                bestCtx,
-                NotifyHistoryStore.CHANNEL_MILINK,
-                NotifyHistoryStore.DIR_OUTGOING,
-                pkg,
-                resolveAppLabel(bestCtx, pkg),
-                "",
-                "",
-                title,
-                content,
-                "",
-                NotifyHistoryStore.STATUS_SKIPPED,
-                reason,
-                "",
-                "",
-                0L,
-                debugInfo
-        );
-    }
-
-    private static boolean isPkgSubscribedForTransCached(Context context, ClassLoader cl, String pkg) {
-        long now = System.currentTimeMillis();
-        if (now - sSubscribedPkgsLoadedAtMs > 10_000L && context != null && cl != null) {
-            Set<String> next = new LinkedHashSet<>();
-            try {
-                Class<?> smCls = cl.loadClass(CLS_SUBSCRIPTION_MANAGER);
-                Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
-                Object sm = ctor.newInstance(context, FEATURE_TRANS);
-                Object listObj = smCls.getMethod("getSubDeviceAppList").invoke(sm);
-                if (listObj instanceof Collection) {
-                    for (Object info : (Collection<?>) listObj) {
-                        if (info == null) continue;
-                        int sw = ((Number) info.getClass().getMethod("getDeviceSwitch").invoke(info)).intValue();
-                        if (sw != 1) continue;
-                        Object appList = info.getClass().getMethod("getSubscriptionAppInfoList").invoke(info);
-                        if (appList instanceof Collection) {
-                            for (Object appInfo : (Collection<?>) appList) {
-                                if (appInfo == null) continue;
-                                String p = safeStr(appInfo.getClass().getMethod("getPackageName").invoke(appInfo)).trim();
-                                if (!p.isEmpty()) next.add(p);
-                            }
-                        }
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-            sSubscribedTransPkgs = next;
-            sSubscribedPkgsLoadedAtMs = now;
-        }
-        return sSubscribedTransPkgs.contains(pkg);
-    }
-
-    private static void warmDeviceNameCache(Context context, ClassLoader cl, boolean force) {
-        if (context == null) return;
-        ClassLoader effectiveCl = cl != null ? cl : (sHostClassLoader != null ? sHostClassLoader : context.getClassLoader());
-        if (effectiveCl == null) return;
-        long now = System.currentTimeMillis();
-        if (!force && (now - sDeviceNamesWarmedAtMs) < 30_000L && !DEVICE_NAME_CACHE.isEmpty()) {
-            return;
-        }
-        sDeviceNamesWarmedAtMs = now;
-        try {
-            Class<?> nmCls = effectiveCl.loadClass("com.xiaomi.continuity.networking.NetworkingManager");
-            Object nm = nmCls.getMethod("getInstance", Context.class).invoke(null, context);
-            Object localInfo = nm != null ? nmCls.getMethod("getLocalDeviceInfo").invoke(nm) : null;
-            if (localInfo != null) {
-                String lid = safeStr(localInfo.getClass().getMethod("getDeviceId").invoke(localInfo)).trim();
-                String lname = safeStr(localInfo.getClass().getMethod("getDeviceName").invoke(localInfo)).trim();
-                if (!lid.isEmpty()) sLocalDeviceId = lid;
-                if (!lname.isEmpty()) sLocalDeviceName = lname;
-            }
-            Object listObj = nm != null ? nmCls.getMethod("getTrustedDeviceList").invoke(nm) : null;
-            if (listObj instanceof Collection) {
-                for (Object td : (Collection<?>) listObj) {
-                    if (td == null) continue;
-                    String id = safeStr(td.getClass().getMethod("getDeviceId").invoke(td)).trim();
-                    String name = safeStr(td.getClass().getMethod("getDeviceName").invoke(td)).trim();
-                    if (!id.isEmpty() && !name.isEmpty() && !id.equals(sLocalDeviceId)) {
-                        DEVICE_NAME_CACHE.put(id, name);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        // 离线已订阅设备（如已关机/断网的 Redmi K40）不在 getTrustedDeviceList() 中，需补充从 SubscriptionManager 缓存名称
-        try {
-            Class<?> smCls = effectiveCl.loadClass(CLS_SUBSCRIPTION_MANAGER);
-            Constructor<?> ctor = smCls.getConstructor(Context.class, String.class);
-            Object sm = ctor.newInstance(context, FEATURE_TRANS);
-            Object listObj = smCls.getMethod("getSubDeviceAppList").invoke(sm);
-            if (listObj instanceof Collection) {
-                for (Object info : (Collection<?>) listObj) {
-                    if (info == null) continue;
-                    String id = safeStr(info.getClass().getMethod("getDeviceId").invoke(info)).trim();
-                    String name = safeStr(info.getClass().getMethod("getDeviceName").invoke(info)).trim();
-                    if (!id.isEmpty() && !name.isEmpty() && !id.equals(sLocalDeviceId)) {
-                        DEVICE_NAME_CACHE.putIfAbsent(id, name);
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    private static String resolveDeviceName(Context context, ClassLoader cl, String deviceId) {
-        if (deviceId == null || deviceId.trim().isEmpty()) return "";
-        String cleanId = deviceId.trim();
-        String cached = DEVICE_NAME_CACHE.get(cleanId);
-        if (cached != null && !cached.isEmpty() && (!cached.equals(sLocalDeviceName) || cleanId.equals(sLocalDeviceId))) {
-            return cached;
-        }
-        warmDeviceNameCache(context, cl, true);
-        String resolved = DEVICE_NAME_CACHE.get(cleanId);
-        return resolved != null ? resolved : "";
-    }
-
-    private static String lookupDeviceName(String deviceId) {
-        if (deviceId == null || deviceId.trim().isEmpty()) return "";
-        String v = DEVICE_NAME_CACHE.get(deviceId.trim());
-        return v != null ? v : "";
-    }
-
-    private static String resolveAppLabel(Context context, String pkg) {
-        if (pkg == null || pkg.trim().isEmpty()) return "";
-        String cleanPkg = pkg.trim();
-        String cached = LOCAL_APP_LABEL_CACHE.get(cleanPkg);
-        if (cached != null) return cached;
-
-        String label = "";
-        if (context != null) {
-            try {
-                PackageManager pm = context.getPackageManager();
-                if (pm != null) {
-                    ApplicationInfo ai = pm.getApplicationInfo(cleanPkg, 0);
-                    CharSequence cs = pm.getApplicationLabel(ai);
-                    if (cs != null && !cs.toString().trim().isEmpty() && !cleanPkg.equals(cs.toString().trim())) {
-                        label = cs.toString().trim();
-                    }
-                }
-            } catch (Throwable ignored) {
-            }
-        }
-        if (label.isEmpty() && context != null) {
-            label = lookupCachedRemoteAppLabel(context, cleanPkg);
-        }
-        if (!label.isEmpty()) {
-            LOCAL_APP_LABEL_CACHE.put(cleanPkg, label);
-        }
-        return label;
-    }
-
-    private static String lookupCachedRemoteAppLabel(Context context, String pkg) {
-        try {
-            if (MEMORY_REMOTE_APPS.isEmpty()) {
-                SharedPreferences sp = context.getSharedPreferences(PREF_REMOTE_APPS_CACHE, Context.MODE_PRIVATE);
-                Map<String, ?> all = sp.getAll();
-                for (Map.Entry<String, ?> entry : all.entrySet()) {
-                    if (entry.getKey() != null && entry.getKey().startsWith("dev_") && entry.getValue() instanceof String) {
-                        MEMORY_REMOTE_APPS.putIfAbsent(entry.getKey().substring(4), new JSONObject((String) entry.getValue()));
-                    }
-                }
-            }
-            for (JSONObject devObj : MEMORY_REMOTE_APPS.values()) {
-                JSONArray apps = devObj.optJSONArray("apps");
-                if (apps == null) continue;
-                for (int i = 0; i < apps.length(); i++) {
-                    JSONObject a = apps.optJSONObject(i);
-                    if (a != null && pkg.equals(a.optString("packageName", ""))) {
-                        String l = a.optString("label", "").trim();
-                        if (!l.isEmpty()) return l;
-                    }
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return "";
-    }
-
-    private static Context resolveProcessorContext(Object obj) {
+    static Context resolveProcessorContext(Object obj) {
         if (obj != null) {
             Class<?> c = obj.getClass();
             while (c != null && c != Object.class) {
@@ -2703,7 +1714,7 @@ public final class MilinkNotificationHelper {
         return sAppContext;
     }
 
-    private static String invokeStringGetter(Object target, String methodName) {
+    static String invokeStringGetter(Object target, String methodName) {
         try {
             Object v = target.getClass().getMethod(methodName).invoke(target);
             return v != null ? v.toString() : "";
@@ -2712,7 +1723,7 @@ public final class MilinkNotificationHelper {
         }
     }
 
-    private static String safeStr(Object obj) {
+    static String safeStr(Object obj) {
         return obj == null ? "" : String.valueOf(obj);
     }
 
