@@ -280,9 +280,10 @@ public final class MilinkNotificationHelper {
             }
             Notification n = sbn.getNotification();
             Bundle extras = n.extras;
-            boolean hasFocus = extras != null && !TextUtils.isEmpty(extras.getString("miui.focus.param"));
+            boolean hasFocus = FocusIslandSyncHelper.isFocusNotification(sbn);
             boolean hasVerify = extras != null && !TextUtils.isEmpty(extras.getString("verify_code"));
-            if (hasFocus || hasVerify) {
+            boolean isTimedOrAlarm = ProgressNotifyThrottle.isTimedOrAlarmNotification(sbn);
+            if (hasFocus || hasVerify || isTimedOrAlarm) {
                 return false;
             }
             if (Notification.CATEGORY_TRANSPORT.equals(n.category)

@@ -34,6 +34,7 @@ final class FocusIslandCodec {
     static final String EXTRA_FOCUS_PICS = "miui.focus.pics";
     static final String EXTRA_FOCUS_RV = "miui.focus.rv";
     static final String EXTRA_FOCUS_CUSTOM = "miui.focus.param.custom";
+    static final String EXTRA_FOCUS_TICKER = "miui.focus.ticker";
     static final String KEY_RPC_FOCUS = "mmfFocus";
     static final String KEY_FALLBACK_PIC = "miui.focus.pic_app_ic";
     static final String KEY_JSON_AUTO_PROFILE = "mmfAutoProfile";

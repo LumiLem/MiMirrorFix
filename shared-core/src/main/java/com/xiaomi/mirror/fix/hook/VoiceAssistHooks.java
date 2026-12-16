@@ -16,6 +16,7 @@ import com.xiaomi.mirror.fix.bridge.VoiceAssistBridgeHandler;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 
 /**
  * 超级小爱 (com.miui.voiceassist) 统一 Hook 安装器：
@@ -158,8 +159,33 @@ public final class VoiceAssistHooks {
 
     private static void hookForwardOnNotificationPosted(HookBackend backend, Class<?> listenerCls) {
         try {
+            Method handlePosted = VoiceAssistBridgeHandler.findHandleNotificationPostedMethod(listenerCls);
+            if (handlePosted != null) {
+                final int sbnArgIdx = Modifier.isStatic(handlePosted.getModifiers()) ? 1 : 0;
+                backend.hookMethod(handlePosted, new MethodHookCallback() {
+                    @Override
+                    public void before(HookParam param) {
+                        Object[] args = param.getArgs();
+                        Object sbnObj = args != null && args.length > sbnArgIdx ? args[sbnArgIdx] : null;
+                        StatusBarNotification sbn = sbnObj instanceof StatusBarNotification
+                                ? (StatusBarNotification) sbnObj
+                                : null;
+                        VoiceAssistBridgeHandler.beginOutgoingPost(sbn);
+                    }
+
+                    @Override
+                    public void after(HookParam param) {
+                        VoiceAssistBridgeHandler.endOutgoingPost();
+                    }
+                });
+                backend.log("Hooked NotificationForwardListener handleNotificationPosted: " + handlePosted.getName());
+            } else {
+                backend.log("NotificationForwardListener handleNotificationPosted not found; falling back to onNotificationPosted");
+            }
+
             Method onPosted = VoiceAssistBridgeHandler.findOnNotificationPostedMethod(listenerCls);
             if (onPosted != null) {
+                final boolean managePostContextHere = handlePosted == null;
                 backend.hookMethod(onPosted, new MethodHookCallback() {
                     @Override
                     public void before(HookParam param) {
@@ -171,7 +197,9 @@ public final class VoiceAssistHooks {
                             param.setResult(null);
                             return;
                         }
-                        VoiceAssistBridgeHandler.beginOutgoingPost(sbn);
+                        if (managePostContextHere) {
+                            VoiceAssistBridgeHandler.beginOutgoingPost(sbn);
+                        }
                         if (sbn != null) {
                             Object self = param.getThisObject();
                             Context ctx = (self instanceof Context)
@@ -184,7 +212,9 @@ public final class VoiceAssistHooks {
 
                     @Override
                     public void after(HookParam param) {
-                        VoiceAssistBridgeHandler.endOutgoingPost();
+                        if (managePostContextHere) {
+                            VoiceAssistBridgeHandler.endOutgoingPost();
+                        }
                     }
                 });
                 backend.log("Hooked NotificationForwardListener.onNotificationPosted");

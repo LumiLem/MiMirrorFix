@@ -652,9 +652,9 @@ public final class VoiceAssistBridgeHandler {
             Notification n = sbn.getNotification();
             Bundle extras = n.extras;
             if (extras == null) return;
-            String focusParam = extras.getString("miui.focus.param");
+            boolean isFocus = FocusIslandSyncHelper.isFocusNotification(sbn);
             String verifyCode = extras.getString("verify_code");
-            if ((focusParam == null || focusParam.isEmpty()) && (verifyCode == null || verifyCode.isEmpty())) {
+            if (!isFocus && (verifyCode == null || verifyCode.isEmpty())) {
                 return;
             }
             final String pkg = sbn.getPackageName();
@@ -1091,6 +1091,14 @@ public final class VoiceAssistBridgeHandler {
      */
     public static Method findOnNotificationPostedMethod(Class<?> listenerCls) {
         return VoiceAssistReflectionUtil.findOnNotificationPostedMethod(listenerCls);
+    }
+
+    /**
+     * 查找 NotificationForwardListener 在协程工作线程内实际处理通知发送的方法（p(StatusBarNotification)），
+     * 避免 onNotificationPosted 调度协程后 ThreadLocal 焦点上下文丢失。
+     */
+    public static Method findHandleNotificationPostedMethod(Class<?> listenerCls) {
+        return VoiceAssistReflectionUtil.findHandleNotificationPostedMethod(listenerCls);
     }
 
     /**

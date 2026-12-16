@@ -131,4 +131,44 @@ public class ProgressNotifyThrottleTest {
         assertFalse(throttle.shouldThrottle(
                 "com.example.sync", slot, "正在同步相册", "项目 E", false, false, false, t0 + 14_000L));
     }
+
+    @Test
+    public void shouldThrottle_neverThrottlesClockOrTimerAppsEvenOnPerSecondBurst() {
+        ProgressNotifyThrottle throttle = new ProgressNotifyThrottle(25_000L, 4_000L, 3, 12_000L);
+        long t0 = 4_000_000L;
+        String[] clockPkgs = new String[]{
+                "com.android.deskclock",
+                "com.miui.clock",
+                "com.vendor.deskclock"
+        };
+        for (String pkg : clockPkgs) {
+            String slot = "0|" + pkg + "|1|timer|1000";
+            for (int i = 0; i < 5; i++) {
+                assertFalse(throttle.shouldThrottle(
+                        pkg, slot, "计时器", "00:0" + (5 - i), false, false, false, t0 + i * 1_000L));
+                assertFalse(throttle.shouldThrottle(
+                        pkg, slot, "计时器 50%", "00:0" + (5 - i), false, false, true, t0 + i * 1_000L));
+            }
+        }
+    }
+
+    @Test
+    public void shouldThrottle_neverThrottlesChronometerOrAlarmFlag() {
+        ProgressNotifyThrottle throttle = new ProgressNotifyThrottle(25_000L, 4_000L, 3, 12_000L);
+        long t0 = 5_000_000L;
+        String slot = "0|com.thirdparty.pomodoro|9|timer|10086";
+        for (int i = 0; i < 5; i++) {
+            assertFalse(throttle.shouldThrottle(
+                    "com.thirdparty.pomodoro",
+                    slot,
+                    "番茄钟计时中 50%",
+                    "剩余 00:0" + (5 - i),
+                    false,
+                    false,
+                    true,
+                    true,
+                    t0 + i * 1_000L
+            ));
+        }
+    }
 }

@@ -54,6 +54,51 @@ final class VoiceAssistReflectionUtil {
         return findNotificationListenerCallbackMethod(listenerCls, "onNotificationRemoved");
     }
 
+    static Method findHandleNotificationPostedMethod(Class<?> listenerCls) {
+        if (listenerCls == null) return null;
+        try {
+            Method exact = listenerCls.getDeclaredMethod("p", StatusBarNotification.class);
+            if (exact.getReturnType() == void.class
+                    && !Modifier.isStatic(exact.getModifiers())
+                    && !exact.isSynthetic()
+                    && !exact.isBridge()) {
+                exact.setAccessible(true);
+                return exact;
+            }
+        } catch (NoSuchMethodException ignored) {
+        }
+        Method candidate = null;
+        int count = 0;
+        for (Method m : listenerCls.getDeclaredMethods()) {
+            if (Modifier.isStatic(m.getModifiers()) || m.isSynthetic() || m.isBridge()) continue;
+            if (m.getReturnType() != void.class) continue;
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 1 && StatusBarNotification.class.isAssignableFrom(params[0])) {
+                String name = m.getName();
+                if (!name.startsWith("onNotification") && !name.startsWith("access$")) {
+                    candidate = m;
+                    count++;
+                }
+            }
+        }
+        if (count == 1 && candidate != null) {
+            candidate.setAccessible(true);
+            return candidate;
+        }
+        for (Method m : listenerCls.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != void.class) continue;
+            if (!"access$handleNotificationPosted".equals(m.getName())) continue;
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 2
+                    && params[0].isAssignableFrom(listenerCls)
+                    && StatusBarNotification.class.isAssignableFrom(params[1])) {
+                m.setAccessible(true);
+                return m;
+            }
+        }
+        return null;
+    }
+
     private static Method findNotificationListenerCallbackMethod(Class<?> listenerCls, String methodName) {
         if (listenerCls == null) return null;
         Method fallbackMultiArg = null;

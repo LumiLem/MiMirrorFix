@@ -29,6 +29,7 @@ public final class FocusIslandSyncHelper {
     private static final String EXTRA_FOCUS_PICS = FocusIslandCodec.EXTRA_FOCUS_PICS;
     private static final String EXTRA_FOCUS_RV = FocusIslandCodec.EXTRA_FOCUS_RV;
     private static final String EXTRA_FOCUS_CUSTOM = FocusIslandCodec.EXTRA_FOCUS_CUSTOM;
+    private static final String EXTRA_FOCUS_TICKER = FocusIslandCodec.EXTRA_FOCUS_TICKER;
     private static final String KEY_RPC_FOCUS = FocusIslandCodec.KEY_RPC_FOCUS;
     private static final String KEY_FALLBACK_PIC = FocusIslandCodec.KEY_FALLBACK_PIC;
     private static final String KEY_EXTRA_FWD_FOCUS = FocusIslandCodec.KEY_EXTRA_FWD_FOCUS;
@@ -57,9 +58,17 @@ public final class FocusIslandSyncHelper {
         }
         Bundle extras = sbn.getNotification().extras;
         String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
-        return (rawParam != null && !rawParam.trim().isEmpty())
+        if ((rawParam != null && !rawParam.trim().isEmpty())
                 || extras.containsKey(EXTRA_FOCUS_RV)
-                || extras.containsKey(EXTRA_FOCUS_CUSTOM);
+                || extras.containsKey(EXTRA_FOCUS_CUSTOM)) {
+            return true;
+        }
+        CharSequence ticker = extras.getCharSequence(EXTRA_FOCUS_TICKER);
+        if (ticker != null && !ticker.toString().trim().isEmpty()) {
+            return true;
+        }
+        Bundle picsBundle = extras.getBundle(EXTRA_FOCUS_PICS);
+        return picsBundle != null && !picsBundle.isEmpty();
     }
 
     public static void captureOutgoingFocus(Context context, StatusBarNotification sbn) {
@@ -78,8 +87,7 @@ public final class FocusIslandSyncHelper {
         }
         String notifKey = FocusIslandCodec.safeStr(sbn.getKey());
         String rawParam = extras.getString(EXTRA_FOCUS_PARAM);
-        boolean hasRv = extras.containsKey(EXTRA_FOCUS_RV) || extras.containsKey(EXTRA_FOCUS_CUSTOM);
-        if ((rawParam == null || rawParam.trim().isEmpty()) && !hasRv) {
+        if (!isFocusNotification(sbn)) {
             if (!notifKey.isEmpty()) {
                 synchronized (sOutgoingCache) {
                     sOutgoingCache.remove(notifKey);

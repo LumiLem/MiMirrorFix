@@ -5,6 +5,7 @@ import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 
 import java.util.LinkedHashMap;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 
@@ -12,7 +13,7 @@ import java.util.regex.Pattern;
  * 发送端高频进度与同槽位突发刷屏通知节流器：
  * 1. 明确进度特征（系统进度条 / 网速 / 百分比下载等）：首条放行，25 秒内同任务节流，到达 100%/完成/失败等终态立即放行；
  * 2. 同槽位突发刷屏兜底：同一通知槽位（sbn.getKey）在 4 秒内连续更新 >= 3 次，自动进入 12 秒节流窗口；
- * 3. 超级岛（焦点通知）与验证码始终豁免，不受节流影响。
+ * 3. 超级岛（焦点通知）、验证码以及时钟/计时器/秒表/闹钟类实时通知始终豁免，不受节流影响。
  */
 public final class ProgressNotifyThrottle {
 
@@ -81,6 +82,36 @@ public final class ProgressNotifyThrottle {
         return isEnabled() && shouldThrottleSbn(VOICE_ASSIST, sbn);
     }
 
+    public static boolean isClockOrTimerPackage(String pkg) {
+        if (isBlank(pkg)) {
+            return false;
+        }
+        String norm = pkg.trim().toLowerCase(Locale.ROOT);
+        return "com.android.deskclock".equals(norm)
+                || "com.miui.clock".equals(norm)
+                || "com.google.android.deskclock".equals(norm)
+                || norm.endsWith(".deskclock")
+                || norm.endsWith(".clock");
+    }
+
+    public static boolean isTimedOrAlarmNotification(StatusBarNotification sbn) {
+        if (sbn == null || sbn.getNotification() == null) {
+            return false;
+        }
+        if (isClockOrTimerPackage(sbn.getPackageName())) {
+            return true;
+        }
+        Notification n = sbn.getNotification();
+        if (Notification.CATEGORY_ALARM.equals(n.category)
+                || Notification.CATEGORY_CALL.equals(n.category)
+                || "stopwatch".equals(n.category)) {
+            return true;
+        }
+        Bundle extras = n.extras;
+        return extras != null && (extras.getBoolean(Notification.EXTRA_SHOW_CHRONOMETER, false)
+                || extras.getBoolean(Notification.EXTRA_CHRONOMETER_COUNT_DOWN, false));
+    }
+
     private static boolean shouldThrottleSbn(ProgressNotifyThrottle tracker, StatusBarNotification sbn) {
         if (sbn == null || sbn.getNotification() == null) return false;
         String pkg = sbn.getPackageName();
@@ -98,6 +129,10 @@ public final class ProgressNotifyThrottle {
         Bundle extras = n.extras;
         boolean hasFocus = FocusIslandSyncHelper.isFocusNotification(sbn);
         boolean hasVerify = extras != null && !isBlank(extras.getString("verify_code"));
+        boolean isTimedOrAlarm = isTimedOrAlarmNotification(sbn);
+        if (hasFocus || hasVerify || isTimedOrAlarm) {
+            return false;
+        }
         boolean hasSystemProgress = Notification.CATEGORY_PROGRESS.equals(n.category)
                 || (extras != null && (extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
                 || extras.getBoolean(Notification.EXTRA_PROGRESS_INDETERMINATE, false)));
@@ -122,6 +157,7 @@ public final class ProgressNotifyThrottle {
                 hasFocus,
                 hasVerify,
                 hasSystemProgress,
+                isTimedOrAlarm,
                 System.currentTimeMillis()
         );
     }
@@ -135,7 +171,7 @@ public final class ProgressNotifyThrottle {
             boolean hasSystemProgress,
             long nowMs
     ) {
-        return shouldThrottle(pkg, "", title, content, hasFocus, hasVerifyCode, hasSystemProgress, nowMs);
+        return shouldThrottle(pkg, "", title, content, hasFocus, hasVerifyCode, hasSystemProgress, false, nowMs);
     }
 
     boolean shouldThrottle(
@@ -148,7 +184,23 @@ public final class ProgressNotifyThrottle {
             boolean hasSystemProgress,
             long nowMs
     ) {
-        if (isBlank(pkg) || hasFocus || hasVerifyCode) {
+        return shouldThrottle(
+                pkg, rawSlotKey, title, content, hasFocus, hasVerifyCode, hasSystemProgress, false, nowMs
+        );
+    }
+
+    boolean shouldThrottle(
+            String pkg,
+            String rawSlotKey,
+            String title,
+            String content,
+            boolean hasFocus,
+            boolean hasVerifyCode,
+            boolean hasSystemProgress,
+            boolean isTimedOrAlarm,
+            long nowMs
+    ) {
+        if (isBlank(pkg) || hasFocus || hasVerifyCode || isTimedOrAlarm || isClockOrTimerPackage(pkg)) {
             return false;
         }
         boolean isExplicitProgress = hasSystemProgress || NotifyHistoryStore.isProgressUpdateText(title, content);
