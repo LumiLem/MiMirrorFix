@@ -109,4 +109,41 @@ public class FocusIslandSyncHelperTest {
         assertTrue(root.getJSONObject("pics").has("miui.focus.pic_app_ic"));
         assertFalse(root.getJSONObject("pics").has("miui.focus.pic_banner_bg"));
     }
+
+    @Test
+    public void summarizeFocusStyle_reportsProtocolModulesAndDegradationWithoutLeakingText() throws Exception {
+        String v2Json = new JSONObject()
+                .put("param_v2", new JSONObject()
+                        .put("business", "foodDelivery")
+                        .put("baseInfo", new JSONObject().put("title", "绝密外卖标题"))
+                        .put("progressInfo", new JSONObject().put("progress", 50))
+                        .put("param_island", new JSONObject()
+                                .put("bigIslandArea", new JSONObject())
+                                .put("smallIslandArea", new JSONObject())))
+                .toString();
+        String v2Summary = FocusIslandSyncHelper.summarizeFocusStyle(v2Json, 4, false, false, false);
+        assertTrue(v2Summary.startsWith("v2/foodDelivery["));
+        assertTrue(v2Summary.contains("island=big+small"));
+        assertTrue(v2Summary.contains("mod=base+progress"));
+        assertTrue(v2Summary.contains("pics=4"));
+        assertFalse(v2Summary.contains("绝密外卖标题"));
+
+        String v1Json = new JSONObject()
+                .put("scene", "templateRevertProgressScene")
+                .put("mmfAutoProfile", true)
+                .put("ticker", "隐私摘要")
+                .toString();
+        String v1Summary = FocusIslandSyncHelper.summarizeFocusStyle(v1Json, 2, false, true, false);
+        assertTrue(v1Summary.startsWith("v1/templateRevertProgressScene["));
+        assertTrue(v1Summary.contains("island=none"));
+        assertTrue(v1Summary.contains("mod=ticker"));
+        assertTrue(v1Summary.contains("autoProfile=1"));
+        assertTrue(v1Summary.contains("trimmed=1"));
+        assertFalse(v1Summary.contains("隐私摘要"));
+
+        assertEquals("fallback(rv)[pics=1]",
+                FocusIslandSyncHelper.summarizeFocusStyle(null, 1, true, false, false));
+        assertEquals("fallback(oversize)[pics=0]",
+                FocusIslandSyncHelper.summarizeFocusStyle(v2Json, 0, false, true, true));
+    }
 }

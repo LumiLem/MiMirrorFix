@@ -259,6 +259,109 @@ final class FocusIslandCodec {
         return removedAny;
     }
 
+    static String summarizeFocusStyle(
+            String paramJson,
+            int picsCount,
+            boolean isFallback,
+            boolean picsTrimmed,
+            boolean compactFallback
+    ) {
+        int safePics = Math.max(0, picsCount);
+        if (compactFallback) {
+            return "fallback(oversize)[pics=" + safePics + "]";
+        }
+        if (isFallback || paramJson == null || paramJson.trim().isEmpty()) {
+            return "fallback(rv)[pics=" + safePics + "]";
+        }
+        try {
+            JSONObject root = new JSONObject(paramJson);
+            JSONObject paramV2 = root.optJSONObject("param_v2");
+            JSONObject paramVoipV2 = root.optJSONObject("param_voip_v2");
+            String proto;
+            JSONObject section;
+            String biz;
+            if (paramV2 != null) {
+                proto = "v2";
+                section = paramV2;
+                biz = safeStr(section.optString("business", "")).trim();
+            } else if (paramVoipV2 != null) {
+                proto = "voip";
+                section = paramVoipV2;
+                biz = safeStr(section.optString("business", "")).trim();
+            } else {
+                proto = "v1";
+                section = root;
+                biz = safeStr(root.optString("scene", "")).trim();
+            }
+
+            JSONObject island = section.optJSONObject("param_island");
+            if (island == null) {
+                island = root.optJSONObject("param_island");
+            }
+            String islandArea = "none";
+            if (island != null) {
+                boolean hasBig = island.has("bigIslandArea");
+                boolean hasSmall = island.has("smallIslandArea");
+                if (hasBig && hasSmall) {
+                    islandArea = "big+small";
+                } else if (hasBig) {
+                    islandArea = "big";
+                } else if (hasSmall) {
+                    islandArea = "small";
+                }
+            }
+
+            String modules = collectFocusModuleTags(section, root);
+            StringBuilder sb = new StringBuilder();
+            sb.append(proto);
+            if (!biz.isEmpty()) {
+                sb.append('/').append(biz);
+            }
+            sb.append("[island=").append(islandArea);
+            if (!modules.isEmpty()) {
+                sb.append(";mod=").append(modules);
+            }
+            sb.append(";len=").append(paramJson.length());
+            sb.append(";pics=").append(safePics);
+            if (root.optBoolean(KEY_JSON_AUTO_PROFILE, false)) {
+                sb.append(";autoProfile=1");
+            }
+            if (picsTrimmed) {
+                sb.append(";trimmed=1");
+            }
+            sb.append(']');
+            return sb.toString();
+        } catch (Throwable ignored) {
+            return "invalid[len=" + paramJson.length() + ";pics=" + safePics + "]";
+        }
+    }
+
+    private static String collectFocusModuleTags(JSONObject section, JSONObject root) {
+        String[][] pairs = new String[][]{
+                {"baseInfo", "base"},
+                {"progressInfo", "progress"},
+                {"multiProgressInfo", "multiProg"},
+                {"chatInfo", "chat"},
+                {"hintInfo", "hint"},
+                {"highlightInfo", "highlight"},
+                {"animTextInfo", "animText"},
+                {"picInfo", "pic"},
+                {"textButton", "btn"},
+                {"coverInfo", "cover"},
+                {"ticker", "ticker"}
+        };
+        StringBuilder sb = new StringBuilder();
+        int count = 0;
+        for (String[] pair : pairs) {
+            if ((section != null && section.has(pair[0])) || (root != null && root.has(pair[0]))) {
+                if (count > 0) sb.append('+');
+                sb.append(pair[1]);
+                if (++count >= 4) break;
+            }
+        }
+        return sb.toString();
+    }
+
     private static boolean isEssentialPicKey(String key) {
         if (key == null || key.isEmpty()) return false;
         String lower = key.toLowerCase(Locale.US);

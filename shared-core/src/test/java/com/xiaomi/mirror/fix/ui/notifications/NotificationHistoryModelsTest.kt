@@ -238,5 +238,20 @@ class NotificationHistoryModelsTest {
         assertEquals("已自动改用附近直连发出", cardReasonSummary(redirect))
         assertEquals("已拦截：该应用在拒收名单中", cardReasonSummary(blocked))
         assertEquals("发送异常: timeout", cardReasonSummary(failed))
+
+        val outgoingWithdrawn = sampleEntry(
+            status = NotifyHistoryStore.STATUS_SENT,
+            reason = "已发出 · 超级岛样式 · 已同步撤回"
+        )
+        assertTrue(isWithdrawnEntry(outgoingWithdrawn))
+        assertEquals("已撤回", statusLabelOf(outgoingWithdrawn))
+        assertEquals(BadgeTone.NEUTRAL, statusToneOf(outgoingWithdrawn))
+
+        val debugEntry = sampleEntry(
+            status = NotifyHistoryStore.STATUS_DEBUG,
+            reason = "点击跳转 · 兜底找回 (active_focus)"
+        )
+        assertEquals("调试", statusLabelOf(debugEntry))
+        assertEquals(BadgeTone.NEUTRAL, statusToneOf(debugEntry))
     }
 }

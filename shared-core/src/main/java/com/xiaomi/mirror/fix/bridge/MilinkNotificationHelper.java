@@ -268,6 +268,7 @@ public final class MilinkNotificationHelper {
             return false;
         }
         if (ProgressNotifyThrottle.shouldThrottleMilink(sbn)) {
+            MilinkNotifyHistoryHelper.recordThrottleSkipIfDebug(context, cl, sbn);
             return true;
         }
         if (!FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true)) {

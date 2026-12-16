@@ -552,6 +552,52 @@ final class MilinkNotifyHistoryHelper {
         );
     }
 
+    static void recordThrottleSkipIfDebug(
+            Context context,
+            ClassLoader cl,
+            StatusBarNotification sbn
+    ) {
+        if (sbn == null || sbn.getNotification() == null) return;
+        Context bestCtx = context != null ? context : MilinkNotificationHelper.getAppContext();
+        if (!sHistoryStore.isDebugLogEnabled(bestCtx)) {
+            return;
+        }
+        String pkg = MilinkNotificationHelper.safeStr(sbn.getPackageName()).trim();
+        if (pkg.isEmpty() || !isPkgSubscribedForTransCached(bestCtx, cl, pkg)) {
+            return;
+        }
+        Notification n = sbn.getNotification();
+        Bundle extras = n.extras;
+        String title = "";
+        String content = "";
+        if (extras != null) {
+            CharSequence t = extras.getCharSequence(Notification.EXTRA_TITLE);
+            CharSequence c = extras.getCharSequence(Notification.EXTRA_TEXT);
+            if (t != null) title = t.toString();
+            if (c != null) content = c.toString();
+        }
+        String tag = MilinkNotificationHelper.safeStr(sbn.getTag());
+        int id = sbn.getId();
+        sHistoryStore.recordCoalesced(
+                bestCtx,
+                NotifyHistoryStore.CHANNEL_MILINK,
+                NotifyHistoryStore.DIR_OUTGOING,
+                pkg,
+                MilinkRemoteAppCatalogHelper.resolveAppLabel(bestCtx, pkg),
+                "",
+                "",
+                title,
+                content,
+                "",
+                NotifyHistoryStore.STATUS_SKIPPED,
+                "已节流：高频进度/刷屏通知",
+                "已节流",
+                "throttle:milink:" + pkg + ":" + tag + ":" + id,
+                5 * 60_000L,
+                "stage=throttle; channel=milink; slot=" + tag + "#" + id
+        );
+    }
+
     private static boolean isPkgSubscribedForTransCached(Context context, ClassLoader cl, String pkg) {
         long now = System.currentTimeMillis();
         if (now - sSubscribedPkgsLoadedAtMs > 10_000L && context != null && cl != null) {

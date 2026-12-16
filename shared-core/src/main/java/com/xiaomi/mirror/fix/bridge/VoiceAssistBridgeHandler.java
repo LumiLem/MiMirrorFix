@@ -666,20 +666,27 @@ public final class VoiceAssistBridgeHandler {
             String focusKind;
             int picsCount = -1;
             String orderId = "";
+            String styleSummary = "";
             if (!verifyCode.isEmpty()) {
                 modeDesc = "验证码";
                 focusKind = "code";
             } else if (notifJson.has("mmfFocus")) {
                 boolean isFallback = focusObj != null && focusObj.optBoolean("fallback", false);
+                boolean picsTrimmed = focusObj != null && focusObj.optBoolean("mmfPicsTrimmed", false);
+                boolean compactFallback = focusObj != null && focusObj.optBoolean("mmfCompactFallback", false);
                 modeDesc = isFallback ? "兼容超级岛" : "超级岛样式";
                 focusKind = isFallback ? "fallback" : "native";
                 JSONObject picsObj = focusObj != null ? focusObj.optJSONObject("pics") : null;
                 if (picsObj != null) {
                     picsCount = picsObj.length();
                 }
-                if (focusObj != null) {
-                    orderId = FocusIslandSyncHelper.extractFocusOrderId(focusObj.optString("param", ""));
+                String paramStr = focusObj != null ? focusObj.optString("param", null) : null;
+                if (paramStr != null) {
+                    orderId = FocusIslandSyncHelper.extractFocusOrderId(paramStr);
                 }
+                styleSummary = FocusIslandSyncHelper.summarizeFocusStyle(
+                        paramStr, Math.max(0, picsCount), isFallback, picsTrimmed, compactFallback
+                );
             } else {
                 modeDesc = "普通通知";
                 focusKind = "none";
@@ -707,6 +714,9 @@ public final class VoiceAssistBridgeHandler {
             dbg.append("focus=").append(focusKind);
             if (picsCount >= 0) {
                 dbg.append("; pics=").append(picsCount);
+            }
+            if (!styleSummary.isEmpty()) {
+                dbg.append("; style=").append(styleSummary);
             }
             if (!orderId.isEmpty()) {
                 dbg.append("; orderId=").append(orderId);
@@ -1059,8 +1069,24 @@ public final class VoiceAssistBridgeHandler {
 
         String orderId = FocusIslandSyncHelper.extractFocusOrderId(extras.getString("miui.focus.param"));
         int dedupCount = extras.getInt("mmf.dedupCancelled", 0);
+        String styleSummary = "";
+        if ((verifyCodeExtra == null || verifyCodeExtra.isEmpty())
+                && (extras.containsKey("miui.focus.param") || "fallback_island".equals(renderMode))) {
+            Bundle picsBundle = extras.getBundle("miui.focus.pics");
+            int inPics = picsBundle != null ? picsBundle.size() : 0;
+            styleSummary = FocusIslandSyncHelper.summarizeFocusStyle(
+                    extras.getString("miui.focus.param"),
+                    inPics,
+                    "fallback_island".equals(renderMode),
+                    false,
+                    false
+            );
+        }
         StringBuilder inDebug = new StringBuilder();
         inDebug.append("render=").append(renderMode != null ? renderMode : "none");
+        if (!styleSummary.isEmpty()) {
+            inDebug.append("; style=").append(styleSummary);
+        }
         if (!orderId.isEmpty()) {
             inDebug.append("; orderId=").append(orderId);
         }
@@ -1258,7 +1284,49 @@ public final class VoiceAssistBridgeHandler {
     }
 
     public static boolean shouldThrottleOutgoingProgress(StatusBarNotification sbn) {
-        return ProgressNotifyThrottle.shouldThrottleVoiceAssist(sbn);
+        boolean throttled = ProgressNotifyThrottle.shouldThrottleVoiceAssist(sbn);
+        if (throttled && sbn != null && sHistoryStore.isDebugLogEnabled(resolveBestContext())) {
+            recordVoiceAssistThrottleSkip(sbn);
+        }
+        return throttled;
+    }
+
+    private static void recordVoiceAssistThrottleSkip(StatusBarNotification sbn) {
+        try {
+            String pkg = VoiceAssistReflectionUtil.safeStr(sbn.getPackageName()).trim();
+            if (pkg.isEmpty() || (sRulesRefreshedAtMs > 0L && !isPackageInActiveRules(pkg))) {
+                return;
+            }
+            Notification n = sbn.getNotification();
+            Bundle extras = n != null ? n.extras : null;
+            String title = extras != null
+                    ? VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence(Notification.EXTRA_TITLE))
+                    : "";
+            String content = extras != null
+                    ? VoiceAssistReflectionUtil.charSequenceToString(extras.getCharSequence(Notification.EXTRA_TEXT))
+                    : "";
+            String tag = VoiceAssistReflectionUtil.safeStr(sbn.getTag());
+            int id = sbn.getId();
+            sHistoryStore.recordCoalesced(
+                    resolveBestContext(),
+                    NotifyHistoryStore.CHANNEL_VA,
+                    NotifyHistoryStore.DIR_OUTGOING,
+                    pkg,
+                    resolveLocalPackageLabel(pkg),
+                    "",
+                    "",
+                    title,
+                    content,
+                    "",
+                    NotifyHistoryStore.STATUS_SKIPPED,
+                    "已节流：高频进度/刷屏通知",
+                    "已节流",
+                    "throttle:va:" + pkg + ":" + tag + ":" + id,
+                    5 * 60_000L,
+                    "stage=throttle; channel=va; slot=" + tag + "#" + id
+            );
+        } catch (Throwable ignored) {
+        }
     }
 
     public static void beginOutgoingPost(StatusBarNotification sbn) {
@@ -1363,8 +1431,40 @@ public final class VoiceAssistBridgeHandler {
      * 依次从当前活跃同包名焦点/普通通知与近期缓存中找回有效 PendingIntent，避免跨屏退化为只打开首页。
      */
     public static PendingIntent resolveFallbackPendingIntent(String notifKey, PendingIntent original) {
-        return VoiceAssistFocusRemovalHelper.resolveFallbackPendingIntent(
-                notifKey, original, sForwardListener);
+        VoiceAssistFocusRemovalHelper.PendingIntentResolution res =
+                VoiceAssistFocusRemovalHelper.resolveFallbackPendingIntentDetailed(
+                        notifKey, original, sForwardListener
+                );
+        if (notifKey != null && !notifKey.trim().isEmpty()
+                && sHistoryStore.isDebugLogEnabled(resolveBestContext())) {
+            String reason;
+            if ("original".equals(res.hitSource)) {
+                reason = "点击跳转 · 原生定位成功";
+            } else if ("miss".equals(res.hitSource)) {
+                reason = "点击跳转 · 未定位到页面（将打开首页）";
+            } else {
+                reason = "点击跳转 · 兜底找回 (" + res.hitSource + ")";
+            }
+            sHistoryStore.recordCoalesced(
+                    resolveBestContext(),
+                    NotifyHistoryStore.CHANNEL_VA,
+                    NotifyHistoryStore.DIR_INCOMING,
+                    res.pkg,
+                    !res.pkg.isEmpty() ? resolveLocalPackageLabel(res.pkg) : "",
+                    "",
+                    "",
+                    "跨端点击通知跳转",
+                    "",
+                    "",
+                    NotifyHistoryStore.STATUS_DEBUG,
+                    reason,
+                    "点击跳转",
+                    "",
+                    0L,
+                    "stage=notif_click; hit=" + res.hitSource + "; key=" + notifKey.trim()
+            );
+        }
+        return res.intent;
     }
 
     /**

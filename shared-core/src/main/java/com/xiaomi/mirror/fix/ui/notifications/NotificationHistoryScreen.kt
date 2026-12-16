@@ -853,8 +853,13 @@ private fun HistoryEntryCard(
                         modifier = Modifier.weight(1f)
                     )
                     Spacer(modifier = Modifier.size(8.dp))
+                    val statusDisplay = if (entry.status == NotifyHistoryStore.STATUS_DEBUG) {
+                        statusLabelOf(entry)
+                    } else {
+                        statusLabelOf(entry) + (if (isOutgoing) " ↑" else " ↓")
+                    }
                     Text(
-                        text = statusLabelOf(entry) + (if (isOutgoing) " ↑" else " ↓"),
+                        text = statusDisplay,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
                         color = statusColor,

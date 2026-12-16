@@ -763,9 +763,11 @@ private fun ControlCenterApp(
                             viewModel.moduleVersionLabel,
                             viewModel.solutionMode,
                             viewModel.featureStates,
-                            viewModel.vaStatus.alive,
-                            viewModel.milinkStatus.alive,
-                            viewModel.mirrorStatus.alive
+                            viewModel.forwardRules.size,
+                            viewModel.historySnapshot.debugLog,
+                            viewModel.vaStatus,
+                            viewModel.milinkStatus,
+                            viewModel.mirrorStatus
                         ) {
                             viewModel.buildExportEnvSummary()
                         }

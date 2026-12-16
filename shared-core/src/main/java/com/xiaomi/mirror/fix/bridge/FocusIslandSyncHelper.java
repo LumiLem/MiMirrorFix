@@ -202,6 +202,12 @@ public final class FocusIslandSyncHelper {
                 focusJson = new JSONObject().put("fallback", true);
                 compactFallback = true;
             }
+            if (picsTrimmed && !compactFallback) {
+                focusJson.put("mmfPicsTrimmed", true);
+            }
+            if (compactFallback) {
+                focusJson.put("mmfCompactFallback", true);
+            }
             notifJson.put(KEY_RPC_FOCUS, focusJson);
             String outStr = root.toString();
             Log.i(TAG, "Attached mmfFocus to notif.forward pkg=" + pkg
@@ -483,6 +489,18 @@ public final class FocusIslandSyncHelper {
 
     static String extractFocusOrderId(String paramJson) {
         return FocusIslandCodec.extractFocusOrderId(paramJson);
+    }
+
+    static String summarizeFocusStyle(
+            String paramJson,
+            int picsCount,
+            boolean isFallback,
+            boolean picsTrimmed,
+            boolean compactFallback
+    ) {
+        return FocusIslandCodec.summarizeFocusStyle(
+                paramJson, picsCount, isFallback, picsTrimmed, compactFallback
+        );
     }
 
     /**

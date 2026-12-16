@@ -39,6 +39,7 @@ public final class NotifyHistoryStore {
     public static final String STATUS_BLOCKED = "blocked";
     public static final String STATUS_SKIPPED = "skipped";
     public static final String STATUS_FAILED = "failed";
+    public static final String STATUS_DEBUG = "debug";
 
     public static final String TRANSPORT_CLOUD = "cloud";
     public static final String TRANSPORT_NEARBY = "nearby";
@@ -246,7 +247,8 @@ public final class NotifyHistoryStore {
         }
         boolean isAbnormalStatus = STATUS_FAILED.equals(safeStatus)
                 || STATUS_BLOCKED.equals(safeStatus)
-                || STATUS_SKIPPED.equals(safeStatus);
+                || STATUS_SKIPPED.equals(safeStatus)
+                || STATUS_DEBUG.equals(safeStatus);
         String safeDebug = (debugLog || isAbnormalStatus)
                 ? truncate(safeTrim(debugInfo), MAX_DEBUG_CHARS)
                 : "";

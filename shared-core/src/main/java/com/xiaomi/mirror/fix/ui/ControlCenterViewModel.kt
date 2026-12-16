@@ -952,20 +952,32 @@ class ControlCenterViewModel(
         }
     }
 
+    private fun installedVersionName(pkg: String): String = runCatching {
+        appContext.packageManager.getPackageInfo(pkg, 0).versionName?.takeIf { it.isNotBlank() } ?: "未知"
+    }.getOrDefault("未安装")
+
     fun buildExportEnvSummary(): String {
+        val bypassAll = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN)
+        val bypassFocus = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS)
         val syncFocus = featureStates[FeatureConfig.KEY_FORWARD_FOCUS_ISLAND]
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND)
         val sysuiEnh = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
-        val bypassFocus = featureStates[FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS]
-            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS)
         val nativeAll = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS]
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS)
+        val throttle = featureStates[FeatureConfig.KEY_THROTTLE_BURST_PROGRESS]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_THROTTLE_BURST_PROGRESS)
+        val vaVer = installedVersionName(BridgeProtocol.VOICEASSIST_PACKAGE)
+        val milinkVer = installedVersionName(BridgeProtocol.MILINK_PACKAGE)
+        val mirrorVer = installedVersionName(BridgeProtocol.MIRROR_PACKAGE)
         return "${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})" +
             " | $moduleVersionLabel (${appContext.packageName})" +
-            " | 方案=${solutionMode.key}" +
-            " | 超级岛=$syncFocus, 亮屏超级岛=$bypassFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll" +
-            " | 服务[小爱=${vaStatus.alive}, 互联=${milinkStatus.alive}, 跨屏=${mirrorStatus.alive}]"
+            " | 方案=${solutionMode.key}, 规则=${forwardRules.size}" +
+            " | 开关[亮屏=$bypassAll, 亮屏超级岛=$bypassFocus, 超级岛=$syncFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll, 节流=$throttle, 调试日志=${historySnapshot.debugLog}]" +
+            " | 宿主[小爱=$vaVer(alive=${vaStatus.alive},nls=${vaStatus.nlsGranted},listener=${vaStatus.hasListener},devSvc=${vaStatus.hasDeviceService}), " +
+            "互联=$milinkVer(alive=${milinkStatus.alive}), 跨屏=$mirrorVer(alive=${mirrorStatus.alive})]"
     }
 
     fun buildBackupJson(): String {

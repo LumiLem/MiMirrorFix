@@ -169,15 +169,39 @@ final class VoiceAssistFocusRemovalHelper {
         }
     }
 
+    static final class PendingIntentResolution {
+        final PendingIntent intent;
+        final String hitSource;
+        final String pkg;
+
+        PendingIntentResolution(PendingIntent intent, String hitSource, String pkg) {
+            this.intent = intent;
+            this.hitSource = hitSource != null ? hitSource : "";
+            this.pkg = pkg != null ? pkg : "";
+        }
+    }
+
     static PendingIntent resolveFallbackPendingIntent(
             String notifKey,
             PendingIntent original,
             Object forwardListener
     ) {
-        if (original != null || notifKey == null || notifKey.trim().isEmpty()) {
-            return original;
+        return resolveFallbackPendingIntentDetailed(notifKey, original, forwardListener).intent;
+    }
+
+    static PendingIntentResolution resolveFallbackPendingIntentDetailed(
+            String notifKey,
+            PendingIntent original,
+            Object forwardListener
+    ) {
+        String cleanKey = notifKey != null ? notifKey.trim() : "";
+        if (original != null || cleanKey.isEmpty()) {
+            return new PendingIntentResolution(
+                    original,
+                    original != null ? "original" : "empty_key",
+                    VoiceAssistReflectionUtil.extractPkgFromAndroidNotifKey(cleanKey)
+            );
         }
-        String cleanKey = notifKey.trim();
         CachedOutgoingIntent byKey;
         long now = System.currentTimeMillis();
         synchronized (sOutgoingIntentByKey) {
@@ -215,12 +239,12 @@ final class VoiceAssistFocusRemovalHelper {
                     if (focusMatch != null) {
                         Log.i(TAG, "resolveFallbackPendingIntent key=" + cleanKey
                                 + " pkg=" + targetPkg + " hit=active_focus");
-                        return focusMatch;
+                        return new PendingIntentResolution(focusMatch, "active_focus", targetPkg);
                     }
                     if (latestMatch != null) {
                         Log.i(TAG, "resolveFallbackPendingIntent key=" + cleanKey
                                 + " pkg=" + targetPkg + " hit=active_latest");
-                        return latestMatch;
+                        return new PendingIntentResolution(latestMatch, "active_latest", targetPkg);
                     }
                 }
             } catch (Throwable ignored) {
@@ -230,7 +254,7 @@ final class VoiceAssistFocusRemovalHelper {
         if (byKey != null && byKey.contentIntent != null && (now - byKey.updatedAtMs) <= INTENT_CACHE_TTL_MS) {
             Log.i(TAG, "resolveFallbackPendingIntent key=" + cleanKey
                     + " pkg=" + targetPkg + " hit=cache_key");
-            return byKey.contentIntent;
+            return new PendingIntentResolution(byKey.contentIntent, "cache_key", targetPkg);
         }
         if (!targetPkg.isEmpty()) {
             synchronized (sOutgoingIntentByKey) {
@@ -239,12 +263,12 @@ final class VoiceAssistFocusRemovalHelper {
                         && (now - byPkg.updatedAtMs) <= INTENT_CACHE_TTL_MS) {
                     Log.i(TAG, "resolveFallbackPendingIntent key=" + cleanKey
                             + " pkg=" + targetPkg + " hit=cache_pkg");
-                    return byPkg.contentIntent;
+                    return new PendingIntentResolution(byPkg.contentIntent, "cache_pkg", targetPkg);
                 }
             }
         }
         Log.i(TAG, "resolveFallbackPendingIntent key=" + cleanKey + " pkg=" + targetPkg + " hit=miss");
-        return null;
+        return new PendingIntentResolution(null, "miss", targetPkg);
     }
 
     static void ensureLoaded(Context context) {

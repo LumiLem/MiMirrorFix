@@ -197,7 +197,9 @@ internal fun directionLabelOf(entry: NotifyHistoryEntry): String =
     if (entry.direction == NotifyHistoryStore.DIR_OUTGOING) "发出" else "收到"
 
 internal fun isWithdrawnEntry(entry: NotifyHistoryEntry): Boolean =
-    entry.reason.contains("自动撤回") || entry.debugInfo.contains("withdrawn=1")
+    entry.reason.contains("自动撤回") ||
+        entry.reason.contains("已同步撤回") ||
+        entry.debugInfo.contains("withdrawn=1")
 
 internal fun statusLabelOf(status: String): String = when (status) {
     NotifyHistoryStore.STATUS_SENT -> "已发出"
@@ -205,6 +207,7 @@ internal fun statusLabelOf(status: String): String = when (status) {
     NotifyHistoryStore.STATUS_BLOCKED -> "已拦截"
     NotifyHistoryStore.STATUS_SKIPPED -> "已跳过"
     NotifyHistoryStore.STATUS_FAILED -> "失败"
+    NotifyHistoryStore.STATUS_DEBUG -> "调试"
     else -> status.ifBlank { "记录" }
 }
 
