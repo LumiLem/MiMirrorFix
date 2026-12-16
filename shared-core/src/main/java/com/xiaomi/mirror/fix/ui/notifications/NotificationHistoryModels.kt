@@ -425,7 +425,7 @@ internal fun buildHistoryExport(
     appendLine("----------------------------------------")
     entries.map { it.maskedForDisplay(hideContent) }.forEach { entry ->
         val time = historyFullTimestamp(effectiveTimeMs(entry))
-        appendLine("[$time] ${channelLabelOf(entry)} / ${directionLabelOf(entry)} / ${statusLabelOf(entry.status)}")
+        appendLine("[$time] ${channelLabelOf(entry)} / ${directionLabelOf(entry)} / ${statusLabelOf(entry)}")
         appendLine("  应用: ${entry.appName.ifBlank { entry.packageName }}")
         if (entry.packageName.isNotBlank()) appendLine("  包名: ${entry.packageName}")
         val peer = entry.peerName.ifBlank { entry.peerId }
@@ -450,7 +450,7 @@ internal fun buildHistoryDetailText(entry: NotifyHistoryEntry): String = buildSt
     }
     appendLine("来源: ${channelLabelOf(entry)}")
     appendLine("方向: ${directionLabelOf(entry)}")
-    appendLine("状态: ${statusLabelOf(entry.status)}")
+    appendLine("状态: ${statusLabelOf(entry)}")
     if (entry.repeatCount > 1) {
         appendLine("重复: ${entry.repeatCount} 次，最近 ${historyFullTimestamp(entry.lastTimestampMs)}")
     }

@@ -967,6 +967,12 @@ class ControlCenterViewModel(
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
         val nativeAll = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS]
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS)
+        val nativeBypassLock = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN)
+        val padUnlock = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)
+        val nativeBidir = featureStates[FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL]
+            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL)
         val throttle = featureStates[FeatureConfig.KEY_THROTTLE_BURST_PROGRESS]
             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_THROTTLE_BURST_PROGRESS)
         val vaVer = installedVersionName(BridgeProtocol.VOICEASSIST_PACKAGE)
@@ -975,7 +981,7 @@ class ControlCenterViewModel(
         return "${Build.MANUFACTURER} ${Build.MODEL} / Android ${Build.VERSION.RELEASE} (SDK ${Build.VERSION.SDK_INT})" +
             " | $moduleVersionLabel (${appContext.packageName})" +
             " | 方案=${solutionMode.key}, 规则=${forwardRules.size}" +
-            " | 开关[亮屏=$bypassAll, 亮屏超级岛=$bypassFocus, 超级岛=$syncFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll, 节流=$throttle, 调试日志=${historySnapshot.debugLog}]" +
+            " | 开关[亮屏=$bypassAll, 亮屏超级岛=$bypassFocus, 超级岛=$syncFocus, 系统界面增强=$sysuiEnh, 全部应用=$nativeAll, 原生亮屏=$nativeBypassLock, 平板解锁=$padUnlock, 双向发现=$nativeBidir, 节流=$throttle, 调试日志=${historySnapshot.debugLog}]" +
             " | 宿主[小爱=$vaVer(alive=${vaStatus.alive},nls=${vaStatus.nlsGranted},listener=${vaStatus.hasListener},devSvc=${vaStatus.hasDeviceService}), " +
             "互联=$milinkVer(alive=${milinkStatus.alive}), 跨屏=$mirrorVer(alive=${mirrorStatus.alive})]"
     }

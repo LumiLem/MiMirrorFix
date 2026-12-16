@@ -137,13 +137,18 @@ final class MilinkNotifyHistoryHelper {
             ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : MilinkNotificationHelper.getHostClassLoader();
             String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
             boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
-            String debugInfo = "transport=" + transport
-                    + "; redirect=" + (isRedirectLocal ? 1 : 0)
-                    + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                    + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                    + (error != null
-                    ? "; err=" + error.getClass().getSimpleName() + ":" + MilinkNotificationHelper.safeStr(error.getMessage())
-                    : "");
+            StringBuilder dbg = new StringBuilder();
+            dbg.append("transport=").append(transport)
+                    .append("; redirect=").append(isRedirectLocal ? 1 : 0)
+                    .append("; focus=").append(!focusParam.isEmpty() ? 1 : 0)
+                    .append("; code=").append(!verifyCode.isEmpty() ? 1 : 0);
+            appendFocusStyleDebug(dbg, focusParam, verifyCode);
+            appendOutgoingNativeConfigDebug(dbg);
+            if (error != null) {
+                dbg.append("; err=").append(error.getClass().getSimpleName())
+                        .append(':').append(MilinkNotificationHelper.safeStr(error.getMessage()));
+            }
+            String debugInfo = dbg.toString();
             sHistoryStore.recordCoalesced(
                     bestCtx,
                     NotifyHistoryStore.CHANNEL_MILINK,
@@ -192,12 +197,17 @@ final class MilinkNotifyHistoryHelper {
         ClassLoader cl = bestCtx != null ? bestCtx.getClassLoader() : MilinkNotificationHelper.getHostClassLoader();
         String peerName = resolveDeviceName(bestCtx, cl, targetDeviceId);
         boolean isLiveFocus = error == null && !focusParam.isEmpty() && verifyCode.isEmpty();
-        String debugInfo = "transport=cloud"
-                + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                + (error != null
-                ? "; err=" + error.getClass().getSimpleName() + ":" + MilinkNotificationHelper.safeStr(error.getMessage())
-                : "");
+        StringBuilder dbg = new StringBuilder();
+        dbg.append("transport=cloud")
+                .append("; focus=").append(!focusParam.isEmpty() ? 1 : 0)
+                .append("; code=").append(!verifyCode.isEmpty() ? 1 : 0);
+        appendFocusStyleDebug(dbg, focusParam, verifyCode);
+        appendOutgoingNativeConfigDebug(dbg);
+        if (error != null) {
+            dbg.append("; err=").append(error.getClass().getSimpleName())
+                    .append(':').append(MilinkNotificationHelper.safeStr(error.getMessage()));
+        }
+        String debugInfo = dbg.toString();
         sHistoryStore.recordCoalesced(
                 bestCtx,
                 NotifyHistoryStore.CHANNEL_MILINK,
@@ -481,11 +491,15 @@ final class MilinkNotifyHistoryHelper {
                 NotifyHistoryIconCache.cacheFromMilinkNotificationMessage(bestCtx, pkg, notifMsg);
             }
             boolean isLiveFocus = (showType == 1 || showType == 2) && !focusParam.isEmpty() && verifyCode.isEmpty();
-            String debugInfo = "showType=" + showType
-                    + "; forcedNearby=" + (forcedNearby ? 1 : 0)
-                    + "; focus=" + (!focusParam.isEmpty() ? 1 : 0)
-                    + "; code=" + (!verifyCode.isEmpty() ? 1 : 0)
-                    + "; allApps=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0);
+            StringBuilder dbg = new StringBuilder();
+            dbg.append("showType=").append(showType)
+                    .append("; forcedNearby=").append(forcedNearby ? 1 : 0)
+                    .append("; focus=").append(!focusParam.isEmpty() ? 1 : 0)
+                    .append("; code=").append(!verifyCode.isEmpty() ? 1 : 0);
+            appendFocusStyleDebug(dbg, focusParam, verifyCode);
+            dbg.append("; allApps=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0)
+                    .append("; padUnlock=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY) ? 1 : 0);
+            String debugInfo = dbg.toString();
             sHistoryStore.recordCoalesced(
                     bestCtx,
                     NotifyHistoryStore.CHANNEL_MILINK,
@@ -530,8 +544,17 @@ final class MilinkNotifyHistoryHelper {
             if (c != null) content = c.toString();
         }
         Context bestCtx = context != null ? context : MilinkNotificationHelper.getAppContext();
-        String debugInfo = "stage=ongoing_skip; allApps="
-                + (FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0);
+        String tag = MilinkNotificationHelper.safeStr(sbn.getTag());
+        String cat = n.category != null ? n.category : "";
+        StringBuilder dbg = new StringBuilder();
+        dbg.append("stage=ongoing_skip")
+                .append("; slot=").append(tag).append('#').append(sbn.getId());
+        if (!cat.isEmpty()) {
+            dbg.append("; cat=").append(cat);
+        }
+        dbg.append("; flags=0x").append(Integer.toHexString(n.flags))
+                .append("; allApps=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0);
+        String debugInfo = dbg.toString();
         sHistoryStore.recordCoalesced(
                 bestCtx,
                 NotifyHistoryStore.CHANNEL_MILINK,
@@ -703,6 +726,31 @@ final class MilinkNotifyHistoryHelper {
         warmDeviceNameCache(context, cl, true);
         String resolved = DEVICE_NAME_CACHE.get(cleanId);
         return resolved != null ? resolved : "";
+    }
+
+    private static void appendFocusStyleDebug(StringBuilder sb, String focusParam, String verifyCode) {
+        if (sb == null || focusParam == null || focusParam.isEmpty()
+                || (verifyCode != null && !verifyCode.isEmpty())) {
+            return;
+        }
+        String style = FocusIslandSyncHelper.summarizeFocusStyle(focusParam, 0, false, false, false);
+        if (!style.isEmpty()) {
+            sb.append("; style=").append(style);
+        }
+        String orderId = FocusIslandSyncHelper.extractFocusOrderId(focusParam);
+        if (!orderId.isEmpty()) {
+            sb.append("; orderId=").append(orderId);
+        }
+    }
+
+    private static void appendOutgoingNativeConfigDebug(StringBuilder sb) {
+        if (sb == null) return;
+        sb.append("; bypassLock=").append(
+                        FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BYPASS_LOCKSCREEN, false) ? 1 : 0)
+                .append("; allApps=").append(
+                        FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_ALL_APPS, true) ? 1 : 0)
+                .append("; bidir=").append(
+                        FeatureConfig.isEnabled(FeatureConfig.KEY_NATIVE_NOTIFY_BIDIRECTIONAL, false) ? 1 : 0);
     }
 
     private static String lookupDeviceName(String deviceId) {
