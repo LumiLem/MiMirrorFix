@@ -50,10 +50,11 @@ public final class NotifyHistoryStore {
     private static final String KEY_DEBUG_LOG = "history_debug_log";
     private static final int MAX_TITLE_CHARS = 48;
     private static final int MAX_CONTENT_CHARS = 96;
-    private static final int MAX_DEBUG_CHARS = 320;
+    private static final int MAX_DEBUG_CHARS = 512;
     private static final long DEDUP_WINDOW_MS = 1500L;
     /** 常驻/进度类「已跳过」记录去重窗口拉长，避免每 1~2 秒的进度刷新挤爆环形配额。 */
     private static final long SKIP_DEDUP_WINDOW_MS = 5 * 60 * 1000L;
+    private static final long WITHDRAW_LOOKBACK_MS = 4 * 60 * 60 * 1000L;
     private static final int MAX_REPEAT_COUNT = 999;
     private static final int DEDUP_SCAN_LIMIT = 24;
     private static final long FLUSH_DEBOUNCE_MS = 2500L;
@@ -376,16 +377,32 @@ public final class NotifyHistoryStore {
     }
 
     /**
-     * 手机端主动关闭/划掉焦点通知后，在接收端最近对应的活跃记录说明上附加自动撤回标记，
+     * 手机端主动关闭/划掉焦点通知后，在对应方向最近活跃记录说明上附加自动撤回标记，
      * 不额外新刷一条记录打扰主列表。
      */
     public void markSlotWithdrawn(Context context, String channel, String pkg, String slotTag, String suffix) {
+        markSlotWithdrawn(context, channel, DIR_INCOMING, pkg, slotTag, suffix, "");
+    }
+
+    public void markSlotWithdrawn(
+            Context context,
+            String channel,
+            String direction,
+            String pkg,
+            String slotKey,
+            String suffix,
+            String debugNote
+    ) {
         ensureLoaded(context);
         if (!enabled) return;
         String safeChannel = safeTrim(channel);
+        String safeDir = safeTrim(direction);
+        if (safeDir.isEmpty()) safeDir = DIR_INCOMING;
+        String expectedStatus = DIR_OUTGOING.equals(safeDir) ? STATUS_SENT : STATUS_RECEIVED;
         String safePkg = safeTrim(pkg);
-        String safeTag = safeTrim(slotTag);
+        String safeKey = safeTrim(slotKey);
         String safeSuffix = suffix != null ? suffix : "";
+        String safeDebugNote = safeTrim(debugNote);
         if (safePkg.isEmpty() || safeSuffix.isEmpty()) return;
 
         long now = System.currentTimeMillis();
@@ -394,34 +411,37 @@ public final class NotifyHistoryStore {
             for (JSONObject item : entries) {
                 if (checked++ >= DEDUP_SCAN_LIMIT * 2) break;
                 long ts = Math.max(item.optLong("timestampMs", 0L), item.optLong("lastTimestampMs", 0L));
-                if (now - ts > 30 * 60 * 1000L) break;
+                if (now - ts > WITHDRAW_LOOKBACK_MS) break;
                 if (!safeChannel.equals(item.optString("channel", ""))
-                        || !DIR_INCOMING.equals(item.optString("direction", ""))
-                        || !STATUS_RECEIVED.equals(item.optString("status", ""))
+                        || !safeDir.equals(item.optString("direction", ""))
+                        || !expectedStatus.equals(item.optString("status", ""))
                         || !safePkg.equals(item.optString("packageName", ""))) {
                     continue;
                 }
                 String curReason = item.optString("reason", "");
                 String extra = item.optString("extra", "");
                 String ck = coalesceKeys.get(item);
-                boolean tagMatched = !safeTag.isEmpty() && (safeTag.equals(extra) || safeTag.equals(ck));
-                if (!tagMatched) {
-                    if (!safeTag.isEmpty() && !extra.isEmpty()) {
+                boolean keyMatched = !safeKey.isEmpty() && (safeKey.equals(extra) || safeKey.equals(ck));
+                if (!keyMatched) {
+                    if (DIR_INCOMING.equals(safeDir) && !safeKey.isEmpty() && !extra.isEmpty()) {
                         continue;
                     }
                     if (!curReason.contains("超级岛") && !curReason.contains("焦点")) {
                         continue;
                     }
                 }
-                if (!curReason.contains("自动撤回")) {
+                if (!curReason.contains("撤回")) {
                     try {
                         item.put("reason", curReason + safeSuffix);
                         if (debugLog || !item.optString("debugInfo", "").isEmpty()) {
                             String curDbg = item.optString("debugInfo", "");
-                            String nextDbg = curDbg.isEmpty()
-                                    ? ("withdrawn=1; at=" + now)
-                                    : (curDbg + "; withdrawn=1; at=" + now);
-                            item.put("debugInfo", truncate(nextDbg, MAX_DEBUG_CHARS));
+                            StringBuilder sb = new StringBuilder(curDbg);
+                            if (sb.length() > 0) sb.append("; ");
+                            sb.append("withdrawn=1; at=").append(now);
+                            if (!safeDebugNote.isEmpty()) {
+                                sb.append("; ").append(safeDebugNote);
+                            }
+                            item.put("debugInfo", truncate(sb.toString(), MAX_DEBUG_CHARS));
                         }
                         coalesceKeys.remove(item);
                         scheduleFlushLocked();

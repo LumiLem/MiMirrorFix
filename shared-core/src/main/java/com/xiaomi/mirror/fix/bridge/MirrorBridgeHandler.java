@@ -84,8 +84,7 @@ public final class MirrorBridgeHandler {
         if (METHOD_LAUNCH_MICLAW_PENDING_INTENT.equals(method)) {
             return handleLaunchMiClawPendingIntent(provider, extras);
         }
-        if (METHOD_START_MIRROR_BY_MICLAW.equals(method) && extras != null
-                && MilinkNotificationHelper.isPadBuild()) {
+        if (METHOD_START_MIRROR_BY_MICLAW.equals(method) && extras != null) {
             boolean vaAlreadyDelayed = extras.getBoolean("mmfDelayed", false);
             String pkg = extras.getString("package");
             if (!vaAlreadyDelayed && !TextUtils.isEmpty(pkg)) {

@@ -327,9 +327,12 @@ public final class FocusIslandSyncHelper {
                 if (!picsBundle.isEmpty()) {
                     extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
                 }
-                deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
+                int dedupCount = deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
+                if (dedupCount > 0) {
+                    extras.putInt("mmf.dedupCancelled", dedupCount);
+                }
                 Log.i(TAG, "Applied synced focus param to forwarded notification pkg=" + pkg
-                        + " pics=" + picsBundle.size());
+                        + " pics=" + picsBundle.size() + " dedup=" + dedupCount);
                 return "synced_island";
             }
 
@@ -352,8 +355,11 @@ public final class FocusIslandSyncHelper {
                 picsBundle.putParcelable(KEY_FALLBACK_PIC, resolvedAppIcon);
                 extras.putBundle(EXTRA_FOCUS_PICS, picsBundle);
             }
-            deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
-            Log.i(TAG, "Applied generic fallback super island pkg=" + pkg);
+            int dedupCount = deduplicateActiveForwardedIslands(context, nm, tag, notifId, notification);
+            if (dedupCount > 0) {
+                extras.putInt("mmf.dedupCancelled", dedupCount);
+            }
+            Log.i(TAG, "Applied generic fallback super island pkg=" + pkg + " dedup=" + dedupCount);
             return "fallback_island";
         } catch (Throwable t) {
             Log.w(TAG, "applyIncomingFocusIfMatched failed: " + t.getMessage());
@@ -421,24 +427,25 @@ public final class FocusIslandSyncHelper {
      * - 双方都有 orderId 且不一致（例如同应用同时进行的两笔不同订单）时保留；
      * - 同 orderId 或任一方无 orderId 时视为同一状态流更新，取消旧通知。
      */
-    private static void deduplicateActiveForwardedIslands(
+    private static int deduplicateActiveForwardedIslands(
             Context context,
             NotificationManager nm,
             String newTag,
             Integer newIdObj,
             Notification newNotif
     ) {
-        if (newNotif == null || newNotif.extras == null) return;
+        if (newNotif == null || newNotif.extras == null) return 0;
         NotificationManager manager = nm != null ? nm : resolveNotificationManager(context);
-        if (manager == null) return;
+        if (manager == null) return 0;
 
         String newSrcPkg = FocusIslandCodec.safeStr(newNotif.extras.getString("hyperOs.packageName", "")).trim();
-        if (newSrcPkg.isEmpty()) return;
+        if (newSrcPkg.isEmpty()) return 0;
         String newOrderId = extractFocusOrderId(newNotif.extras.getString(EXTRA_FOCUS_PARAM));
 
+        int cancelled = 0;
         try {
             StatusBarNotification[] active = manager.getActiveNotifications();
-            if (active == null || active.length == 0) return;
+            if (active == null || active.length == 0) return 0;
             for (StatusBarNotification oldSbn : active) {
                 if (oldSbn == null) continue;
                 Notification oldNotif = oldSbn.getNotification();
@@ -464,12 +471,14 @@ public final class FocusIslandSyncHelper {
                 }
 
                 manager.cancel(oldTag, oldId);
+                cancelled++;
                 Log.i(TAG, "Cancelled superseded forwarded focus island pkg=" + newSrcPkg
                         + " oldId=" + oldId + " orderId=" + newOrderId);
             }
         } catch (Throwable t) {
             Log.w(TAG, "deduplicateActiveForwardedIslands failed: " + t.getMessage());
         }
+        return cancelled;
     }
 
     static String extractFocusOrderId(String paramJson) {
@@ -486,16 +495,28 @@ public final class FocusIslandSyncHelper {
             String srcTag,
             int srcNotifId
     ) {
+        cancelIncomingFocusBySlot(context, sourceDeviceId, pkg, srcTag, srcNotifId, "");
+    }
+
+    public static String cancelIncomingFocusBySlot(
+            Context context,
+            String sourceDeviceId,
+            String pkg,
+            String srcTag,
+            int srcNotifId,
+            String orderId
+    ) {
         String cleanDev = FocusIslandCodec.safeStr(sourceDeviceId).trim();
         String cleanPkg = FocusIslandCodec.safeStr(pkg).trim();
-        if (cleanDev.isEmpty() || cleanPkg.isEmpty()) return;
+        String cleanOrderId = FocusIslandCodec.safeStr(orderId).trim();
+        if (cleanDev.isEmpty() || cleanPkg.isEmpty()) return "invalid";
 
         String expectedTag = computeVoiceAssistForwardTag(
                 cleanDev,
                 cleanPkg,
                 FocusIslandCodec.safeStr(srcTag)
         );
-        if (expectedTag.isEmpty()) return;
+        if (expectedTag.isEmpty()) return "invalid";
         int expectedId = computeVoiceAssistForwardId(expectedTag, srcNotifId);
         String slotKey = buildIncomingSlotKey(expectedTag, expectedId);
 
@@ -504,48 +525,102 @@ public final class FocusIslandSyncHelper {
         }
 
         NotificationManager manager = resolveNotificationManager(context);
-        if (manager == null) return;
+        if (manager == null) return "no_nm";
         try {
-            String targetGroupKey = null;
             StatusBarNotification[] active = manager.getActiveNotifications();
             if (active != null) {
                 for (StatusBarNotification sbn : active) {
                     if (sbn != null && expectedId == sbn.getId() && Objects.equals(expectedTag, sbn.getTag())) {
                         Notification n = sbn.getNotification();
-                        if (n != null) {
-                            targetGroupKey = n.getGroup();
-                        }
-                        break;
+                        String groupKey = n != null ? n.getGroup() : null;
+                        cancelNotificationAndCleanupSummary(manager, active, expectedTag, expectedId, groupKey);
+                        Log.i(TAG, "Cancelled removed remote focus slot pkg=" + cleanPkg + " id=" + expectedId);
+                        return "exact";
                     }
                 }
             }
-            manager.cancel(expectedTag, expectedId);
-            Log.i(TAG, "Cancelled removed remote focus slot pkg=" + cleanPkg + " id=" + expectedId);
 
-            if (targetGroupKey != null && !targetGroupKey.isEmpty() && active != null) {
-                int remainingChildren = 0;
-                String summaryTag = null;
-                int summaryId = 0;
+            // 即使未在活跃列表找到，也先按精确 (tag, id) 发出一次取消，随后按 orderId / 唯一包名活跃岛兜底。
+            manager.cancel(expectedTag, expectedId);
+            if (active != null) {
+                StatusBarNotification singlePkgCandidate = null;
+                int pkgCandidateCount = 0;
                 for (StatusBarNotification sbn : active) {
                     if (sbn == null) continue;
-                    if (sbn.getId() == expectedId && Objects.equals(expectedTag, sbn.getTag())) continue;
                     Notification n = sbn.getNotification();
-                    if (n == null || !targetGroupKey.equals(n.getGroup())) continue;
+                    if (n == null || n.extras == null) continue;
+                    if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) continue;
                     String sTag = sbn.getTag();
-                    if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
-                            || (sTag != null && sTag.startsWith("nf_summary:"))) {
-                        summaryTag = sTag;
-                        summaryId = sbn.getId();
-                    } else {
-                        remainingChildren++;
+                    if (sTag != null && sTag.startsWith("nf_summary:")) continue;
+                    if (!n.extras.getBoolean(KEY_EXTRA_FWD_FOCUS, false)
+                            || !n.extras.containsKey(EXTRA_FOCUS_PARAM)) {
+                        continue;
                     }
+                    String activePkg = FocusIslandCodec.safeStr(n.extras.getString("hyperOs.packageName", "")).trim();
+                    if (!cleanPkg.equals(activePkg)) continue;
+
+                    if (!cleanOrderId.isEmpty()) {
+                        String activeOrderId = extractFocusOrderId(n.extras.getString(EXTRA_FOCUS_PARAM));
+                        if (cleanOrderId.equals(activeOrderId)) {
+                            cancelNotificationAndCleanupSummary(manager, active, sTag, sbn.getId(), n.getGroup());
+                            Log.i(TAG, "Cancelled removed remote focus by orderId pkg=" + cleanPkg
+                                    + " orderId=" + cleanOrderId);
+                            return "orderId";
+                        }
+                    }
+                    singlePkgCandidate = sbn;
+                    pkgCandidateCount++;
                 }
-                if (remainingChildren == 0 && summaryTag != null) {
-                    manager.cancel(summaryTag, summaryId);
+                if (cleanOrderId.isEmpty() && pkgCandidateCount == 1 && singlePkgCandidate != null) {
+                    Notification cn = singlePkgCandidate.getNotification();
+                    cancelNotificationAndCleanupSummary(
+                            manager,
+                            active,
+                            singlePkgCandidate.getTag(),
+                            singlePkgCandidate.getId(),
+                            cn != null ? cn.getGroup() : null
+                    );
+                    Log.i(TAG, "Cancelled removed remote focus by unique pkg pkg=" + cleanPkg);
+                    return "single_pkg";
                 }
             }
+            return "miss";
         } catch (Throwable t) {
             Log.w(TAG, "cancelIncomingFocusBySlot failed: " + t.getMessage());
+            return "err";
+        }
+    }
+
+    private static void cancelNotificationAndCleanupSummary(
+            NotificationManager manager,
+            StatusBarNotification[] active,
+            String targetTag,
+            int targetId,
+            String targetGroupKey
+    ) {
+        manager.cancel(targetTag, targetId);
+        if (targetGroupKey == null || targetGroupKey.isEmpty() || active == null) {
+            return;
+        }
+        int remainingChildren = 0;
+        String summaryTag = null;
+        int summaryId = 0;
+        for (StatusBarNotification sbn : active) {
+            if (sbn == null) continue;
+            if (sbn.getId() == targetId && Objects.equals(targetTag, sbn.getTag())) continue;
+            Notification n = sbn.getNotification();
+            if (n == null || !targetGroupKey.equals(n.getGroup())) continue;
+            String sTag = sbn.getTag();
+            if ((n.flags & Notification.FLAG_GROUP_SUMMARY) != 0
+                    || (sTag != null && sTag.startsWith("nf_summary:"))) {
+                summaryTag = sTag;
+                summaryId = sbn.getId();
+            } else {
+                remainingChildren++;
+            }
+        }
+        if (remainingChildren == 0 && summaryTag != null) {
+            manager.cancel(summaryTag, summaryId);
         }
     }
 

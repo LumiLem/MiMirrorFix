@@ -143,11 +143,26 @@ public final class VoiceAssistHooks {
         try {
             Method lockCheck = VoiceAssistBridgeHandler.findLockOrScreenOffCheckMethod(listenerCls);
             if (lockCheck != null) {
-                backend.hookMethod(lockCheck, MethodHookCallback.before(param -> {
-                    if (VoiceAssistBridgeHandler.shouldBypassLockScreenForCurrentPost()) {
-                        param.setResult(true);
+                backend.hookMethod(lockCheck, new MethodHookCallback() {
+                    @Override
+                    public void before(HookParam param) {
+                        if (VoiceAssistBridgeHandler.shouldBypassLockScreenForCurrentPost()) {
+                            param.setResult(true);
+                            param.setExtra(Boolean.TRUE);
+                            VoiceAssistBridgeHandler.noteLockGateOutcome(true, true);
+                        }
                     }
-                }));
+
+                    @Override
+                    public void after(HookParam param) {
+                        if (!Boolean.TRUE.equals(param.getExtra())) {
+                            VoiceAssistBridgeHandler.noteLockGateOutcome(
+                                    false,
+                                    Boolean.TRUE.equals(param.getResult())
+                            );
+                        }
+                    }
+                });
                 backend.log("Hooked NotificationForwardListener lock-screen check: " + lockCheck.getName());
             } else {
                 backend.log("NotificationForwardListener lock-screen check method not found");

@@ -94,6 +94,12 @@ public final class VoiceAssistBridgeHandler {
     private static final Map<String, String> sDeviceTransportCache = new LinkedHashMap<>();
     private static final Map<String, RecentIncomingPeer> sRecentIncomingPeers = new LinkedHashMap<>(32, 0.75f, true);
     private static final ThreadLocal<Boolean> sCurrentOutgoingIsFocus = new ThreadLocal<>();
+    private static final ThreadLocal<String> sCurrentOutgoingPkg = new ThreadLocal<>();
+    private static final Map<String, String> sLastLockGateByPkg = new LinkedHashMap<>(32, 0.75f, true);
+    private static final long RULES_REFRESH_INTERVAL_MS = 30_000L;
+    private static volatile long sRulesRefreshedAtMs = 0L;
+    private static volatile boolean sHasWildcardRule = false;
+    private static final Set<String> sRuleSubscribedPkgs = new LinkedHashSet<>();
 
     private static final class RecentIncomingPeer {
         final String peerId;
@@ -131,6 +137,7 @@ public final class VoiceAssistBridgeHandler {
         ObfuscatedClassResolver.attachContext(sAppContext);
         ensurePrefsLoaded(sAppContext);
         sHistoryStore.ensureLoaded(sAppContext);
+        VoiceAssistFocusRemovalHelper.ensureLoaded(sAppContext);
     }
 
     private static Context resolveBestContext() {
@@ -266,11 +273,21 @@ public final class VoiceAssistBridgeHandler {
         }
         ensurePrefsLoaded(null);
         List<?> list = (List<?>) activeRulesResult;
-        if (list.isEmpty()) return activeRulesResult;
-        synchronized (sPrefsLock) {
-            if (sPausedRuleIds.isEmpty()) {
-                return activeRulesResult;
+        if (list.isEmpty()) {
+            synchronized (sRuleSubscribedPkgs) {
+                sRuleSubscribedPkgs.clear();
+                sHasWildcardRule = false;
+                sRulesRefreshedAtMs = System.currentTimeMillis();
             }
+            return activeRulesResult;
+        }
+        boolean hasPaused;
+        synchronized (sPrefsLock) {
+            hasPaused = !sPausedRuleIds.isEmpty();
+        }
+        if (!hasPaused) {
+            maybeRefreshRuleSubscribedPackages(list);
+            return activeRulesResult;
         }
         List<Object> filtered = new ArrayList<>(list.size());
         for (Object rule : list) {
@@ -280,7 +297,91 @@ public final class VoiceAssistBridgeHandler {
                 filtered.add(rule);
             }
         }
+        maybeRefreshRuleSubscribedPackages(filtered);
         return filtered;
+    }
+
+    private static void maybeRefreshRuleSubscribedPackages(List<?> activeRules) {
+        long now = System.currentTimeMillis();
+        if ((now - sRulesRefreshedAtMs) < RULES_REFRESH_INTERVAL_MS) {
+            return;
+        }
+        Set<String> pkgs = new LinkedHashSet<>();
+        boolean wildcard = false;
+        try {
+            for (Object rule : activeRules) {
+                if (rule == null) continue;
+                String status = VoiceAssistReflectionUtil.callString(rule, "getStatus");
+                if (!status.isEmpty() && !"active".equalsIgnoreCase(status)) {
+                    continue;
+                }
+                Object filter = VoiceAssistReflectionUtil.callObj(rule, "getFilter");
+                if (filter == null) {
+                    wildcard = true;
+                    continue;
+                }
+                Object groups = VoiceAssistReflectionUtil.callObj(filter, "getAndGroups");
+                if (!(groups instanceof List) || ((List<?>) groups).isEmpty()) {
+                    wildcard = true;
+                    continue;
+                }
+                boolean ruleHasAppIn = false;
+                for (Object g : (List<?>) groups) {
+                    if (g == null) continue;
+                    Object branches = VoiceAssistReflectionUtil.callObj(g, "getBranches");
+                    if (!(branches instanceof List)) continue;
+                    for (Object branch : (List<?>) branches) {
+                        if (!(branch instanceof List)) continue;
+                        for (Object cond : (List<?>) branch) {
+                            if (cond == null) continue;
+                            String field = VoiceAssistReflectionUtil.callString(cond, "getField");
+                            if (!"app".equalsIgnoreCase(field)) continue;
+                            String op = VoiceAssistReflectionUtil.callString(cond, "getOp");
+                            String value = VoiceAssistReflectionUtil.callString(cond, "getValue").trim();
+                            if ("in".equalsIgnoreCase(op) || "equals".equalsIgnoreCase(op)) {
+                                ruleHasAppIn = true;
+                                collectRulePackageValues(value, pkgs);
+                            } else {
+                                wildcard = true;
+                            }
+                        }
+                    }
+                }
+                if (!ruleHasAppIn) {
+                    wildcard = true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        synchronized (sRuleSubscribedPkgs) {
+            sRuleSubscribedPkgs.clear();
+            sRuleSubscribedPkgs.addAll(pkgs);
+            sHasWildcardRule = wildcard;
+            sRulesRefreshedAtMs = now;
+        }
+    }
+
+    private static void collectRulePackageValues(String rawValue, Set<String> out) {
+        if (rawValue == null || rawValue.isEmpty()) return;
+        if (rawValue.startsWith("[")) {
+            try {
+                JSONArray arr = new JSONArray(rawValue);
+                for (int i = 0; i < arr.length(); i++) {
+                    String item = arr.optString(i, "").trim();
+                    if (!item.isEmpty()) out.add(item);
+                }
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        out.add(rawValue);
+    }
+
+    private static boolean isPackageInActiveRules(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        synchronized (sRuleSubscribedPkgs) {
+            return sHasWildcardRule || sRuleSubscribedPkgs.contains(pkg);
+        }
     }
 
     private static void recordRecentIncomingApp(String pkg, String appName) {
@@ -408,11 +509,20 @@ public final class VoiceAssistBridgeHandler {
                 String sourceDev = ((JSONObject) paramsObj).optString("sourceDeviceId", peerId).trim();
                 String srcTag = notifJson.optString("notificationTag", "");
                 int srcId = notifJson.optInt("notificationId", 0);
+                String orderId = notifJson.optString("mmfOrderId", "").trim();
                 Context ctx = resolveBestContext();
-                FocusIslandSyncHelper.cancelIncomingFocusBySlot(ctx, sourceDev, pkg, srcTag, srcId);
+                String matchMode = FocusIslandSyncHelper.cancelIncomingFocusBySlot(
+                        ctx, sourceDev, pkg, srcTag, srcId, orderId
+                );
                 String expectedTag = FocusIslandSyncHelper.computeVoiceAssistForwardTag(sourceDev, pkg, srcTag);
                 sHistoryStore.markSlotWithdrawn(
-                        ctx, NotifyHistoryStore.CHANNEL_VA, pkg, expectedTag, " · 已随手机端关闭自动撤回"
+                        ctx,
+                        NotifyHistoryStore.CHANNEL_VA,
+                        NotifyHistoryStore.DIR_INCOMING,
+                        pkg,
+                        expectedTag,
+                        " · 已随手机端关闭自动撤回",
+                        "rmMatch=" + matchMode
                 );
                 return true;
             }
@@ -537,7 +647,7 @@ public final class VoiceAssistBridgeHandler {
                 clearPendingOutgoing(pkg);
             }
             if (error == null && (notifJson.has("mmfFocus") || !notifJson.optString("verifyCode", "").isEmpty())) {
-                VoiceAssistFocusRemovalHelper.trackSentFocusRecord(args, extraIdx, rpcParams, notifJson);
+                VoiceAssistFocusRemovalHelper.trackSentFocusRecord(resolveBestContext(), args, extraIdx, rpcParams, notifJson);
             }
             String appName = notifJson.optString("mmfAppName", "").trim();
             if (appName.isEmpty()) {
@@ -555,6 +665,7 @@ public final class VoiceAssistBridgeHandler {
             String modeDesc;
             String focusKind;
             int picsCount = -1;
+            String orderId = "";
             if (!verifyCode.isEmpty()) {
                 modeDesc = "验证码";
                 focusKind = "code";
@@ -565,6 +676,9 @@ public final class VoiceAssistBridgeHandler {
                 JSONObject picsObj = focusObj != null ? focusObj.optJSONObject("pics") : null;
                 if (picsObj != null) {
                     picsCount = picsObj.length();
+                }
+                if (focusObj != null) {
+                    orderId = FocusIslandSyncHelper.extractFocusOrderId(focusObj.optString("param", ""));
                 }
             } else {
                 modeDesc = "普通通知";
@@ -585,12 +699,25 @@ public final class VoiceAssistBridgeHandler {
                     : "";
             long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
 
+            String lockGate = consumeLastLockGate(pkg);
+            long postTime = notifJson.optLong("postTime", 0L);
+            long sendMs = postTime > 0L ? (System.currentTimeMillis() - postTime) : -1L;
+
             StringBuilder dbg = new StringBuilder();
             dbg.append("focus=").append(focusKind);
             if (picsCount >= 0) {
                 dbg.append("; pics=").append(picsCount);
             }
+            if (!orderId.isEmpty()) {
+                dbg.append("; orderId=").append(orderId);
+            }
             dbg.append("; slot=").append(notifTag).append('#').append(notifId);
+            if (!lockGate.isEmpty()) {
+                dbg.append("; lockGate=").append(lockGate);
+            }
+            if (sendMs >= 0L && sendMs <= 60_000L) {
+                dbg.append("; sendMs=").append(sendMs);
+            }
             dbg.append("; bypassAll=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN) ? 1 : 0);
             dbg.append("; bypassFocus=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS) ? 1 : 0);
             if (error != null) {
@@ -663,8 +790,12 @@ public final class VoiceAssistBridgeHandler {
                     || pkg.startsWith("com.xiaomi.mirror.fix")) {
                 return;
             }
+            boolean knownForwarded;
             synchronized (sForwardedPkgs) {
-                if (!sForwardedPkgs.contains(pkg)) return;
+                knownForwarded = sForwardedPkgs.contains(pkg);
+            }
+            if (!knownForwarded && !(isFocus && isPackageInActiveRules(pkg))) {
+                return;
             }
             CharSequence titleCs = extras.getCharSequence(Notification.EXTRA_TITLE);
             CharSequence contentCs = extras.getCharSequence(Notification.EXTRA_TEXT);
@@ -690,9 +821,17 @@ public final class VoiceAssistBridgeHandler {
                 }
                 if (!pending) return;
                 Context ctx = context != null ? context : resolveBestContext();
-                String candidateDbg = "stage=candidate_timeout; timeoutMs=" + PRE_SEND_TIMEOUT_MS
-                        + "; bypassAll=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN) ? 1 : 0)
-                        + "; bypassFocus=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS) ? 1 : 0);
+                String lockGate = consumeLastLockGate(pkg);
+                String reason = "denied_screen_on".equals(lockGate)
+                        ? "未转发：受亮屏不转发限制，可开启「亮屏时仍同步超级岛」"
+                        : "未转发：可能未匹配规则，或受亮屏/免打扰限制";
+                StringBuilder cDbg = new StringBuilder();
+                cDbg.append("stage=candidate_timeout; timeoutMs=").append(PRE_SEND_TIMEOUT_MS);
+                if (!lockGate.isEmpty()) {
+                    cDbg.append("; lockGate=").append(lockGate);
+                }
+                cDbg.append("; bypassAll=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN) ? 1 : 0);
+                cDbg.append("; bypassFocus=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_LOCKSCREEN_FOCUS) ? 1 : 0);
                 sHistoryStore.recordCoalesced(
                         ctx,
                         NotifyHistoryStore.CHANNEL_VA,
@@ -705,11 +844,11 @@ public final class VoiceAssistBridgeHandler {
                         content,
                         "",
                         NotifyHistoryStore.STATUS_SKIPPED,
-                        "未转发：可能未匹配规则，或受亮屏/免打扰限制",
+                        reason,
                         "未转发",
                         "",
                         0L,
-                        candidateDbg
+                        cDbg.toString()
                 );
             }, PRE_SEND_TIMEOUT_MS);
         } catch (Throwable ignored) {
@@ -796,7 +935,7 @@ public final class VoiceAssistBridgeHandler {
                 error != null ? error : extractContinuationFailure(res));
     }
 
-    private static Throwable extractContinuationFailure(Object result) {
+    static Throwable extractContinuationFailure(Object result) {
         if (result == null) return null;
         if (result instanceof Throwable) return (Throwable) result;
 
@@ -918,10 +1057,19 @@ public final class VoiceAssistBridgeHandler {
                 : "";
         long coalesceWindowMs = isLiveFocus ? NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS : 0L;
 
-        String inDebug = "render=" + (renderMode != null ? renderMode : "none")
-                + "; slot=" + (tag != null ? tag : "")
-                + "; focusExtra=" + (extras.containsKey("miui.focus.param") ? 1 : 0)
-                + "; sysuiEnh=" + (FeatureConfig.isEnabled(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED) ? 1 : 0);
+        String orderId = FocusIslandSyncHelper.extractFocusOrderId(extras.getString("miui.focus.param"));
+        int dedupCount = extras.getInt("mmf.dedupCancelled", 0);
+        StringBuilder inDebug = new StringBuilder();
+        inDebug.append("render=").append(renderMode != null ? renderMode : "none");
+        if (!orderId.isEmpty()) {
+            inDebug.append("; orderId=").append(orderId);
+        }
+        if (dedupCount > 0) {
+            inDebug.append("; dedup=").append(dedupCount);
+        }
+        inDebug.append("; slot=").append(tag != null ? tag : "");
+        inDebug.append("; focusExtra=").append(extras.containsKey("miui.focus.param") ? 1 : 0);
+        inDebug.append("; sysuiEnh=").append(FeatureConfig.isEnabled(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED) ? 1 : 0);
 
         sHistoryStore.recordCoalesced(
                 resolveBestContext(),
@@ -939,7 +1087,7 @@ public final class VoiceAssistBridgeHandler {
                 tag != null ? tag : "",
                 coalesceKey,
                 coalesceWindowMs,
-                inDebug
+                inDebug.toString()
         );
     }
 
@@ -1115,11 +1263,13 @@ public final class VoiceAssistBridgeHandler {
 
     public static void beginOutgoingPost(StatusBarNotification sbn) {
         boolean isFocus = false;
+        String activePkg = "";
         if (sbn != null) {
             String pkg = VoiceAssistReflectionUtil.safeStr(sbn.getPackageName());
             String tag = sbn.getTag();
             if (!BridgeProtocol.VOICEASSIST_PACKAGE.equals(pkg)
                     && (tag == null || !tag.startsWith("nf:"))) {
+                activePkg = pkg;
                 isFocus = FocusIslandSyncHelper.isFocusNotification(sbn);
                 Notification n = sbn.getNotification();
                 if (n != null && n.contentIntent != null) {
@@ -1127,11 +1277,41 @@ public final class VoiceAssistBridgeHandler {
                 }
             }
         }
+        sCurrentOutgoingPkg.set(activePkg);
         sCurrentOutgoingIsFocus.set(isFocus);
     }
 
     public static void endOutgoingPost() {
         sCurrentOutgoingIsFocus.remove();
+        sCurrentOutgoingPkg.remove();
+    }
+
+    public static void noteLockGateOutcome(boolean bypassed, boolean rawResult) {
+        String pkg = sCurrentOutgoingPkg.get();
+        if (pkg == null || pkg.isEmpty()) return;
+        String outcome;
+        if (bypassed) {
+            outcome = shouldBypassLockScreenRestriction() ? "bypass_all" : "bypass_focus";
+        } else {
+            outcome = rawResult ? "native_locked" : "denied_screen_on";
+        }
+        synchronized (sLastLockGateByPkg) {
+            sLastLockGateByPkg.put(pkg, outcome);
+            while (sLastLockGateByPkg.size() > 32) {
+                Iterator<String> it = sLastLockGateByPkg.keySet().iterator();
+                if (!it.hasNext()) break;
+                it.next();
+                it.remove();
+            }
+        }
+    }
+
+    private static String consumeLastLockGate(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return "";
+        synchronized (sLastLockGateByPkg) {
+            String v = sLastLockGateByPkg.remove(pkg);
+            return v != null ? v : "";
+        }
     }
 
     /**
@@ -1147,8 +1327,28 @@ public final class VoiceAssistBridgeHandler {
      * 若移除的通知曾成功转发为超级岛，则向同源目标设备发送轻量化撤回同步，清除平板端僵尸岛。
      */
     public static void handleOutgoingNotificationRemoved(Object listener, StatusBarNotification sbn) {
+        Context ctx = (listener instanceof Context) ? (Context) listener : resolveBestContext();
         VoiceAssistFocusRemovalHelper.handleOutgoingNotificationRemoved(
-                listener, sbn, sDeviceService, sForwardListener);
+                ctx,
+                listener,
+                sbn,
+                sDeviceService,
+                sForwardListener,
+                (pkg, srcTag, srcId, targetCount, errorSummary) -> {
+                    String note = targetCount > 0
+                            ? ("rmTargets=" + targetCount)
+                            : ("rmErr=" + (errorSummary != null ? errorSummary : "unknown"));
+                    sHistoryStore.markSlotWithdrawn(
+                            resolveBestContext(),
+                            NotifyHistoryStore.CHANNEL_VA,
+                            NotifyHistoryStore.DIR_OUTGOING,
+                            pkg,
+                            "focus_out:" + pkg + ":" + srcTag + ":" + srcId,
+                            targetCount > 0 ? " · 已同步撤回" : " · 同步撤回异常",
+                            note
+                    );
+                }
+        );
     }
 
     /**

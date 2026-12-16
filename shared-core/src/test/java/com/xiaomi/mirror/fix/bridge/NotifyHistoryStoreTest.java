@@ -135,6 +135,57 @@ public class NotifyHistoryStoreTest {
     }
 
     @Test
+    public void markSlotWithdrawn_supportsOutgoingFocusAndAppendsDebugNoteOnce() throws Exception {
+        NotifyHistoryStore store = new NotifyHistoryStore("test_withdraw_out.json", 50);
+        store.setConfig(null, null, null, true);
+        store.recordCoalesced(
+                null,
+                NotifyHistoryStore.CHANNEL_VA,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.sankuai.meituan",
+                "美团",
+                "pad1",
+                "Pad",
+                "骑手配送中",
+                "预计10分钟送达",
+                NotifyHistoryStore.TRANSPORT_NEARBY,
+                NotifyHistoryStore.STATUS_SENT,
+                "已发出 · 超级岛样式",
+                "超级岛样式",
+                "focus_out:com.sankuai.meituan:order:123",
+                NotifyHistoryStore.FOCUS_COALESCE_WINDOW_MS,
+                "focus=native"
+        );
+
+        store.markSlotWithdrawn(
+                null,
+                NotifyHistoryStore.CHANNEL_VA,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.sankuai.meituan",
+                "focus_out:com.sankuai.meituan:order:123",
+                " · 已同步撤回",
+                "rmTargets=1"
+        );
+        store.markSlotWithdrawn(
+                null,
+                NotifyHistoryStore.CHANNEL_VA,
+                NotifyHistoryStore.DIR_OUTGOING,
+                "com.sankuai.meituan",
+                "focus_out:com.sankuai.meituan:order:123",
+                " · 已同步撤回",
+                "rmTargets=1"
+        );
+
+        JSONArray entries = store.exportJson(null).getJSONArray("entries");
+        assertEquals(1, entries.length());
+        JSONObject item = entries.getJSONObject(0);
+        assertEquals("已发出 · 超级岛样式 · 已同步撤回", item.getString("reason"));
+        String dbg = item.getString("debugInfo");
+        assertTrue(dbg.contains("withdrawn=1"));
+        assertTrue(dbg.contains("rmTargets=1"));
+    }
+
+    @Test
     public void deleteEntry_removesOnlyTargetEntryAndReportsStatus() throws Exception {
         NotifyHistoryStore store = new NotifyHistoryStore("test_del.json", 50);
         store.record(
