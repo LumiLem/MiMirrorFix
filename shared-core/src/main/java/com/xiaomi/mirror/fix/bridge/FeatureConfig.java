@@ -25,6 +25,8 @@ public final class FeatureConfig {
     public static final String KEY_FIX_SUBSCREEN_SUPPORT = "fix_subscreen_support";
     public static final String KEY_FIX_FOREGROUND_COMPAT = "fix_foreground_compat";
     public static final String KEY_FIX_SYSTEM_SERVER_TASK = "fix_system_server_task";
+    public static final String KEY_FUSION_CENTER_MAC_COMMON_PC = "fusion_center_mac_common_pc";
+    public static final String KEY_PC_LOCKSCREEN_SUBSCREEN = "pc_lockscreen_subscreen";
 
     // 设备互联 (com.milink.service)
     public static final String KEY_FIX_MILINK_DELETE_DEVICE = "fix_milink_delete_device";
@@ -53,6 +55,8 @@ public final class FeatureConfig {
             KEY_FIX_SUBSCREEN_SUPPORT,
             KEY_FIX_FOREGROUND_COMPAT,
             KEY_FIX_SYSTEM_SERVER_TASK,
+            KEY_FUSION_CENTER_MAC_COMMON_PC,
+            KEY_PC_LOCKSCREEN_SUBSCREEN,
             KEY_FIX_MILINK_DELETE_DEVICE,
             KEY_INJECT_MILINK_SETTINGS,
             KEY_UNLOCK_PAD_NATIVE_NOTIFY,
@@ -205,6 +209,8 @@ public final class FeatureConfig {
             case KEY_FIX_TRANSITION_READY:
             case KEY_FIX_SUBSCREEN_SUPPORT:
             case KEY_FIX_FOREGROUND_COMPAT:
+            case KEY_FUSION_CENTER_MAC_COMMON_PC:
+            case KEY_PC_LOCKSCREEN_SUBSCREEN:
                 return BridgeProtocol.MIRROR_PACKAGE;
             case KEY_FIX_SYSTEM_SERVER_TASK:
                 return "android";

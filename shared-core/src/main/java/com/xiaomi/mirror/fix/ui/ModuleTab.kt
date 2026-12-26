@@ -98,6 +98,10 @@ fun ModuleTab(
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED)
     val padNativeUnlocked = featureStates[FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY]
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)
+    val mirrorPcEnhancementEnabled = listOf(
+        FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC,
+        FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN
+    ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
     val lowVersionMirrorFixEnabled = listOf(
         FeatureConfig.KEY_FIX_LOCK_PASSWORD,
         FeatureConfig.KEY_FIX_TRANSITION_READY,
@@ -147,6 +151,10 @@ fun ModuleTab(
             }
             if (isPadDevice && mirrorInstalled &&
                 (padNativeUnlocked || solutionMode != NotificationSolutionMode.VOICEASSIST_ONLY) &&
+                BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
+            ) {
+                add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
+            } else if (mirrorInstalled && mirrorPcEnhancementEnabled &&
                 BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
             ) {
                 add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
@@ -228,6 +236,34 @@ fun ModuleTab(
                         )
                     }
                 }
+            }
+        }
+
+        item(key = "pc_mac_enhance_title") {
+            SmallTitle(text = "跨屏协同增强（PC / Mac）", modifier = Modifier.animateItem())
+        }
+
+        item(key = "pc_mac_enhance_card") {
+            Card(
+                modifier = Modifier
+                    .animateItem()
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+            ) {
+                SwitchPreference(
+                    title = "融合设备中心显示 Mac 与其他 Windows 电脑",
+                    summary = "解除跨屏协同对 Mac (13–17) 与普通 PC (21) 的隐藏限制，使其显示设备卡片（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC, it) }
+                )
+                SwitchPreference(
+                    title = "Windows 电脑锁屏免解锁打开独立应用",
+                    summary = "为 Windows 电脑打开独立应用窗口时附加与平板/Mac 相同的锁屏显示标志（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN, it) }
+                )
             }
         }
 

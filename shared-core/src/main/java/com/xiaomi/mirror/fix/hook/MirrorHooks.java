@@ -13,6 +13,7 @@ import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.ArrayList;
 
 /**
  * 跨屏协同服务 (com.xiaomi.mirror) 统一 Hook 安装器。
@@ -39,6 +40,16 @@ public final class MirrorHooks {
                 "Mirror.supportSubScreen",
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
                 () -> hookSupportSubScreen(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.fusionCenterMacCommonPc",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC),
+                () -> hookFusionCenterMacAndCommonPc(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.pcLockscreenSubscreen",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN),
+                () -> hookPcLockscreenSubscreen(backend, cl)
         );
         hookForegroundInfoCompat(backend, cl);
     }
@@ -537,5 +548,435 @@ public final class MirrorHooks {
         } catch (Throwable t) {
             backend.log("Error in safe onForegroundInfoChanged (old): " + t.getMessage());
         }
+    }
+
+    /**
+     * 5. 让 Mac (13..=17) 与其他 Windows 电脑 (21 / CommonPc) 显示在手机融合设备中心。
+     */
+    private static void hookFusionCenterMacAndCommonPc(HookBackend backend, ClassLoader cl) {
+        final Class<?> trustedCls;
+        final Class<?> remoteInfoCls;
+        final Class<?> bizServiceCls;
+        try {
+            trustedCls = cl.loadClass("com.xiaomi.continuity.networking.TrustedDeviceInfo");
+            remoteInfoCls = cl.loadClass("com.xiaomi.mirror.RemoteDeviceInfo");
+            bizServiceCls = cl.loadClass("com.xiaomi.continuity.networking.BusinessServiceInfo");
+        } catch (Throwable t) {
+            backend.log("Skip fusionCenterMacCommonPc: missing base class " + t.getMessage());
+            return;
+        }
+
+        // 5a. DeviceCenterUtils.f(int) -> String: map 13..17 -> "Mac", 21 -> "CommonPc"
+        Class<?> dcuCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "device_center_utils",
+                new String[]{"s4.i", "o4.i"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, void.class, trustedCls) != null
+                        && findStaticMethod(cls, void.class, String.class, trustedCls) != null
+                        && findStaticMethod(cls, String.class, int.class) != null
+        );
+        if (dcuCls != null) {
+            Method mapTypeMethod = findStaticMethod(dcuCls, String.class, int.class);
+            if (mapTypeMethod != null) {
+                backend.hookMethod(mapTypeMethod, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object arg0 = param.getArg(0);
+                    if (arg0 instanceof Number) {
+                        String orig = param.getResult() instanceof String ? (String) param.getResult() : null;
+                        String mapped = MirrorDeviceCompatHelper.mapFusionDeviceType(((Number) arg0).intValue(), orig);
+                        if (mapped != null && !mapped.equals(orig)) {
+                            param.setResult(mapped);
+                        }
+                    }
+                }));
+                backend.log("Hooked DeviceCenterUtils type map: " + dcuCls.getName() + "." + mapTypeMethod.getName());
+            }
+        } else {
+            backend.log("fusionCenterMacCommonPc: DeviceCenterUtils not resolved");
+        }
+
+        // 5b. LyraUtils: buildRemoteDeviceInfo (L0) + isRemoteNeedReport (w0 / r0) + notifyStatus (l)
+        Class<?> lyraCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "lyra_utils",
+                new String[]{"A3.B", "x3.z"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, remoteInfoCls, trustedCls, boolean.class) != null
+                        && findStaticMethod(cls, void.class, trustedCls, boolean.class) != null
+        );
+        Method lyraNotifyStatusMethod = null;
+        Method lyraBuildRemoteDeviceMethod = null;
+        if (lyraCls != null) {
+            lyraNotifyStatusMethod = findStaticMethod(lyraCls, void.class, trustedCls, boolean.class);
+            if (lyraNotifyStatusMethod != null) {
+                lyraNotifyStatusMethod.setAccessible(true);
+            }
+            lyraBuildRemoteDeviceMethod = findStaticMethod(lyraCls, remoteInfoCls, trustedCls, boolean.class);
+            if (lyraBuildRemoteDeviceMethod != null) {
+                lyraBuildRemoteDeviceMethod.setAccessible(true);
+                Method getBundleM = null;
+                Method getPlatformM = null;
+                try {
+                    getBundleM = remoteInfoCls.getMethod("getBundle");
+                    getPlatformM = remoteInfoCls.getMethod("getPlatform");
+                } catch (Throwable ignored) {
+                }
+                final Method fGetBundle = getBundleM;
+                final Method fGetPlatform = getPlatformM;
+                backend.hookMethod(lyraBuildRemoteDeviceMethod, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object res = param.getResult();
+                    if (res == null || fGetBundle == null || fGetPlatform == null) {
+                        return;
+                    }
+                    try {
+                        String platform = (String) fGetPlatform.invoke(res);
+                        Bundle bundle = (Bundle) fGetBundle.invoke(res);
+                        MirrorDeviceCompatHelper.ensureMacRemoteControlFlag(bundle, platform);
+                    } catch (Throwable ignored) {
+                    }
+                }));
+                backend.log("Hooked LyraUtils.buildRemoteDeviceInfo: "
+                        + lyraCls.getName() + "." + lyraBuildRemoteDeviceMethod.getName());
+            }
+
+            // Optional RemoteDeviceStatusManager (A3.O) to preserve status-bit checks in w0/r0
+            Object statusMgrObj = null;
+            Method statusCheckMethod = null;
+            if ("A3.B".equals(lyraCls.getName())) {
+                try {
+                    Class<?> statusCls = cl.loadClass("A3.O");
+                    Method getInst = statusCls.getDeclaredMethod("d");
+                    Method checkBit = statusCls.getDeclaredMethod("f", String.class, int.class);
+                    if (Modifier.isStatic(getInst.getModifiers()) && checkBit.getReturnType() == boolean.class) {
+                        getInst.setAccessible(true);
+                        checkBit.setAccessible(true);
+                        statusMgrObj = getInst.invoke(null);
+                        statusCheckMethod = checkBit;
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+            final Object fStatusMgr = statusMgrObj;
+            final Method fStatusCheck = statusCheckMethod;
+
+            Method needReportMethod = findNamedStaticMethod(lyraCls, new String[]{"w0", "r0"}, boolean.class, String.class);
+            if (needReportMethod != null) {
+                backend.hookMethod(needReportMethod, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    if (!Boolean.FALSE.equals(param.getResult())) {
+                        return;
+                    }
+                    String deviceId = param.getArg(0) instanceof String ? (String) param.getArg(0) : null;
+                    Object tracked = MirrorDeviceCompatHelper.getTrackedDevice(deviceId);
+                    if (tracked == null) {
+                        return;
+                    }
+                    int devType = MirrorDeviceCompatHelper.readTrustedDeviceType(tracked);
+                    if (!MirrorDeviceCompatHelper.isMacOrCommonPc(devType)) {
+                        return;
+                    }
+                    if (fStatusMgr != null && fStatusCheck != null) {
+                        try {
+                            boolean bit0 = Boolean.TRUE.equals(fStatusCheck.invoke(fStatusMgr, deviceId, 0));
+                            boolean bit3 = Boolean.TRUE.equals(fStatusCheck.invoke(fStatusMgr, deviceId, 3));
+                            if (!bit0 || !bit3) {
+                                return;
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                    param.setResult(true);
+                }));
+                backend.log("Hooked LyraUtils.isRemoteNeedReport: "
+                        + lyraCls.getName() + "." + needReportMethod.getName());
+            } else {
+                backend.log("fusionCenterMacCommonPc: isRemoteNeedReport not found on " + lyraCls.getName());
+            }
+        } else {
+            backend.log("fusionCenterMacCommonPc: LyraUtils not resolved");
+        }
+
+        // 5c. CastBusinessWrapper listener (Q2.d$b / N2.d$b): track devices & report Mac online
+        final Method fLyraNotify = lyraNotifyStatusMethod;
+        Class<?> castListenerCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "cast_business_listener",
+                new String[]{"Q2.d$b", "N2.d$b"},
+                ObfuscatedClassResolver::isShortObfuscatedInnerClassName,
+                cls -> hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls)
+                        && hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls, int.class)
+        );
+        if (castListenerCls != null) {
+            for (Method m : castListenerCls.getDeclaredMethods()) {
+                if (Modifier.isStatic(m.getModifiers()) || m.getReturnType() != void.class) {
+                    continue;
+                }
+                Class<?>[] params = m.getParameterTypes();
+                if (params.length == 2 && params[0] == bizServiceCls && params[1] == trustedCls) {
+                    backend.hookMethod(m, MethodHookCallback.after(param -> {
+                        Object td = param.getArg(1);
+                        MirrorDeviceCompatHelper.trackDevice(td);
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                            return;
+                        }
+                        if (fLyraNotify == null || td == null) {
+                            return;
+                        }
+                        int devType = MirrorDeviceCompatHelper.readTrustedDeviceType(td);
+                        if (MirrorDeviceCompatHelper.isMacDeviceType(devType)) {
+                            try {
+                                fLyraNotify.invoke(null, td, Boolean.TRUE);
+                            } catch (Throwable t) {
+                                backend.log("Failed to report Mac online: " + t.getMessage());
+                            }
+                        }
+                    }));
+                    backend.log("Hooked CastBusinessWrapper listener: "
+                            + castListenerCls.getName() + "." + m.getName());
+                } else if (params.length == 3
+                        && params[0] == bizServiceCls
+                        && params[1] == trustedCls
+                        && params[2] == int.class) {
+                    backend.hookMethod(m, MethodHookCallback.after(param ->
+                            MirrorDeviceCompatHelper.untrackDevice(param.getArg(1))));
+                    backend.log("Hooked CastBusinessWrapper offline: "
+                            + castListenerCls.getName() + "." + m.getName());
+                }
+            }
+        } else {
+            backend.log("fusionCenterMacCommonPc: CastBusinessWrapper listener not resolved");
+        }
+
+        // 5d. SynergySdkHelper.R(String) -> RemoteDeviceInfo: stop dropping CommonPc (21)
+        final Method fLyraBuild = lyraBuildRemoteDeviceMethod;
+        Class<?> helperCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "synergy_sdk_helper",
+                new String[]{"com.xiaomi.mirror.k0", "com.xiaomi.mirror.e0"},
+                name -> name != null && name.startsWith("com.xiaomi.mirror.") && name.indexOf('$') < 0,
+                cls -> findInstanceMethod(cls, remoteInfoCls, String.class) != null
+                        && findInstanceMethod(cls, ArrayList.class, String.class, String.class) != null
+        );
+        if (helperCls != null && fLyraBuild != null) {
+            Method queryOne = findInstanceMethod(helperCls, remoteInfoCls, String.class);
+            if (queryOne != null) {
+                backend.hookMethod(queryOne, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    if (param.getResult() != null) {
+                        return;
+                    }
+                    String deviceId = param.getArg(0) instanceof String ? (String) param.getArg(0) : null;
+                    Object tracked = MirrorDeviceCompatHelper.getTrackedDevice(deviceId);
+                    if (tracked == null) {
+                        return;
+                    }
+                    int devType = MirrorDeviceCompatHelper.readTrustedDeviceType(tracked);
+                    if (MirrorDeviceCompatHelper.isCommonPcDeviceType(devType)) {
+                        try {
+                            Object rebuilt = fLyraBuild.invoke(null, tracked, Boolean.FALSE);
+                            if (rebuilt != null) {
+                                param.setResult(rebuilt);
+                            }
+                        } catch (Throwable ignored) {
+                        }
+                    }
+                }));
+                backend.log("Hooked SynergySdkHelper.queryRemoteDevice: "
+                        + helperCls.getName() + "." + queryOne.getName());
+            }
+        } else {
+            backend.log("fusionCenterMacCommonPc: SynergySdkHelper not resolved");
+        }
+    }
+
+    /**
+     * 6. 让 Windows PC (4 / 21) 在锁屏状态下打开独立应用时也附加 0x1800
+     *    (VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP | VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED)。
+     */
+    private static void hookPcLockscreenSubscreen(HookBackend backend, ClassLoader cl) {
+        Class<?> displayCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "device_display",
+                new String[]{"u3.A", "r3.A"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                MirrorHooks::isDeviceDisplayClass
+        );
+        if (displayCls == null) {
+            backend.log("pcLockscreenSubscreen: DeviceDisplay class not resolved");
+            return;
+        }
+        Method flagsMethod = findDeviceDisplayFlagsMethod(displayCls);
+        if (flagsMethod == null) {
+            backend.log("pcLockscreenSubscreen: flags method not found on " + displayCls.getName());
+            return;
+        }
+        backend.hookMethod(flagsMethod, MethodHookCallback.after(param -> {
+            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN)) {
+                return;
+            }
+            Object res = param.getResult();
+            if (!(res instanceof Integer) || ((Integer) res) != 0) {
+                return;
+            }
+            int powerVer = readMiuiPowerVersion();
+            int updated = MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(
+                    0,
+                    android.os.Build.VERSION.SDK_INT,
+                    powerVer
+            );
+            if (updated != 0) {
+                param.setResult(updated);
+            }
+        }));
+        backend.log("Hooked DeviceDisplay lockscreen flags: "
+                + displayCls.getName() + "." + flagsMethod.getName());
+    }
+
+    private static boolean isDeviceDisplayClass(Class<?> cls) {
+        if (cls == null || Modifier.isAbstract(cls.getModifiers())) {
+            return false;
+        }
+        Class<?> sup = cls.getSuperclass();
+        if (sup == null || sup == Object.class) {
+            return false;
+        }
+        try {
+            Method getScreenId = sup.getDeclaredMethod("getScreenId");
+            if (getScreenId.getReturnType() != int.class) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        boolean hasVirtualDisplay = false;
+        for (Method m : sup.getDeclaredMethods()) {
+            Class<?>[] params = m.getParameterTypes();
+            if (params.length == 1
+                    && params[0] == String.class
+                    && "android.hardware.display.VirtualDisplay".equals(m.getReturnType().getName())) {
+                hasVirtualDisplay = true;
+                break;
+            }
+        }
+        if (!hasVirtualDisplay) {
+            return false;
+        }
+        if ("u3.A".equals(cls.getName()) || "r3.A".equals(cls.getName())) {
+            return findDeviceDisplayFlagsMethod(cls) != null;
+        }
+        for (Method m : cls.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers())
+                    && m.getParameterTypes().length == 0
+                    && m.getReturnType() == String.class
+                    && ("O".equals(m.getName()) || "N".equals(m.getName()))) {
+                return findDeviceDisplayFlagsMethod(cls) != null;
+            }
+        }
+        return false;
+    }
+
+    private static Method findDeviceDisplayFlagsMethod(Class<?> displayCls) {
+        Class<?> sup = displayCls.getSuperclass();
+        for (String name : new String[]{"D", "C"}) {
+            try {
+                Method m = displayCls.getDeclaredMethod(name);
+                if (!Modifier.isStatic(m.getModifiers())
+                        && m.getReturnType() == int.class
+                        && sup != null) {
+                    try {
+                        Method sm = sup.getDeclaredMethod(name);
+                        if (Modifier.isAbstract(sm.getModifiers()) && sm.getReturnType() == int.class) {
+                            return m;
+                        }
+                    } catch (NoSuchMethodException ignored) {
+                    }
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        if (sup != null) {
+            for (Method m : displayCls.getDeclaredMethods()) {
+                if (Modifier.isStatic(m.getModifiers())
+                        || m.getParameterTypes().length != 0
+                        || m.getReturnType() != int.class) {
+                    continue;
+                }
+                try {
+                    Method sm = sup.getDeclaredMethod(m.getName());
+                    if (Modifier.isAbstract(sm.getModifiers()) && sm.getReturnType() == int.class) {
+                        return m;
+                    }
+                } catch (NoSuchMethodException ignored) {
+                }
+            }
+        }
+        return null;
+    }
+
+    private static int readMiuiPowerVersion() {
+        try {
+            Class<?> sp = Class.forName("android.os.SystemProperties");
+            Method getInt = sp.getMethod("getInt", String.class, int.class);
+            Object v = getInt.invoke(null, "persist.sys.miui.power.version", 0);
+            return v instanceof Integer ? (Integer) v : 0;
+        } catch (Throwable ignored) {
+            return 0;
+        }
+    }
+
+    private static Method findStaticMethod(Class<?> cls, Class<?> ret, Class<?>... params) {
+        for (Method m : cls.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers()) || m.getReturnType() != ret) {
+                continue;
+            }
+            if (java.util.Arrays.equals(m.getParameterTypes(), params)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static Method findNamedStaticMethod(Class<?> cls, String[] names, Class<?> ret, Class<?>... params) {
+        for (String name : names) {
+            try {
+                Method m = cls.getDeclaredMethod(name, params);
+                if (Modifier.isStatic(m.getModifiers()) && m.getReturnType() == ret) {
+                    return m;
+                }
+            } catch (NoSuchMethodException ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Method findInstanceMethod(Class<?> cls, Class<?> ret, Class<?>... params) {
+        for (Method m : cls.getDeclaredMethods()) {
+            if (Modifier.isStatic(m.getModifiers()) || m.getReturnType() != ret) {
+                continue;
+            }
+            if (java.util.Arrays.equals(m.getParameterTypes(), params)) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasInstanceMethod(Class<?> cls, Class<?> ret, Class<?>... params) {
+        return findInstanceMethod(cls, ret, params) != null;
     }
 }

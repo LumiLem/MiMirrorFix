@@ -51,6 +51,11 @@ public final class MilinkHooks {
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_INJECT_MILINK_SETTINGS, true),
                 () -> hookSettingsEntries(backend, cl)
         );
+        backend.runOrObserve(
+                "Milink.fusionCenterMacCommonPc",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC),
+                () -> hookFusionCenterMacValid(backend, cl)
+        );
         hookNativeNotifications(backend, cl);
     }
 
@@ -987,6 +992,34 @@ public final class MilinkHooks {
             }
         }
         return null;
+    }
+
+    private static void hookFusionCenterMacValid(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> clientCls = cl.loadClass("com.miui.circulate.api.protocol.miuiplus.MiuiPlusClient");
+            Class<?> remoteInfoCls = cl.loadClass("com.xiaomi.mirror.RemoteDeviceInfo");
+            Method isValid = clientCls.getDeclaredMethod("isDeviceValid", remoteInfoCls);
+            Method getPlatform = remoteInfoCls.getMethod("getPlatform");
+            Method getBundle = remoteInfoCls.getMethod("getBundle");
+            backend.hookMethod(isValid, MethodHookCallback.before(param -> {
+                if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                    return;
+                }
+                Object arg0 = param.getArg(0);
+                if (arg0 == null) {
+                    return;
+                }
+                try {
+                    String platform = (String) getPlatform.invoke(arg0);
+                    Bundle bundle = (Bundle) getBundle.invoke(arg0);
+                    MirrorDeviceCompatHelper.ensureMacRemoteControlFlag(bundle, platform);
+                } catch (Throwable ignored) {
+                }
+            }));
+            backend.log("Hooked MiuiPlusClient.isDeviceValid for Mac fusion center visibility");
+        } catch (Throwable t) {
+            backend.log("Skip MiuiPlusClient.isDeviceValid hook: " + t.getMessage());
+        }
     }
 
     private static Activity findActivity(Context context) {

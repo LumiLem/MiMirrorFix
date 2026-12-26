@@ -1,0 +1,56 @@
+package com.xiaomi.mirror.fix.hook;
+
+import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+
+import org.junit.Test;
+
+import java.util.Arrays;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+public class MirrorDeviceCompatHelperTest {
+
+    @Test
+    public void deviceTypeClassificationAndMapping() {
+        assertFalse(MirrorDeviceCompatHelper.isMacDeviceType(4));
+        assertFalse(MirrorDeviceCompatHelper.isMacDeviceType(12));
+        for (int t = 13; t <= 17; t++) {
+            assertTrue(MirrorDeviceCompatHelper.isMacDeviceType(t));
+            assertTrue(MirrorDeviceCompatHelper.isMacOrCommonPc(t));
+            assertEquals("Mac", MirrorDeviceCompatHelper.mapFusionDeviceType(t, "Unknown"));
+        }
+        assertFalse(MirrorDeviceCompatHelper.isMacDeviceType(18));
+        assertTrue(MirrorDeviceCompatHelper.isCommonPcDeviceType(21));
+        assertTrue(MirrorDeviceCompatHelper.isMacOrCommonPc(21));
+        assertEquals("CommonPc", MirrorDeviceCompatHelper.mapFusionDeviceType(21, "Unknown"));
+        assertEquals("Windows", MirrorDeviceCompatHelper.mapFusionDeviceType(4, "Windows"));
+        assertEquals("AndroidPad", MirrorDeviceCompatHelper.mapFusionDeviceType(2, "AndroidPad"));
+    }
+
+    @Test
+    public void lockscreenSubscreenFlagsLogic() {
+        assertEquals(0x1800, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0, 35, 0));
+        assertEquals(0x1800, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0, 34, 0));
+        assertEquals(0x1800, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0, 33, 1));
+        assertEquals(0, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0, 33, 0));
+        assertEquals(0, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0, 31, 2));
+        assertEquals(0x2000, MirrorDeviceCompatHelper.computeLockscreenSubscreenFlags(0x2000, 35, 0));
+    }
+
+    @Test
+    public void featureConfigRegistersNewSwitches() {
+        assertTrue(Arrays.asList(FeatureConfig.ALL_KEYS)
+                .contains(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC));
+        assertTrue(Arrays.asList(FeatureConfig.ALL_KEYS)
+                .contains(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN));
+        assertFalse(FeatureConfig.getDefaultValue(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC));
+        assertFalse(FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN));
+        assertEquals(BridgeProtocol.MIRROR_PACKAGE,
+                FeatureConfig.getRequiredScopeForFeature(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC));
+        assertEquals(BridgeProtocol.MIRROR_PACKAGE,
+                FeatureConfig.getRequiredScopeForFeature(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN));
+    }
+}
