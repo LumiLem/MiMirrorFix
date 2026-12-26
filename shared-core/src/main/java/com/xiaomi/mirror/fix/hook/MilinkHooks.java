@@ -11,10 +11,13 @@ import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
+import android.provider.Settings;
 import android.service.notification.StatusBarNotification;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.LinearLayout;
 import android.widget.Toast;
 
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
@@ -24,6 +27,7 @@ import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper;
 import com.xiaomi.mirror.fix.bridge.MilinkSettingsEntryHelper;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1175,17 +1179,18 @@ public final class MilinkHooks {
 
             // 3c-2. MacCard desktop resource getters return -1 natively; supply CommonPc resources
             String[][] macDesktopRes = new String[][]{
-                    {"getDesktopIcon", "drawable", "circulate_share_mobile_launcher_icon_active"},
-                    {"getDesktopTitle", "string", "circulate_pc_card_using_desktop"},
-                    {"getDisConnectDesktopIcon", "drawable", "circulate_share_mobile_launcher_icon"},
-                    {"getDisConnectDesktopTitle", "string", "circulate_pc_card_use_desktop"},
-                    {"getSinkDesktopTitle", "string", "circulate_pc_card_using_desktop"}
+                    {"getDesktopIcon", "drawable", "com.miui.circulate.world.R$drawable", "circulate_share_mobile_launcher_icon_active"},
+                    {"getDesktopTitle", "string", "com.miui.circulate.world.R$string", "circulate_pc_card_using_desktop"},
+                    {"getDisConnectDesktopIcon", "drawable", "com.miui.circulate.world.R$drawable", "circulate_share_mobile_launcher_icon"},
+                    {"getDisConnectDesktopTitle", "string", "com.miui.circulate.world.R$string", "circulate_pc_card_use_desktop"},
+                    {"getSinkDesktopTitle", "string", "com.miui.circulate.world.R$string", "circulate_pc_card_using_desktop"}
             };
             int hookedResCount = 0;
             for (String[] entry : macDesktopRes) {
                 final String methodName = entry[0];
                 final String defType = entry[1];
-                final String resName = entry[2];
+                final String rClassName = entry[2];
+                final String resName = entry[3];
                 try {
                     Method getter = macCardCls.getDeclaredMethod(methodName);
                     backend.hookMethod(getter, MethodHookCallback.after(param -> {
@@ -1200,7 +1205,7 @@ public final class MilinkHooks {
                         if (!(self instanceof View)) {
                             return;
                         }
-                        int resId = resolveHostResId((View) self, defType, resName);
+                        int resId = resolveHostRField(cl, rClassName, resName, (View) self, defType);
                         if (resId > 0) {
                             param.setResult(resId);
                         }
@@ -1212,9 +1217,10 @@ public final class MilinkHooks {
             }
             backend.log("Hooked " + hookedResCount + "/5 MacCard desktop resource getters");
 
-            // 3d. MacCard.E2() -> preserve cardH and wire mUseHome (「妙享桌面」) identically to CommonPcCard
+            // 3d. MacCard.E2() -> inject missing use_home_screen SynergyView, preserve cardH, wire mUseHome
             try {
                 Method initMacView = macCardCls.getDeclaredMethod("E2");
+                final Method getMRemoteControl = bleViewCls.getMethod("getMRemoteControl");
                 final Method getCardH = bleViewCls.getMethod("getCardH");
                 final Method setCardH = bleViewCls.getMethod("setCardH", int.class);
                 final Method isLandscapeU2 = bleViewCls.getMethod("U2");
@@ -1239,11 +1245,14 @@ public final class MilinkHooks {
                         Object self = param.getThisObject();
                         if (self == null) return;
                         try {
+                            ensureMacUseHomeView(cl, self, getMRemoteControl);
                             Object cardH = getCardH.invoke(self);
                             if (cardH instanceof Number) {
                                 param.setExtra(((Number) cardH).intValue());
                             }
-                        } catch (Throwable ignored) {
+                        } catch (Throwable t) {
+                            Throwable cause = unwrapCause(t);
+                            backend.log("MacCard.E2 before hook error: " + cause);
                         }
                     }
 
@@ -1255,6 +1264,10 @@ public final class MilinkHooks {
                         final Object self = param.getThisObject();
                         if (self == null) return;
                         try {
+                            if (ensureMacUseHomeView(cl, self, getMRemoteControl) == null) {
+                                backend.log("MacCard.E2 hook error: failed to ensure use_home_screen view");
+                                return;
+                            }
                             if (!Boolean.TRUE.equals(isLandscapeU2.invoke(self))
                                     && param.getExtra() instanceof Integer) {
                                 int saved = (Integer) param.getExtra();
@@ -1293,11 +1306,13 @@ public final class MilinkHooks {
                                         openFallbackU1.invoke(self);
                                     }
                                 } catch (Throwable t) {
-                                    backend.log("MacCard mUseHome click error: " + t);
+                                    Throwable cause = unwrapCause(t);
+                                    backend.log("MacCard mUseHome click error: " + cause);
                                 }
                             });
                         } catch (Throwable t) {
-                            backend.log("MacCard.E2 hook error: " + t);
+                            Throwable cause = unwrapCause(t);
+                            backend.log("MacCard.E2 hook error: " + cause);
                         }
                     }
                 });
@@ -1309,6 +1324,7 @@ public final class MilinkHooks {
             // 3e. BleView.X1(int) (handleDesktopEvent) returns early for MacCard; update state & UI
             try {
                 Method handleDesktop = bleViewCls.getDeclaredMethod("X1", int.class);
+                final Method getMRemoteControl = bleViewCls.getMethod("getMRemoteControl");
                 final Field fS0 = bleViewCls.getDeclaredField("s0");
                 final Field fD = bleViewCls.getDeclaredField("D");
                 final Method mT4 = bleViewCls.getDeclaredMethod("t4");
@@ -1324,12 +1340,16 @@ public final class MilinkHooks {
                         return;
                     }
                     try {
+                        if (ensureMacUseHomeView(cl, self, getMRemoteControl) == null) {
+                            return;
+                        }
                         int eventType = ((Number) param.getArg(0)).intValue();
                         fS0.setBoolean(self, eventType == 2);
                         fD.setInt(self, eventType);
                         mT4.invoke(self);
                     } catch (Throwable t) {
-                        backend.log("BleView.X1 MacCard update error: " + t);
+                        Throwable cause = unwrapCause(t);
+                        backend.log("BleView.X1 MacCard update error: " + cause);
                     }
                 }));
                 backend.log("Hooked BleView.X1 for MacCard desktop state updates");
@@ -1337,6 +1357,173 @@ public final class MilinkHooks {
                 backend.log("Skip BleView.X1 hook: " + t.getMessage());
             }
         }
+
+        // 3f. Initialize real mIsMirrorDesktopOpen for MacCard & CommonPcCard (matches PcCard.E2)
+        try {
+            Method getIsMirrorOpen = bleViewCls.getDeclaredMethod("getMIsMirrorDesktopOpen");
+            final Method setIsMirrorOpen = bleViewCls.getMethod("setMIsMirrorDesktopOpen", boolean.class);
+            final Method getMProvider = bleViewCls.getMethod("getMProvider");
+            backend.hookMethod(getIsMirrorOpen, MethodHookCallback.after(param -> {
+                if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                    return;
+                }
+                if (!Boolean.FALSE.equals(param.getResult())) {
+                    return;
+                }
+                Object self = param.getThisObject();
+                boolean isTargetCard = (macCardCls != null && macCardCls.isInstance(self))
+                        || (commonPcCardCls != null && commonPcCardCls.isInstance(self));
+                if (!isTargetCard) {
+                    return;
+                }
+                if (queryRealMirrorDesktopOpen(self, getMProvider)) {
+                    try {
+                        setIsMirrorOpen.invoke(self, Boolean.TRUE);
+                    } catch (Throwable ignored) {
+                    }
+                    param.setResult(Boolean.TRUE);
+                }
+            }));
+            backend.log("Hooked BleView.getMIsMirrorDesktopOpen for MacCard/CommonPcCard");
+        } catch (Throwable t) {
+            backend.log("Skip BleView.getMIsMirrorDesktopOpen hook: " + t.getMessage());
+        }
+    }
+
+    private static Throwable unwrapCause(Throwable t) {
+        return (t instanceof InvocationTargetException && t.getCause() != null) ? t.getCause() : t;
+    }
+
+    private static int resolveHostRField(
+            ClassLoader cl, String rClassName, String fieldName, View fallbackView, String defType) {
+        if (cl != null && rClassName != null && fieldName != null) {
+            try {
+                Class<?> rCls = cl.loadClass(rClassName);
+                Field f = rCls.getField(fieldName);
+                int id = f.getInt(null);
+                if (id > 0) {
+                    return id;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return resolveHostResId(fallbackView, defType, fieldName);
+    }
+
+    private static View ensureMacUseHomeView(ClassLoader cl, Object macCard, Method getMRemoteControl) {
+        if (!(macCard instanceof View)) {
+            return null;
+        }
+        View cardView = (View) macCard;
+        int useHomeId = resolveHostRField(
+                cl, "com.miui.circulate.world.R$id", "use_home_screen", cardView, "id");
+        if (useHomeId <= 0) {
+            return null;
+        }
+        View existing = cardView.findViewById(useHomeId);
+        if (existing != null) {
+            return existing;
+        }
+        View remoteCtrl = null;
+        try {
+            Object rc = getMRemoteControl.invoke(macCard);
+            if (rc instanceof View) {
+                remoteCtrl = (View) rc;
+            }
+        } catch (Throwable ignored) {
+        }
+        ViewGroup container = null;
+        if (remoteCtrl != null && remoteCtrl.getParent() instanceof ViewGroup) {
+            container = (ViewGroup) remoteCtrl.getParent();
+        } else {
+            int containerId = resolveHostRField(
+                    cl, "com.miui.circulate.world.R$id", "container", cardView, "id");
+            if (containerId > 0) {
+                View found = cardView.findViewById(containerId);
+                if (found instanceof ViewGroup) {
+                    container = (ViewGroup) found;
+                }
+            }
+        }
+        if (container == null) {
+            return null;
+        }
+        try {
+            Class<?> synergyViewCls = cl.loadClass("com.miui.circulate.world.sticker.ui.SynergyView");
+            View useHome = (View) synergyViewCls
+                    .getConstructor(Context.class)
+                    .newInstance(cardView.getContext());
+            useHome.setId(useHomeId);
+            useHome.setVisibility(View.GONE);
+            int itemH = ViewGroup.LayoutParams.WRAP_CONTENT;
+            if (remoteCtrl != null && remoteCtrl.getLayoutParams() != null
+                    && remoteCtrl.getLayoutParams().height > 0) {
+                itemH = remoteCtrl.getLayoutParams().height;
+            } else {
+                int dimenId = resolveHostRField(
+                        cl,
+                        "com.miui.circulate.world.R$dimen",
+                        "circulate_device_item_height",
+                        cardView,
+                        "dimen");
+                if (dimenId > 0) {
+                    itemH = cardView.getResources().getDimensionPixelSize(dimenId);
+                }
+            }
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, itemH);
+            int idx = (remoteCtrl != null) ? container.indexOfChild(remoteCtrl) : -1;
+            if (idx > 1) {
+                idx -= 1;
+            } else if (idx < 0) {
+                idx = Math.min(1, container.getChildCount());
+            }
+            container.addView(useHome, idx, lp);
+            return useHome;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean queryRealMirrorDesktopOpen(Object bleView, Method getMProvider) {
+        try {
+            Object provider = getMProvider.invoke(bleView);
+            if (provider != null) {
+                Method hMethod = provider.getClass().getMethod("h");
+                Object plugin = hMethod.invoke(provider);
+                if (plugin != null) {
+                    Class<?> cur = plugin.getClass();
+                    while (cur != null && cur != Object.class) {
+                        for (Field f : cur.getDeclaredFields()) {
+                            f.setAccessible(true);
+                            Object val = f.get(plugin);
+                            if (val != null
+                                    && "com.miui.circulate.api.protocol.synergy.SynergyController"
+                                    .equals(val.getClass().getName())) {
+                                Method getState = val.getClass().getMethod("getMirrorDesktopState");
+                                return Boolean.TRUE.equals(getState.invoke(val));
+                            }
+                        }
+                        cur = cur.getSuperclass();
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        if (bleView instanceof View) {
+            try {
+                Context ctx = ((View) bleView).getContext();
+                int shareLauncher = Settings.Secure.getInt(
+                        ctx.getContentResolver(), "pref_key_share_launcher_switch", -1);
+                if (shareLauncher != -1) {
+                    return shareLauncher == 1;
+                }
+                return Settings.Secure.getInt(
+                        ctx.getContentResolver(), "pref_key_mirror_switch", 1) == 1;
+            } catch (Throwable ignored) {
+            }
+        }
+        return false;
     }
 
     private static int resolveHostResId(View view, String defType, String name) {
