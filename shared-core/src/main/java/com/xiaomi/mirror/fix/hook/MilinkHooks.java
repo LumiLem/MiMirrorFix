@@ -1173,9 +1173,51 @@ public final class MilinkHooks {
                 backend.log("Skip MacCard.C2 hook: " + t.getMessage());
             }
 
-            // 3d. MacCard.E2() -> wire mUseHome (「妙享桌面」) identically to CommonPcCard
+            // 3c-2. MacCard desktop resource getters return -1 natively; supply CommonPc resources
+            String[][] macDesktopRes = new String[][]{
+                    {"getDesktopIcon", "drawable", "circulate_share_mobile_launcher_icon_active"},
+                    {"getDesktopTitle", "string", "circulate_pc_card_using_desktop"},
+                    {"getDisConnectDesktopIcon", "drawable", "circulate_share_mobile_launcher_icon"},
+                    {"getDisConnectDesktopTitle", "string", "circulate_pc_card_use_desktop"},
+                    {"getSinkDesktopTitle", "string", "circulate_pc_card_using_desktop"}
+            };
+            int hookedResCount = 0;
+            for (String[] entry : macDesktopRes) {
+                final String methodName = entry[0];
+                final String defType = entry[1];
+                final String resName = entry[2];
+                try {
+                    Method getter = macCardCls.getDeclaredMethod(methodName);
+                    backend.hookMethod(getter, MethodHookCallback.after(param -> {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                            return;
+                        }
+                        Object res = param.getResult();
+                        if (res instanceof Number && ((Number) res).intValue() > 0) {
+                            return;
+                        }
+                        Object self = param.getThisObject();
+                        if (!(self instanceof View)) {
+                            return;
+                        }
+                        int resId = resolveHostResId((View) self, defType, resName);
+                        if (resId > 0) {
+                            param.setResult(resId);
+                        }
+                    }));
+                    hookedResCount++;
+                } catch (Throwable t) {
+                    backend.log("Skip MacCard." + methodName + " hook: " + t.getMessage());
+                }
+            }
+            backend.log("Hooked " + hookedResCount + "/5 MacCard desktop resource getters");
+
+            // 3d. MacCard.E2() -> preserve cardH and wire mUseHome (「妙享桌面」) identically to CommonPcCard
             try {
                 Method initMacView = macCardCls.getDeclaredMethod("E2");
+                final Method getCardH = bleViewCls.getMethod("getCardH");
+                final Method setCardH = bleViewCls.getMethod("setCardH", int.class);
+                final Method isLandscapeU2 = bleViewCls.getMethod("U2");
                 final Method initUseHomeView = bleViewCls.getMethod("Q2");
                 final Method getMUseHome = bleViewCls.getMethod("getMUseHome");
                 final Method getMHandler = bleViewCls.getMethod("getMHandler");
@@ -1188,52 +1230,124 @@ public final class MilinkHooks {
                 final Method pushDesktop = findOneArgMethodByName(bleViewCls, "H3");
                 final Method openFallbackU1 = bleViewCls.getMethod("u1");
                 final Method setDeskDuration = bleViewCls.getMethod("setMMirrorDeskDuration", long.class);
-                backend.hookMethod(initMacView, MethodHookCallback.after(param -> {
-                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
-                        return;
-                    }
-                    final Object self = param.getThisObject();
-                    if (self == null) return;
-                    try {
-                        initUseHomeView.invoke(self);
-                        final View useHome = (View) getMUseHome.invoke(self);
-                        if (useHome == null) return;
-                        if (useHome.getVisibility() != View.VISIBLE || useHome.getHeight() == 0) {
-                            Object handler = getMHandler.invoke(self);
-                            if (handler instanceof Handler) {
-                                ((Handler) handler).sendEmptyMessage(12);
-                            }
+                backend.hookMethod(initMacView, new MethodHookCallback() {
+                    @Override
+                    public void before(HookParam param) {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                            return;
                         }
-                        final Method isUseHomeBusy = useHome.getClass().getMethod("e");
-                        useHome.setOnClickListener(v -> {
-                            try {
-                                Object info = getMInfo.invoke(self);
-                                if (Boolean.TRUE.equals(isActiveA3.invoke(self))) {
-                                    if (closeMirrorToRemote != null) {
-                                        closeMirrorToRemote.invoke(self, info);
-                                    }
-                                } else if (Boolean.TRUE.equals(isActiveZ2.invoke(self))) {
-                                    if (closeMirrorD1 != null) {
-                                        closeMirrorD1.invoke(self, info);
-                                    }
-                                } else if (Boolean.TRUE.equals(getIsMirrorOpen.invoke(self))) {
-                                    if (!Boolean.TRUE.equals(isUseHomeBusy.invoke(useHome)) && pushDesktop != null) {
-                                        pushDesktop.invoke(self, info);
-                                        setDeskDuration.invoke(self, System.currentTimeMillis());
-                                    }
-                                } else {
-                                    openFallbackU1.invoke(self);
-                                }
-                            } catch (Throwable ignored) {
+                        Object self = param.getThisObject();
+                        if (self == null) return;
+                        try {
+                            Object cardH = getCardH.invoke(self);
+                            if (cardH instanceof Number) {
+                                param.setExtra(((Number) cardH).intValue());
                             }
-                        });
-                    } catch (Throwable ignored) {
+                        } catch (Throwable ignored) {
+                        }
                     }
-                }));
+
+                    @Override
+                    public void after(HookParam param) {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                            return;
+                        }
+                        final Object self = param.getThisObject();
+                        if (self == null) return;
+                        try {
+                            if (!Boolean.TRUE.equals(isLandscapeU2.invoke(self))
+                                    && param.getExtra() instanceof Integer) {
+                                int saved = (Integer) param.getExtra();
+                                int current = ((Number) getCardH.invoke(self)).intValue();
+                                if (saved > current) {
+                                    setCardH.invoke(self, saved);
+                                }
+                            }
+                            initUseHomeView.invoke(self);
+                            final View useHome = (View) getMUseHome.invoke(self);
+                            if (useHome == null) return;
+                            if (useHome.getVisibility() != View.VISIBLE || useHome.getHeight() == 0) {
+                                Object handler = getMHandler.invoke(self);
+                                if (handler instanceof Handler) {
+                                    ((Handler) handler).sendEmptyMessage(12);
+                                }
+                            }
+                            final Method isUseHomeBusy = useHome.getClass().getMethod("e");
+                            useHome.setOnClickListener(v -> {
+                                try {
+                                    Object info = getMInfo.invoke(self);
+                                    if (Boolean.TRUE.equals(isActiveA3.invoke(self))) {
+                                        if (closeMirrorToRemote != null) {
+                                            closeMirrorToRemote.invoke(self, info);
+                                        }
+                                    } else if (Boolean.TRUE.equals(isActiveZ2.invoke(self))) {
+                                        if (closeMirrorD1 != null) {
+                                            closeMirrorD1.invoke(self, info);
+                                        }
+                                    } else if (Boolean.TRUE.equals(getIsMirrorOpen.invoke(self))) {
+                                        if (!Boolean.TRUE.equals(isUseHomeBusy.invoke(useHome)) && pushDesktop != null) {
+                                            pushDesktop.invoke(self, info);
+                                            setDeskDuration.invoke(self, System.currentTimeMillis());
+                                        }
+                                    } else {
+                                        openFallbackU1.invoke(self);
+                                    }
+                                } catch (Throwable t) {
+                                    backend.log("MacCard mUseHome click error: " + t);
+                                }
+                            });
+                        } catch (Throwable t) {
+                            backend.log("MacCard.E2 hook error: " + t);
+                        }
+                    }
+                });
                 backend.log("Hooked MacCard.E2 to add desktop mirror entry (mUseHome)");
             } catch (Throwable t) {
                 backend.log("Skip MacCard.E2 hook: " + t.getMessage());
             }
+
+            // 3e. BleView.X1(int) (handleDesktopEvent) returns early for MacCard; update state & UI
+            try {
+                Method handleDesktop = bleViewCls.getDeclaredMethod("X1", int.class);
+                final Field fS0 = bleViewCls.getDeclaredField("s0");
+                final Field fD = bleViewCls.getDeclaredField("D");
+                final Method mT4 = bleViewCls.getDeclaredMethod("t4");
+                fS0.setAccessible(true);
+                fD.setAccessible(true);
+                mT4.setAccessible(true);
+                backend.hookMethod(handleDesktop, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object self = param.getThisObject();
+                    if (!macCardCls.isInstance(self)) {
+                        return;
+                    }
+                    try {
+                        int eventType = ((Number) param.getArg(0)).intValue();
+                        fS0.setBoolean(self, eventType == 2);
+                        fD.setInt(self, eventType);
+                        mT4.invoke(self);
+                    } catch (Throwable t) {
+                        backend.log("BleView.X1 MacCard update error: " + t);
+                    }
+                }));
+                backend.log("Hooked BleView.X1 for MacCard desktop state updates");
+            } catch (Throwable t) {
+                backend.log("Skip BleView.X1 hook: " + t.getMessage());
+            }
+        }
+    }
+
+    private static int resolveHostResId(View view, String defType, String name) {
+        if (view == null) return 0;
+        try {
+            Context ctx = view.getContext();
+            int id = view.getResources().getIdentifier(name, defType, ctx.getPackageName());
+            if (id > 0) return id;
+            return view.getResources().getIdentifier(name, defType, "com.milink.service");
+        } catch (Throwable ignored) {
+            return 0;
         }
     }
 
