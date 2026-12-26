@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
+import android.os.IBinder;
 
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
@@ -571,7 +572,7 @@ public final class MirrorHooks {
                 cl,
                 BridgeProtocol.MIRROR_PACKAGE,
                 "device_center_utils",
-                new String[]{"s4.i", "o4.i"},
+                new String[]{"G4.i", "s4.i", "o4.i"},
                 ObfuscatedClassResolver::isShortObfuscatedClassName,
                 cls -> findStaticMethod(cls, void.class, trustedCls) != null
                         && findStaticMethod(cls, void.class, String.class, trustedCls) != null
@@ -595,26 +596,37 @@ public final class MirrorHooks {
                 }));
                 backend.log("Hooked DeviceCenterUtils type map: " + dcuCls.getName() + "." + mapTypeMethod.getName());
             }
+            Method notifyDeviceMethod = findStaticMethod(dcuCls, void.class, trustedCls);
+            if (notifyDeviceMethod != null) {
+                backend.hookMethod(notifyDeviceMethod, MethodHookCallback.before(param ->
+                        MirrorDeviceCompatHelper.trackDevice(param.getArg(0))));
+            }
         } else {
             backend.log("fusionCenterMacCommonPc: DeviceCenterUtils not resolved");
         }
 
-        // 5b. LyraUtils: buildRemoteDeviceInfo (L0) + isRemoteNeedReport (w0 / r0) + notifyStatus (l)
+        // 5b. LyraUtils: buildRemoteDeviceInfo (V0/L0) + isRemoteNeedReport (F0/w0/r0) + notifyStatus (n/l)
         Class<?> lyraCls = ObfuscatedClassResolver.resolveClass(
                 cl,
                 BridgeProtocol.MIRROR_PACKAGE,
                 "lyra_utils",
-                new String[]{"A3.B", "x3.z"},
+                new String[]{"K3.C", "A3.B", "x3.z"},
                 ObfuscatedClassResolver::isShortObfuscatedClassName,
                 cls -> findStaticMethod(cls, remoteInfoCls, trustedCls, boolean.class) != null
                         && findStaticMethod(cls, void.class, trustedCls, boolean.class) != null
         );
         Method lyraNotifyStatusMethod = null;
         Method lyraBuildRemoteDeviceMethod = null;
+        Method fusionLookupMethod = null;
         if (lyraCls != null) {
             lyraNotifyStatusMethod = findStaticMethod(lyraCls, void.class, trustedCls, boolean.class);
             if (lyraNotifyStatusMethod != null) {
                 lyraNotifyStatusMethod.setAccessible(true);
+                backend.hookMethod(lyraNotifyStatusMethod, MethodHookCallback.before(param -> {
+                    if (Boolean.TRUE.equals(param.getArg(1))) {
+                        MirrorDeviceCompatHelper.trackDevice(param.getArg(0));
+                    }
+                }));
             }
             lyraBuildRemoteDeviceMethod = findStaticMethod(lyraCls, remoteInfoCls, trustedCls, boolean.class);
             if (lyraBuildRemoteDeviceMethod != null) {
@@ -647,19 +659,53 @@ public final class MirrorHooks {
                         + lyraCls.getName() + "." + lyraBuildRemoteDeviceMethod.getName());
             }
 
-            // Optional RemoteDeviceStatusManager (A3.O) to preserve status-bit checks in w0/r0
+            // FusionUtils.i(String) -> TrustedDeviceInfo fallback lookup (G4.C / s4.A / o4.A)
+            Class<?> fusionCls = ObfuscatedClassResolver.resolveClass(
+                    cl,
+                    BridgeProtocol.MIRROR_PACKAGE,
+                    "fusion_utils_lookup",
+                    new String[]{"G4.C", "s4.A", "o4.A"},
+                    ObfuscatedClassResolver::isShortObfuscatedClassName,
+                    cls -> findStaticMethod(cls, trustedCls, String.class) != null
+                            && countStaticMethods(cls, boolean.class, String.class) >= 3
+            );
+            if (fusionCls != null) {
+                fusionLookupMethod = findStaticMethod(fusionCls, trustedCls, String.class);
+                if (fusionLookupMethod != null) {
+                    fusionLookupMethod.setAccessible(true);
+                    backend.log("Resolved FusionUtils lookup: "
+                            + fusionCls.getName() + "." + fusionLookupMethod.getName());
+                }
+            }
+            final Method fFusionLookup = fusionLookupMethod;
+
+            // Dynamic RemoteDeviceStatusManager (K3.P / A3.O) to preserve status-bit checks in isRemoteNeedReport
             Object statusMgrObj = null;
             Method statusCheckMethod = null;
-            if ("A3.B".equals(lyraCls.getName())) {
+            String lyraName = lyraCls.getName();
+            int lyraDot = lyraName.indexOf('.');
+            final String lyraPkgPrefix = lyraDot > 0 ? lyraName.substring(0, lyraDot + 1) : "";
+            Class<?> statusCls = ObfuscatedClassResolver.resolveClass(
+                    cl,
+                    BridgeProtocol.MIRROR_PACKAGE,
+                    "remote_device_status_mgr",
+                    new String[]{"K3.P", "A3.O"},
+                    name -> name != null && name.startsWith(lyraPkgPrefix) && name.indexOf('$') < 0,
+                    cls -> findStaticMethod(cls, cls) != null
+                            && findInstanceMethod(cls, boolean.class, String.class, int.class) != null
+                            && findInstanceMethod(cls, void.class, String.class, IBinder.class) != null
+            );
+            if (statusCls != null) {
                 try {
-                    Class<?> statusCls = cl.loadClass("A3.O");
-                    Method getInst = statusCls.getDeclaredMethod("d");
-                    Method checkBit = statusCls.getDeclaredMethod("f", String.class, int.class);
-                    if (Modifier.isStatic(getInst.getModifiers()) && checkBit.getReturnType() == boolean.class) {
+                    Method getInst = findStaticMethod(statusCls, statusCls);
+                    Method checkBit = findInstanceMethod(statusCls, boolean.class, String.class, int.class);
+                    if (getInst != null && checkBit != null) {
                         getInst.setAccessible(true);
                         checkBit.setAccessible(true);
                         statusMgrObj = getInst.invoke(null);
                         statusCheckMethod = checkBit;
+                        backend.log("Resolved RemoteDeviceStatusManager: "
+                                + statusCls.getName() + "." + checkBit.getName());
                     }
                 } catch (Throwable ignored) {
                 }
@@ -667,7 +713,7 @@ public final class MirrorHooks {
             final Object fStatusMgr = statusMgrObj;
             final Method fStatusCheck = statusCheckMethod;
 
-            Method needReportMethod = findNamedStaticMethod(lyraCls, new String[]{"w0", "r0"}, boolean.class, String.class);
+            Method needReportMethod = findIsRemoteNeedReportMethod(lyraCls);
             if (needReportMethod != null) {
                 backend.hookMethod(needReportMethod, MethodHookCallback.after(param -> {
                     if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
@@ -677,7 +723,7 @@ public final class MirrorHooks {
                         return;
                     }
                     String deviceId = param.getArg(0) instanceof String ? (String) param.getArg(0) : null;
-                    Object tracked = MirrorDeviceCompatHelper.getTrackedDevice(deviceId);
+                    Object tracked = resolveTrackedDevice(deviceId, fFusionLookup);
                     if (tracked == null) {
                         return;
                     }
@@ -706,16 +752,16 @@ public final class MirrorHooks {
             backend.log("fusionCenterMacCommonPc: LyraUtils not resolved");
         }
 
-        // 5c. CastBusinessWrapper listener (Q2.d$b / N2.d$b): track devices & report Mac online
+        // 5c. CastBusinessWrapper listener (S2.d$b / Q2.d$b / N2.d$b): track devices & report Mac/CommonPc online
         final Method fLyraNotify = lyraNotifyStatusMethod;
+        final Method fFusionLookup = fusionLookupMethod;
         Class<?> castListenerCls = ObfuscatedClassResolver.resolveClass(
                 cl,
                 BridgeProtocol.MIRROR_PACKAGE,
-                "cast_business_listener",
-                new String[]{"Q2.d$b", "N2.d$b"},
+                "cast_business_listener_v2",
+                new String[]{"S2.d$b", "Q2.d$b", "N2.d$b"},
                 ObfuscatedClassResolver::isShortObfuscatedInnerClassName,
-                cls -> hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls)
-                        && hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls, int.class)
+                cls -> isCastBusinessWrapperListener(cl, cls, bizServiceCls, trustedCls)
         );
         if (castListenerCls != null) {
             for (Method m : castListenerCls.getDeclaredMethods()) {
@@ -724,24 +770,32 @@ public final class MirrorHooks {
                 }
                 Class<?>[] params = m.getParameterTypes();
                 if (params.length == 2 && params[0] == bizServiceCls && params[1] == trustedCls) {
-                    backend.hookMethod(m, MethodHookCallback.after(param -> {
-                        Object td = param.getArg(1);
-                        MirrorDeviceCompatHelper.trackDevice(td);
-                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
-                            return;
+                    backend.hookMethod(m, new MethodHookCallback() {
+                        @Override
+                        public void before(HookParam param) {
+                            MirrorDeviceCompatHelper.trackDevice(param.getArg(1));
                         }
-                        if (fLyraNotify == null || td == null) {
-                            return;
-                        }
-                        int devType = MirrorDeviceCompatHelper.readTrustedDeviceType(td);
-                        if (MirrorDeviceCompatHelper.isMacDeviceType(devType)) {
-                            try {
-                                fLyraNotify.invoke(null, td, Boolean.TRUE);
-                            } catch (Throwable t) {
-                                backend.log("Failed to report Mac online: " + t.getMessage());
+
+                        @Override
+                        public void after(HookParam param) {
+                            Object td = param.getArg(1);
+                            MirrorDeviceCompatHelper.trackDevice(td);
+                            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                                return;
+                            }
+                            if (fLyraNotify == null || td == null) {
+                                return;
+                            }
+                            int devType = MirrorDeviceCompatHelper.readTrustedDeviceType(td);
+                            if (MirrorDeviceCompatHelper.isMacOrCommonPc(devType)) {
+                                try {
+                                    fLyraNotify.invoke(null, td, Boolean.TRUE);
+                                } catch (Throwable t) {
+                                    backend.log("Failed to report Mac/CommonPc online: " + t.getMessage());
+                                }
                             }
                         }
-                    }));
+                    });
                     backend.log("Hooked CastBusinessWrapper listener: "
                             + castListenerCls.getName() + "." + m.getName());
                 } else if (params.length == 3
@@ -764,7 +818,7 @@ public final class MirrorHooks {
                 cl,
                 BridgeProtocol.MIRROR_PACKAGE,
                 "synergy_sdk_helper",
-                new String[]{"com.xiaomi.mirror.k0", "com.xiaomi.mirror.e0"},
+                new String[]{"com.xiaomi.mirror.q0", "com.xiaomi.mirror.k0", "com.xiaomi.mirror.e0"},
                 name -> name != null && name.startsWith("com.xiaomi.mirror.") && name.indexOf('$') < 0,
                 cls -> findInstanceMethod(cls, remoteInfoCls, String.class) != null
                         && findInstanceMethod(cls, ArrayList.class, String.class, String.class) != null
@@ -780,7 +834,7 @@ public final class MirrorHooks {
                         return;
                     }
                     String deviceId = param.getArg(0) instanceof String ? (String) param.getArg(0) : null;
-                    Object tracked = MirrorDeviceCompatHelper.getTrackedDevice(deviceId);
+                    Object tracked = resolveTrackedDevice(deviceId, fFusionLookup);
                     if (tracked == null) {
                         return;
                     }
@@ -803,6 +857,67 @@ public final class MirrorHooks {
         }
     }
 
+    private static Object resolveTrackedDevice(String deviceId, Method fusionLookupMethod) {
+        if (deviceId == null || deviceId.isEmpty()) {
+            return null;
+        }
+        Object tracked = MirrorDeviceCompatHelper.getTrackedDevice(deviceId);
+        if (tracked != null) {
+            return tracked;
+        }
+        if (fusionLookupMethod != null) {
+            try {
+                Object lookedUp = fusionLookupMethod.invoke(null, deviceId);
+                if (lookedUp != null) {
+                    MirrorDeviceCompatHelper.trackDevice(lookedUp);
+                    return lookedUp;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Method findIsRemoteNeedReportMethod(Class<?> lyraCls) {
+        String name = lyraCls.getName();
+        String preferred = null;
+        if ("K3.C".equals(name)) {
+            preferred = "F0";
+        } else if ("A3.B".equals(name)) {
+            preferred = "w0";
+        } else if ("x3.z".equals(name)) {
+            preferred = "r0";
+        }
+        if (preferred != null) {
+            Method m = findNamedStaticMethod(lyraCls, new String[]{preferred}, boolean.class, String.class);
+            if (m != null) {
+                return m;
+            }
+        }
+        return findNamedStaticMethod(lyraCls, new String[]{"F0", "w0", "r0"}, boolean.class, String.class);
+    }
+
+    private static boolean isCastBusinessWrapperListener(
+            ClassLoader cl, Class<?> cls, Class<?> bizServiceCls, Class<?> trustedCls) {
+        if (!hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls)
+                || !hasInstanceMethod(cls, void.class, bizServiceCls, trustedCls, int.class)
+                || hasDeclaredMethodNamed(cls, "getFeatures")) {
+            return false;
+        }
+        String name = cls.getName();
+        int dollar = name.indexOf('$');
+        if (dollar <= 0) {
+            return false;
+        }
+        try {
+            Class<?> outerCls = cl.loadClass(name.substring(0, dollar));
+            return countInstanceMethods(outerCls, void.class, trustedCls) >= 2
+                    && hasInstanceMethod(outerCls, void.class, String.class, byte[].class);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     /**
      * 6. 让 Windows PC (4 / 21) 在锁屏状态下打开独立应用时也附加 0x1800
      *    (VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP | VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED)。
@@ -812,7 +927,7 @@ public final class MirrorHooks {
                 cl,
                 BridgeProtocol.MIRROR_PACKAGE,
                 "device_display",
-                new String[]{"u3.A", "r3.A"},
+                new String[]{"E3.A", "u3.A", "r3.A"},
                 ObfuscatedClassResolver::isShortObfuscatedClassName,
                 MirrorHooks::isDeviceDisplayClass
         );
@@ -978,5 +1093,38 @@ public final class MirrorHooks {
 
     private static boolean hasInstanceMethod(Class<?> cls, Class<?> ret, Class<?>... params) {
         return findInstanceMethod(cls, ret, params) != null;
+    }
+
+    private static int countStaticMethods(Class<?> cls, Class<?> ret, Class<?>... params) {
+        int count = 0;
+        for (Method m : cls.getDeclaredMethods()) {
+            if (Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == ret
+                    && java.util.Arrays.equals(m.getParameterTypes(), params)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static int countInstanceMethods(Class<?> cls, Class<?> ret, Class<?>... params) {
+        int count = 0;
+        for (Method m : cls.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers())
+                    && m.getReturnType() == ret
+                    && java.util.Arrays.equals(m.getParameterTypes(), params)) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasDeclaredMethodNamed(Class<?> cls, String name) {
+        for (Method m : cls.getDeclaredMethods()) {
+            if (name.equals(m.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 }
