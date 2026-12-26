@@ -631,31 +631,7 @@ public final class MirrorHooks {
             lyraBuildRemoteDeviceMethod = findStaticMethod(lyraCls, remoteInfoCls, trustedCls, boolean.class);
             if (lyraBuildRemoteDeviceMethod != null) {
                 lyraBuildRemoteDeviceMethod.setAccessible(true);
-                Method getBundleM = null;
-                Method getPlatformM = null;
-                try {
-                    getBundleM = remoteInfoCls.getMethod("getBundle");
-                    getPlatformM = remoteInfoCls.getMethod("getPlatform");
-                } catch (Throwable ignored) {
-                }
-                final Method fGetBundle = getBundleM;
-                final Method fGetPlatform = getPlatformM;
-                backend.hookMethod(lyraBuildRemoteDeviceMethod, MethodHookCallback.after(param -> {
-                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
-                        return;
-                    }
-                    Object res = param.getResult();
-                    if (res == null || fGetBundle == null || fGetPlatform == null) {
-                        return;
-                    }
-                    try {
-                        String platform = (String) fGetPlatform.invoke(res);
-                        Bundle bundle = (Bundle) fGetBundle.invoke(res);
-                        MirrorDeviceCompatHelper.ensureMacRemoteControlFlag(bundle, platform);
-                    } catch (Throwable ignored) {
-                    }
-                }));
-                backend.log("Hooked LyraUtils.buildRemoteDeviceInfo: "
+                backend.log("Resolved LyraUtils.buildRemoteDeviceInfo: "
                         + lyraCls.getName() + "." + lyraBuildRemoteDeviceMethod.getName());
             }
 
@@ -713,7 +689,7 @@ public final class MirrorHooks {
             final Object fStatusMgr = statusMgrObj;
             final Method fStatusCheck = statusCheckMethod;
 
-            Method needReportMethod = findIsRemoteNeedReportMethod(lyraCls);
+            Method needReportMethod = findIsRemoteNeedReportMethod(cl, lyraCls);
             if (needReportMethod != null) {
                 backend.hookMethod(needReportMethod, MethodHookCallback.after(param -> {
                     if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
@@ -878,23 +854,28 @@ public final class MirrorHooks {
         return null;
     }
 
-    private static Method findIsRemoteNeedReportMethod(Class<?> lyraCls) {
+    private static Method findIsRemoteNeedReportMethod(ClassLoader cl, Class<?> lyraCls) {
         String name = lyraCls.getName();
-        String preferred = null;
+        String[] knownNames;
         if ("K3.C".equals(name)) {
-            preferred = "F0";
+            knownNames = new String[]{"F0", "w0", "r0"};
         } else if ("A3.B".equals(name)) {
-            preferred = "w0";
+            knownNames = new String[]{"w0", "F0", "r0"};
         } else if ("x3.z".equals(name)) {
-            preferred = "r0";
+            knownNames = new String[]{"r0", "F0", "w0"};
+        } else {
+            knownNames = new String[]{"F0", "w0", "r0"};
         }
-        if (preferred != null) {
-            Method m = findNamedStaticMethod(lyraCls, new String[]{preferred}, boolean.class, String.class);
-            if (m != null) {
-                return m;
-            }
-        }
-        return findNamedStaticMethod(lyraCls, new String[]{"F0", "w0", "r0"}, boolean.class, String.class);
+        return ObfuscatedClassResolver.resolveStaticMethodByString(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "lyra_is_remote_need_report_method",
+                lyraCls,
+                knownNames,
+                "isRemoteNeedReport ignore ",
+                boolean.class,
+                String.class
+        );
     }
 
     private static boolean isCastBusinessWrapperListener(

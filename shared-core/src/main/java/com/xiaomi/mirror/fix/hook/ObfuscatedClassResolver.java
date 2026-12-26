@@ -8,6 +8,8 @@ import android.os.Build;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -15,6 +17,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -38,6 +41,8 @@ public final class ObfuscatedClassResolver {
     private static final int OFF_STRING_IDS_OFF = 60;
     private static final int OFF_TYPE_IDS_SIZE = 64;
     private static final int OFF_TYPE_IDS_OFF = 68;
+    private static final int OFF_METHOD_IDS_SIZE = 88;
+    private static final int OFF_METHOD_IDS_OFF = 92;
     private static final int OFF_CLASS_DEFS_SIZE = 96;
     private static final int OFF_CLASS_DEFS_OFF = 100;
 
@@ -145,8 +150,302 @@ public final class ObfuscatedClassResolver {
     }
 
     /**
-     * 匹配典型 R8 短混淆顶层类名，如 E4.n / G4.x0 / fm.b / em.b / Z3.c（不含内部类 $）。
+     * 基于字符串常量引用的静态方法动态解析与版本缓存：
+     * 1. Fast-path 优先尝试已知方法名；
+     * 2. 读取与宿主 versionCode 绑定的缓存；
+     * 3. 扫描宿主 APK DEX 中目标类的 direct method 字节码（const-string / const-string/jumbo）
+     *    定位引用指定字符串常量的静态方法并持久化缓存。
      */
+    public static Method resolveStaticMethodByString(
+            ClassLoader cl,
+            String hostPkg,
+            String slotKey,
+            Class<?> targetClass,
+            String[] knownNames,
+            String stringNeedle,
+            Class<?> returnType,
+            Class<?>... paramTypes
+    ) {
+        if (targetClass == null || returnType == null) return null;
+
+        // 1. Fast-path：已知方法名
+        if (knownNames != null) {
+            for (String candidate : knownNames) {
+                Method m = tryDeclaredStaticMethod(targetClass, candidate, returnType, paramTypes);
+                if (m != null) {
+                    if (!isEmpty(hostPkg) && !isEmpty(slotKey)) {
+                        remember(hostPkg, slotKey, m.getName());
+                    }
+                    return m;
+                }
+            }
+        }
+
+        // 2. 内存缓存 / versionCode 绑定持久化缓存
+        String memKey = (!isEmpty(hostPkg) && !isEmpty(slotKey)) ? memoryKey(hostPkg, slotKey) : null;
+        if (memKey != null) {
+            String memCached;
+            synchronized (sMemoryClassCache) {
+                memCached = sMemoryClassCache.get(memKey);
+            }
+            Method m = tryDeclaredStaticMethod(targetClass, memCached, returnType, paramTypes);
+            if (m != null) {
+                return m;
+            }
+            Context ctx = sAppContext;
+            if (ctx != null) {
+                String persisted = loadFromPrefs(ctx, hostPkg, slotKey);
+                m = tryDeclaredStaticMethod(targetClass, persisted, returnType, paramTypes);
+                if (m != null) {
+                    synchronized (sMemoryClassCache) {
+                        sMemoryClassCache.put(memKey, m.getName());
+                    }
+                    return m;
+                }
+            }
+        }
+
+        if (cl == null || isEmpty(stringNeedle)) return null;
+
+        // 3. 收集目标类中所有匹配签名的静态方法名并扫描 APK DEX
+        Set<String> candidateNames = new HashSet<>();
+        for (Method dm : targetClass.getDeclaredMethods()) {
+            if (Modifier.isStatic(dm.getModifiers())
+                    && dm.getReturnType() == returnType
+                    && java.util.Arrays.equals(dm.getParameterTypes(), paramTypes)) {
+                candidateNames.add(dm.getName());
+            }
+        }
+        if (candidateNames.isEmpty()) {
+            return null;
+        }
+
+        List<String> apkPaths = discoverApkPaths(cl);
+        if (apkPaths.isEmpty()) {
+            return null;
+        }
+        String targetClassName = targetClass.getName();
+        byte[] buf = new byte[8192];
+        for (String apkPath : apkPaths) {
+            File file = new File(apkPath);
+            if (!file.isFile() || !file.canRead()) continue;
+            try (ZipFile zip = new ZipFile(file)) {
+                Enumeration<? extends ZipEntry> entries = zip.entries();
+                while (entries.hasMoreElements()) {
+                    ZipEntry entry = entries.nextElement();
+                    String name = entry.getName();
+                    if (name == null || !name.startsWith("classes") || !name.endsWith(".dex")) {
+                        continue;
+                    }
+                    try (InputStream is = zip.getInputStream(entry)) {
+                        ByteArrayOutputStream baos = new ByteArrayOutputStream(
+                                entry.getSize() > 0 && entry.getSize() < 16 * 1024 * 1024
+                                        ? (int) entry.getSize()
+                                        : 65536);
+                        int read;
+                        while ((read = is.read(buf)) != -1) {
+                            baos.write(buf, 0, read);
+                        }
+                        String matchedName = extractMethodNameReferencingStringFromDex(
+                                baos.toByteArray(), targetClassName, stringNeedle, candidateNames);
+                        if (matchedName != null) {
+                            Method matched = tryDeclaredStaticMethod(targetClass, matchedName, returnType, paramTypes);
+                            if (matched != null) {
+                                if (!isEmpty(hostPkg) && !isEmpty(slotKey)) {
+                                    remember(hostPkg, slotKey, matched.getName());
+                                }
+                                return matched;
+                            }
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return null;
+    }
+
+    private static Method tryDeclaredStaticMethod(
+            Class<?> targetClass, String methodName, Class<?> returnType, Class<?>... paramTypes) {
+        if (isEmpty(methodName)) return null;
+        try {
+            Method m = targetClass.getDeclaredMethod(methodName, paramTypes);
+            if (Modifier.isStatic(m.getModifiers()) && m.getReturnType() == returnType) {
+                return m;
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    static String extractMethodNameReferencingStringFromDex(
+            byte[] dexBytes,
+            String targetClassName,
+            String stringNeedle,
+            Set<String> candidateMethodNames
+    ) {
+        if (dexBytes == null || dexBytes.length < DEX_HEADER_MIN_LEN
+                || isEmpty(targetClassName) || isEmpty(stringNeedle)) {
+            return null;
+        }
+        if (dexBytes[0] != 'd' || dexBytes[1] != 'e' || dexBytes[2] != 'x' || dexBytes[3] != '\n') {
+            return null;
+        }
+        int stringIdsSize = readIntLE(dexBytes, OFF_STRING_IDS_SIZE);
+        int stringIdsOff = readIntLE(dexBytes, OFF_STRING_IDS_OFF);
+        int typeIdsSize = readIntLE(dexBytes, OFF_TYPE_IDS_SIZE);
+        int typeIdsOff = readIntLE(dexBytes, OFF_TYPE_IDS_OFF);
+        int methodIdsSize = readIntLE(dexBytes, OFF_METHOD_IDS_SIZE);
+        int methodIdsOff = readIntLE(dexBytes, OFF_METHOD_IDS_OFF);
+        int classDefsSize = readIntLE(dexBytes, OFF_CLASS_DEFS_SIZE);
+        int classDefsOff = readIntLE(dexBytes, OFF_CLASS_DEFS_OFF);
+
+        if (stringIdsSize <= 0 || typeIdsSize <= 0 || methodIdsSize <= 0 || classDefsSize <= 0
+                || stringIdsOff < 0 || typeIdsOff < 0 || methodIdsOff < 0 || classDefsOff < 0) {
+            return null;
+        }
+        if ((long) stringIdsOff + (long) stringIdsSize * 4L > dexBytes.length
+                || (long) typeIdsOff + (long) typeIdsSize * 4L > dexBytes.length
+                || (long) methodIdsOff + (long) methodIdsSize * 8L > dexBytes.length
+                || (long) classDefsOff + (long) classDefsSize * 32L > dexBytes.length) {
+            return null;
+        }
+
+        Set<Integer> matchedStringIds = new HashSet<>();
+        for (int i = 0; i < stringIdsSize; i++) {
+            String s = decodeDexStringAtIndex(dexBytes, stringIdsOff, stringIdsSize, i);
+            if (s != null && s.contains(stringNeedle)) {
+                matchedStringIds.add(i);
+            }
+        }
+        if (matchedStringIds.isEmpty()) {
+            return null;
+        }
+
+        String targetDescriptor = "L" + targetClassName.replace('.', '/') + ";";
+        int classDataOff = -1;
+        for (int i = 0; i < classDefsSize; i++) {
+            int typeIdx = readIntLE(dexBytes, classDefsOff + i * 32);
+            if (typeIdx < 0 || typeIdx >= typeIdsSize) continue;
+            int descStrIdx = readIntLE(dexBytes, typeIdsOff + typeIdx * 4);
+            String desc = decodeDexStringAtIndex(dexBytes, stringIdsOff, stringIdsSize, descStrIdx);
+            if (targetDescriptor.equals(desc)) {
+                classDataOff = readIntLE(dexBytes, classDefsOff + i * 32 + 24);
+                break;
+            }
+        }
+        if (classDataOff <= 0 || classDataOff >= dexBytes.length) {
+            return null;
+        }
+
+        int[] cursor = new int[]{classDataOff};
+        int staticFieldsSize = readUleb128(dexBytes, cursor);
+        int instanceFieldsSize = readUleb128(dexBytes, cursor);
+        int directMethodsSize = readUleb128(dexBytes, cursor);
+        readUleb128(dexBytes, cursor); // virtualMethodsSize (unused)
+        if (staticFieldsSize < 0 || instanceFieldsSize < 0 || directMethodsSize < 0) {
+            return null;
+        }
+
+        // Skip encoded static & instance fields (field_idx_diff + access_flags)
+        long totalFields = (long) staticFieldsSize + (long) instanceFieldsSize;
+        for (long f = 0; f < totalFields; f++) {
+            if (readUleb128(dexBytes, cursor) < 0 || readUleb128(dexBytes, cursor) < 0) {
+                return null;
+            }
+        }
+
+        int methodIdx = 0;
+        for (int m = 0; m < directMethodsSize; m++) {
+            int diff = readUleb128(dexBytes, cursor);
+            int accessFlags = readUleb128(dexBytes, cursor);
+            int codeOff = readUleb128(dexBytes, cursor);
+            if (diff < 0 || accessFlags < 0 || codeOff < 0) {
+                return null;
+            }
+            methodIdx += diff;
+            if (codeOff <= 0 || methodIdx < 0 || methodIdx >= methodIdsSize) {
+                continue;
+            }
+            int nameIdx = readIntLE(dexBytes, methodIdsOff + methodIdx * 8 + 4);
+            String methodName = decodeDexStringAtIndex(dexBytes, stringIdsOff, stringIdsSize, nameIdx);
+            if (methodName == null) {
+                continue;
+            }
+            if (candidateMethodNames != null && !candidateMethodNames.contains(methodName)) {
+                continue;
+            }
+            if ((long) codeOff + 16L > dexBytes.length) {
+                continue;
+            }
+            int insnsSize = readIntLE(dexBytes, codeOff + 12);
+            int insnsOff = codeOff + 16;
+            if (insnsSize <= 0 || (long) insnsOff + (long) insnsSize * 2L > dexBytes.length) {
+                continue;
+            }
+            for (int j = 0; j < insnsSize; j++) {
+                int opcode = dexBytes[insnsOff + j * 2] & 0xFF;
+                if (opcode == 0x1a && j + 1 < insnsSize) {
+                    int strIdx = readUShortLE(dexBytes, insnsOff + (j + 1) * 2);
+                    if (matchedStringIds.contains(strIdx)) {
+                        return methodName;
+                    }
+                } else if (opcode == 0x1b && j + 2 < insnsSize) {
+                    int strIdx = readIntLE(dexBytes, insnsOff + (j + 1) * 2);
+                    if (matchedStringIds.contains(strIdx)) {
+                        return methodName;
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static String decodeDexStringAtIndex(
+            byte[] dexBytes, int stringIdsOff, int stringIdsSize, int stringIdx) {
+        if (stringIdx < 0 || stringIdx >= stringIdsSize) return null;
+        int strDataOff = readIntLE(dexBytes, stringIdsOff + stringIdx * 4);
+        if (strDataOff < 0 || strDataOff >= dexBytes.length) return null;
+        int pos = strDataOff;
+        int lebCount = 0;
+        while (pos < dexBytes.length && lebCount < 5) {
+            int b = dexBytes[pos++] & 0xFF;
+            lebCount++;
+            if ((b & 0x80) == 0) {
+                break;
+            }
+        }
+        if (pos >= dexBytes.length) return null;
+        int strStart = pos;
+        int strEnd = strStart;
+        while (strEnd < dexBytes.length && dexBytes[strEnd] != 0) {
+            strEnd++;
+        }
+        if (strEnd >= dexBytes.length) return null;
+        return new String(dexBytes, strStart, strEnd - strStart, StandardCharsets.UTF_8);
+    }
+
+    private static int readUleb128(byte[] buf, int[] cursor) {
+        int result = 0;
+        int shift = 0;
+        int pos = cursor[0];
+        for (int i = 0; i < 5; i++) {
+            if (pos >= buf.length) return -1;
+            int b = buf[pos++] & 0xFF;
+            result |= (b & 0x7F) << shift;
+            if ((b & 0x80) == 0) {
+                cursor[0] = pos;
+                return result;
+            }
+            shift += 7;
+        }
+        return -1;
+    }
+
+    private static int readUShortLE(byte[] buf, int offset) {
+        return (buf[offset] & 0xFF) | ((buf[offset + 1] & 0xFF) << 8);
+    }
     public static boolean isShortObfuscatedClassName(String className) {
         if (isEmpty(className) || className.indexOf('$') >= 0) return false;
         int dot = className.indexOf('.');

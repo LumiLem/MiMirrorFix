@@ -10,6 +10,7 @@ import android.content.DialogInterface;
 import android.graphics.Bitmap;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
 import android.service.notification.StatusBarNotification;
 import android.view.HapticFeedbackConstants;
 import android.view.View;
@@ -995,30 +996,281 @@ public final class MilinkHooks {
     }
 
     private static void hookFusionCenterMacValid(HookBackend backend, ClassLoader cl) {
+        // 1. MiuiPlusClient.isDeviceValid: allow Mac without forging is_support_remote_control
+        Class<?> clientCls = tryLoadClass(cl, "com.miui.circulate.api.protocol.miuiplus.MiuiPlusClient");
+        Class<?> remoteInfoCls = tryLoadClass(cl, "com.xiaomi.mirror.RemoteDeviceInfo");
+        if (clientCls != null && remoteInfoCls != null) {
+            try {
+                Method isValid = clientCls.getDeclaredMethod("isDeviceValid", remoteInfoCls);
+                Method getPlatform = remoteInfoCls.getMethod("getPlatform");
+                Method isLyraM = remoteInfoCls.getMethod("isLyra");
+                Method getAcctM = remoteInfoCls.getMethod("getAccountStatus");
+                Method isSendAppM = remoteInfoCls.getMethod("isSupportSendApp");
+                backend.hookMethod(isValid, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    if (!Boolean.FALSE.equals(param.getResult())) {
+                        return;
+                    }
+                    Object arg0 = param.getArg(0);
+                    if (arg0 == null) {
+                        return;
+                    }
+                    try {
+                        String platform = (String) getPlatform.invoke(arg0);
+                        boolean isLyra = Boolean.TRUE.equals(isLyraM.invoke(arg0));
+                        int acctStatus = ((Number) getAcctM.invoke(arg0)).intValue();
+                        boolean sendApp = Boolean.TRUE.equals(isSendAppM.invoke(arg0));
+                        if (MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter(
+                                platform, isLyra, acctStatus, sendApp)) {
+                            param.setResult(true);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }));
+                backend.log("Hooked MiuiPlusClient.isDeviceValid for Mac fusion center visibility");
+            } catch (Throwable t) {
+                backend.log("Skip MiuiPlusClient.isDeviceValid hook: " + t.getMessage());
+            }
+        }
+
+        // 2. Old com.milink.service fallback: map Mac/CommonPc to Windows when native cards are absent
+        final Class<?> macCardCls = tryLoadClass(cl, "com.miui.circulate.world.sticker.blecard.MacCard");
+        final Class<?> commonPcCardCls = tryLoadClass(cl, "com.miui.circulate.world.sticker.blecard.CommonPcCard");
+        final boolean supportsMacCard = macCardCls != null;
+        final boolean supportsCommonPcCard = commonPcCardCls != null;
+        if (clientCls != null && remoteInfoCls != null && (!supportsMacCard || !supportsCommonPcCard)) {
+            try {
+                Method convertMethod = clientCls.getDeclaredMethod("convertRemoteDeviceInfo", remoteInfoCls);
+                Method getPlatform = remoteInfoCls.getMethod("getPlatform");
+                backend.hookMethod(convertMethod, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object info = param.getArg(0);
+                    Object result = param.getResult();
+                    if (info == null || result == null) {
+                        return;
+                    }
+                    try {
+                        String platform = (String) getPlatform.invoke(info);
+                        Field typeField = result.getClass().getField("devicesType");
+                        String curType = typeField.get(result) instanceof String
+                                ? (String) typeField.get(result)
+                                : null;
+                        String compat = MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType(
+                                platform, curType, supportsMacCard, supportsCommonPcCard);
+                        if (compat != null && !compat.equals(curType)) {
+                            typeField.set(result, compat);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }));
+                backend.log("Hooked MiuiPlusClient.convertRemoteDeviceInfo legacy fallback (macCard="
+                        + supportsMacCard + ", commonPcCard=" + supportsCommonPcCard + ")");
+            } catch (Throwable t) {
+                backend.log("Skip convertRemoteDeviceInfo legacy fallback: " + t.getMessage());
+            }
+        }
+
+        // 3. Real remote-control gating + MacCard「妙享桌面」entry
+        Class<?> bleViewCls = tryLoadClass(cl, "com.miui.circulate.world.sticker.blecard.BleView");
+        if (bleViewCls == null || (macCardCls == null && commonPcCardCls == null)) {
+            return;
+        }
+
+        // 3a. BleView.O2(boolean skipSupportCheck, ...) -> force real plugin.z(deviceId) check for Mac/CommonPc
         try {
-            Class<?> clientCls = cl.loadClass("com.miui.circulate.api.protocol.miuiplus.MiuiPlusClient");
-            Class<?> remoteInfoCls = cl.loadClass("com.xiaomi.mirror.RemoteDeviceInfo");
-            Method isValid = clientCls.getDeclaredMethod("isDeviceValid", remoteInfoCls);
-            Method getPlatform = remoteInfoCls.getMethod("getPlatform");
-            Method getBundle = remoteInfoCls.getMethod("getBundle");
-            backend.hookMethod(isValid, MethodHookCallback.before(param -> {
-                if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
-                    return;
+            Method initRc = null;
+            for (Method m : bleViewCls.getDeclaredMethods()) {
+                Class<?>[] params = m.getParameterTypes();
+                if ("O2".equals(m.getName()) && params.length == 2 && params[0] == boolean.class) {
+                    initRc = m;
+                    break;
                 }
-                Object arg0 = param.getArg(0);
-                if (arg0 == null) {
-                    return;
-                }
-                try {
-                    String platform = (String) getPlatform.invoke(arg0);
-                    Bundle bundle = (Bundle) getBundle.invoke(arg0);
-                    MirrorDeviceCompatHelper.ensureMacRemoteControlFlag(bundle, platform);
-                } catch (Throwable ignored) {
-                }
-            }));
-            backend.log("Hooked MiuiPlusClient.isDeviceValid for Mac fusion center visibility");
+            }
+            if (initRc != null) {
+                backend.hookMethod(initRc, MethodHookCallback.before(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object self = param.getThisObject();
+                    boolean isTargetCard = (macCardCls != null && macCardCls.isInstance(self))
+                            || (commonPcCardCls != null && commonPcCardCls.isInstance(self));
+                    if (isTargetCard && Boolean.TRUE.equals(param.getArg(0))) {
+                        param.setArg(0, Boolean.FALSE);
+                    }
+                }));
+                backend.log("Hooked BleView.O2 for real remote-control capability check");
+            }
         } catch (Throwable t) {
-            backend.log("Skip MiuiPlusClient.isDeviceValid hook: " + t.getMessage());
+            backend.log("Skip BleView.O2 hook: " + t.getMessage());
+        }
+
+        // 3b. BleView.k4() -> hide RemoteControl button cleanly on MacCard when unsupported/status==0
+        if (macCardCls != null) {
+            try {
+                Method updateRcUi = bleViewCls.getDeclaredMethod("k4");
+                final Method getMRemoteControl = bleViewCls.getMethod("getMRemoteControl");
+                final Method getMHandler = bleViewCls.getMethod("getMHandler");
+                backend.hookMethod(updateRcUi, MethodHookCallback.before(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object self = param.getThisObject();
+                    if (!macCardCls.isInstance(self)) {
+                        return;
+                    }
+                    boolean supported = getBooleanField(bleViewCls, self, "D0", false);
+                    int status = getIntField(bleViewCls, self, "E0", 0);
+                    if (supported && status != 0) {
+                        return;
+                    }
+                    try {
+                        View remoteCtrl = (View) getMRemoteControl.invoke(self);
+                        if (remoteCtrl != null && remoteCtrl.getVisibility() == View.VISIBLE
+                                && remoteCtrl.getHeight() > 0) {
+                            Object handler = getMHandler.invoke(self);
+                            if (handler instanceof Handler) {
+                                ((Handler) handler).sendEmptyMessage(9);
+                            } else {
+                                remoteCtrl.setVisibility(View.GONE);
+                            }
+                        } else if (remoteCtrl != null) {
+                            remoteCtrl.setVisibility(View.GONE);
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    param.setResult(null);
+                }));
+                backend.log("Hooked BleView.k4 to hide unsupported remote-control on MacCard");
+            } catch (Throwable t) {
+                backend.log("Skip BleView.k4 hook: " + t.getMessage());
+            }
+
+            // 3c. MacCard.C2() -> clear hardcoded remote-control flag and enable desktopSupported
+            try {
+                Method initMacFlag = macCardCls.getDeclaredMethod("C2");
+                final Method setRcSupported = bleViewCls.getMethod("setRemoteControlSupported", boolean.class);
+                final Method setRcStatus = bleViewCls.getMethod("setRemoteControlStatus", int.class);
+                final Method setDesktopSupported = bleViewCls.getMethod("setDesktopSupported", boolean.class);
+                backend.hookMethod(initMacFlag, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    Object self = param.getThisObject();
+                    if (self == null) return;
+                    try {
+                        setRcSupported.invoke(self, Boolean.FALSE);
+                        setRcStatus.invoke(self, 0);
+                        setDesktopSupported.invoke(self, Boolean.TRUE);
+                    } catch (Throwable ignored) {
+                    }
+                }));
+                backend.log("Hooked MacCard.C2 for desktopSupported & real remote-control flags");
+            } catch (Throwable t) {
+                backend.log("Skip MacCard.C2 hook: " + t.getMessage());
+            }
+
+            // 3d. MacCard.E2() -> wire mUseHome (「妙享桌面」) identically to CommonPcCard
+            try {
+                Method initMacView = macCardCls.getDeclaredMethod("E2");
+                final Method initUseHomeView = bleViewCls.getMethod("Q2");
+                final Method getMUseHome = bleViewCls.getMethod("getMUseHome");
+                final Method getMHandler = bleViewCls.getMethod("getMHandler");
+                final Method getMInfo = bleViewCls.getMethod("getMInfo");
+                final Method isActiveA3 = bleViewCls.getMethod("a3");
+                final Method isActiveZ2 = bleViewCls.getMethod("Z2");
+                final Method getIsMirrorOpen = bleViewCls.getMethod("getMIsMirrorDesktopOpen");
+                final Method closeMirrorToRemote = findOneArgMethodByName(bleViewCls, "B1");
+                final Method closeMirrorD1 = findOneArgMethodByName(bleViewCls, "D1");
+                final Method pushDesktop = findOneArgMethodByName(bleViewCls, "H3");
+                final Method openFallbackU1 = bleViewCls.getMethod("u1");
+                final Method setDeskDuration = bleViewCls.getMethod("setMMirrorDeskDuration", long.class);
+                backend.hookMethod(initMacView, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC)) {
+                        return;
+                    }
+                    final Object self = param.getThisObject();
+                    if (self == null) return;
+                    try {
+                        initUseHomeView.invoke(self);
+                        final View useHome = (View) getMUseHome.invoke(self);
+                        if (useHome == null) return;
+                        if (useHome.getVisibility() != View.VISIBLE || useHome.getHeight() == 0) {
+                            Object handler = getMHandler.invoke(self);
+                            if (handler instanceof Handler) {
+                                ((Handler) handler).sendEmptyMessage(12);
+                            }
+                        }
+                        final Method isUseHomeBusy = useHome.getClass().getMethod("e");
+                        useHome.setOnClickListener(v -> {
+                            try {
+                                Object info = getMInfo.invoke(self);
+                                if (Boolean.TRUE.equals(isActiveA3.invoke(self))) {
+                                    if (closeMirrorToRemote != null) {
+                                        closeMirrorToRemote.invoke(self, info);
+                                    }
+                                } else if (Boolean.TRUE.equals(isActiveZ2.invoke(self))) {
+                                    if (closeMirrorD1 != null) {
+                                        closeMirrorD1.invoke(self, info);
+                                    }
+                                } else if (Boolean.TRUE.equals(getIsMirrorOpen.invoke(self))) {
+                                    if (!Boolean.TRUE.equals(isUseHomeBusy.invoke(useHome)) && pushDesktop != null) {
+                                        pushDesktop.invoke(self, info);
+                                        setDeskDuration.invoke(self, System.currentTimeMillis());
+                                    }
+                                } else {
+                                    openFallbackU1.invoke(self);
+                                }
+                            } catch (Throwable ignored) {
+                            }
+                        });
+                    } catch (Throwable ignored) {
+                    }
+                }));
+                backend.log("Hooked MacCard.E2 to add desktop mirror entry (mUseHome)");
+            } catch (Throwable t) {
+                backend.log("Skip MacCard.E2 hook: " + t.getMessage());
+            }
+        }
+    }
+
+    private static Class<?> tryLoadClass(ClassLoader cl, String name) {
+        try {
+            return cl.loadClass(name);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static Method findOneArgMethodByName(Class<?> cls, String name) {
+        for (Method m : cls.getMethods()) {
+            if (name.equals(m.getName()) && m.getParameterTypes().length == 1) {
+                return m;
+            }
+        }
+        return null;
+    }
+
+    private static boolean getBooleanField(Class<?> cls, Object obj, String fieldName, boolean fallback) {
+        try {
+            Field f = cls.getDeclaredField(fieldName);
+            f.setAccessible(true);
+            return f.getBoolean(obj);
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private static int getIntField(Class<?> cls, Object obj, String fieldName, int fallback) {
+        try {
+            Field f = cls.getDeclaredField(fieldName);
+            f.setAccessible(true);
+            return f.getInt(obj);
+        } catch (Throwable ignored) {
+            return fallback;
         }
     }
 

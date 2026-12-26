@@ -53,4 +53,24 @@ public class MirrorDeviceCompatHelperTest {
         assertEquals(BridgeProtocol.MIRROR_PACKAGE,
                 FeatureConfig.getRequiredScopeForFeature(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN));
     }
+
+    @Test
+    public void macFusionAllowAndLegacyFallbackHelpers() {
+        assertTrue(MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter("Mac", true, 0, true));
+        assertTrue(MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter("Mac", false, 1, true));
+        assertFalse(MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter("Mac", false, 0, true));
+        assertFalse(MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter("Mac", true, 1, false));
+        assertFalse(MirrorDeviceCompatHelper.shouldAllowMacInFusionCenter("CommonPc", true, 1, true));
+
+        assertEquals("Mac",
+                MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType("Mac", "Mac", true, true));
+        assertEquals("Windows",
+                MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType("Mac", "Mac", false, true));
+        assertEquals("CommonPc",
+                MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType("CommonPc", "CommonPc", true, true));
+        assertEquals("Windows",
+                MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType("CommonPc", "CommonPc", true, false));
+        assertEquals("AndroidPad",
+                MirrorDeviceCompatHelper.resolveCompatCirculateDeviceType("AndroidPad", "AndroidPad", false, false));
+    }
 }

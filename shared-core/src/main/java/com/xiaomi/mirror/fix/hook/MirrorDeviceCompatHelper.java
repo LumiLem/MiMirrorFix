@@ -51,6 +51,34 @@ public final class MirrorDeviceCompatHelper {
         }
     }
 
+    /**
+     * 决定 MiuiPlusClient.isDeviceValid 是否允许 Mac 进入融合设备中心，
+     * 不再伪造 is_support_remote_control，以便远程控制入口按真实能力显隐。
+     */
+    public static boolean shouldAllowMacInFusionCenter(
+            String platform, boolean isLyra, int accountStatus, boolean supportSendApp) {
+        return "Mac".equals(platform) && supportSendApp && (isLyra || accountStatus == 1);
+    }
+
+    /**
+     * 兼容旧版 com.milink.service：当宿主缺少 MacCard / CommonPcCard 原生卡片类时，
+     * 回退映射为 "Windows" 以复用 PcCard 卡片与妙享桌面入口。
+     */
+    public static String resolveCompatCirculateDeviceType(
+            String platform,
+            String currentDeviceType,
+            boolean supportsMacCard,
+            boolean supportsCommonPcCard
+    ) {
+        if ("Mac".equals(platform) && !supportsMacCard) {
+            return "Windows";
+        }
+        if ("CommonPc".equals(platform) && !supportsCommonPcCard) {
+            return "Windows";
+        }
+        return currentDeviceType;
+    }
+
     public static int computeLockscreenSubscreenFlags(int origFlags, int sdkInt, int miuiPowerVersion) {
         if (origFlags != 0) {
             return origFlags;
