@@ -52,6 +52,11 @@ public final class MirrorHooks {
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN),
                 () -> hookPcLockscreenSubscreen(backend, cl)
         );
+        backend.runOrObserve(
+                "Mirror.pcMirrorWlanConnect",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT),
+                () -> hookPcMirrorWlanConnect(backend, cl)
+        );
         hookForegroundInfoCompat(backend, cl);
     }
 
@@ -941,6 +946,106 @@ public final class MirrorHooks {
         }));
         backend.log("Hooked DeviceDisplay lockscreen flags: "
                 + displayCls.getName() + "." + flagsMethod.getName());
+    }
+
+    /**
+     * 7. 将手机/平板主动拉起小米电脑 (device_type=4) 时 RemoteDevicePC 的纯 Wi-Fi P2P (0x20)
+     *    改为局域网 WLAN (0x80)，供不支持并发 P2P 的电脑或有线网使用。
+     */
+    private static void hookPcMirrorWlanConnect(HookBackend backend, ClassLoader cl) {
+        final Class<?> optionsV2Cls;
+        final Class<?> serviceNameCls;
+        try {
+            optionsV2Cls = cl.loadClass("com.xiaomi.continuity.channel.ClientChannelOptionsV2");
+            serviceNameCls = cl.loadClass("com.xiaomi.continuity.ServiceName");
+        } catch (Throwable t) {
+            backend.log("pcMirrorWlanConnect: missing Continuity base class " + t.getMessage());
+            return;
+        }
+
+        Class<?> phonePcCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "remote_device_pc_phone",
+                new String[]{"e3.b", "b3.b"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> isRemoteDevicePcClass(cls, optionsV2Cls, serviceNameCls)
+        );
+        final Class<?> resolvedPhonePcCls = phonePcCls;
+        Class<?> padPcCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "remote_device_pc_pad",
+                new String[]{"S2.b", "P2.b"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> !cls.equals(resolvedPhonePcCls)
+                        && isRemoteDevicePcClass(cls, optionsV2Cls, serviceNameCls)
+        );
+
+        int hookedCount = 0;
+        hookedCount += hookRemoteDevicePcOptions(backend, phonePcCls, optionsV2Cls, "phone");
+        hookedCount += hookRemoteDevicePcOptions(backend, padPcCls, optionsV2Cls, "pad");
+        if (hookedCount == 0) {
+            backend.log("pcMirrorWlanConnect: no RemoteDevicePC class resolved");
+        }
+    }
+
+    private static int hookRemoteDevicePcOptions(
+            HookBackend backend, Class<?> targetCls, Class<?> optionsV2Cls, String role) {
+        if (targetCls == null) {
+            return 0;
+        }
+        int hooked = 0;
+        MethodHookCallback overrideCallback = MethodHookCallback.after(param -> {
+            if (!FeatureConfig.isEnabled(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT)) {
+                return;
+            }
+            if (MirrorDeviceCompatHelper.applyPcWlanMediumOverride(param.getResult())) {
+                backend.log("pcMirrorWlanConnect: overrode "
+                        + targetCls.getName() + " medium 0x20 -> 0x80 (" + role + ")");
+            }
+        });
+        for (Method m : targetCls.getDeclaredMethods()) {
+            if (!Modifier.isStatic(m.getModifiers())
+                    && m.getParameterTypes().length == 0
+                    && m.getReturnType() == optionsV2Cls) {
+                backend.hookMethod(m, overrideCallback);
+                backend.log("Hooked RemoteDevicePC (" + role + "): "
+                        + targetCls.getName() + "." + m.getName());
+                hooked++;
+            }
+        }
+        return hooked;
+    }
+
+    private static boolean isRemoteDevicePcClass(
+            Class<?> cls, Class<?> optionsV2Cls, Class<?> serviceNameCls) {
+        if (cls == null || Modifier.isAbstract(cls.getModifiers()) || Modifier.isInterface(cls.getModifiers())) {
+            return false;
+        }
+        try {
+            if (cls.getDeclaredConstructor().getParameterTypes().length != 0) {
+                return false;
+            }
+        } catch (Throwable ignored) {
+            return false;
+        }
+        if (findInstanceMethod(cls, optionsV2Cls) == null
+                || findInstanceMethod(cls, serviceNameCls) == null
+                || findInstanceMethod(cls, void.class, boolean.class, int.class) == null) {
+            return false;
+        }
+        Method tagMethod = findInstanceMethod(cls, String.class);
+        if (tagMethod == null) {
+            return false;
+        }
+        try {
+            Object instance = cls.getDeclaredConstructor().newInstance();
+            tagMethod.setAccessible(true);
+            return "RemoteDevicePC".equals(tagMethod.invoke(instance));
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     private static boolean isDeviceDisplayClass(Class<?> cls) {

@@ -18,6 +18,9 @@ public final class MirrorDeviceCompatHelper {
      */
     public static final int VIRTUAL_DISPLAY_FLAG_UNLOCKED_GROUP = 0x1800;
 
+    public static final int CONNECT_MEDIUM_WIFI_P2P = 0x20;
+    public static final int CONNECT_MEDIUM_WIFI_LAN = 0x80;
+
     private static final ConcurrentHashMap<String, Object> sOnlineTrustedDevices = new ConcurrentHashMap<>();
 
     private MirrorDeviceCompatHelper() {
@@ -87,6 +90,44 @@ public final class MirrorDeviceCompatHelper {
             return VIRTUAL_DISPLAY_FLAG_UNLOCKED_GROUP;
         }
         return origFlags;
+    }
+
+    /**
+     * 将 RemoteDevicePC 的纯 Wi-Fi P2P (0x20) 建连介质替换为局域网 WLAN (0x80)；
+     * 保留 BLE (0x02) 等其他介质不变。
+     */
+    public static int computePcMirrorWlanMediumType(int origMediumType) {
+        if (origMediumType == CONNECT_MEDIUM_WIFI_P2P) {
+            return CONNECT_MEDIUM_WIFI_LAN;
+        }
+        return origMediumType;
+    }
+
+    /**
+     * 安全反射读取并改写 ClientChannelOptionsV2.connectMediumType（0x20 -> 0x80）。
+     */
+    public static boolean applyPcWlanMediumOverride(Object clientChannelOptionsV2) {
+        if (clientChannelOptionsV2 == null) {
+            return false;
+        }
+        try {
+            Class<?> cls = clientChannelOptionsV2.getClass();
+            Method getter = cls.getMethod("getConnectMediumType");
+            Object val = getter.invoke(clientChannelOptionsV2);
+            if (!(val instanceof Integer)) {
+                return false;
+            }
+            int orig = (Integer) val;
+            int updated = computePcMirrorWlanMediumType(orig);
+            if (updated == orig) {
+                return false;
+            }
+            Method setter = cls.getMethod("setConnectMediumType", int.class);
+            setter.invoke(clientChannelOptionsV2, updated);
+            return true;
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static void trackDevice(Object trustedDeviceInfo) {

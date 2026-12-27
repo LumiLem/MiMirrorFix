@@ -100,7 +100,8 @@ fun ModuleTab(
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_PAD_NATIVE_NOTIFY)
     val mirrorPcEnhancementEnabled = listOf(
         FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC,
-        FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN
+        FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN,
+        FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT
     ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
     val lowVersionMirrorFixEnabled = listOf(
         FeatureConfig.KEY_FIX_LOCK_PASSWORD,
@@ -263,6 +264,13 @@ fun ModuleTab(
                     checked = featureStates[FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN, it) }
+                )
+                SwitchPreference(
+                    title = "小米电脑模式强制走局域网连接 (WLAN)",
+                    summary = "将手机/平板主动拉起小米电脑 (device_type=4) 的纯 Wi-Fi P2P (0x20) 改为局域网 WLAN (0x80)，供不支持无线并发 P2P 的电脑或有线网使用（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT, it) }
                 )
             }
         }
