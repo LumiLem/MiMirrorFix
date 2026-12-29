@@ -1242,7 +1242,7 @@ public final class MirrorHooks {
      */
     private static void hookBypassPrivacyBlock(HookBackend backend, ClassLoader cl) {
         try {
-            Class<?> handlerCls = cl.loadClass("com.xiaomi.mirror.synergy.CommonMessageHandler");
+            Class<?> handlerCls = cl.loadClass("com.xiaomi.mirror.message.CommonMessageHandler");
             Method ignoreMethod = handlerCls.getDeclaredMethod("isNeedIgnoreMsg", String.class);
             backend.hookMethod(ignoreMethod, MethodHookCallback.before(param -> {
                 if (FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK)) {
