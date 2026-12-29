@@ -29,7 +29,11 @@ import com.xiaomi.mirror.fix.bridge.MilinkSettingsEntryHelper;
 import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -38,6 +42,19 @@ import java.util.concurrent.atomic.AtomicBoolean;
 public final class MilinkHooks {
 
     private static final AtomicBoolean sPadSwitchHooked = new AtomicBoolean(false);
+    private static final ThreadLocal<Uri> sActiveUniversalClipUri = new ThreadLocal<>();
+
+    private static final Set<String> DENIED_BACKGROUND_CLIP_PACKAGES = Collections.unmodifiableSet(
+            new HashSet<>(Arrays.asList(
+                    "com.miui.phrase",
+                    "com.miui.gallery",
+                    "com.miui.contentextension",
+                    "com.android.systemui",
+                    "com.miui.home",
+                    "com.milink.service",
+                    "com.xiaomi.mirror"
+            ))
+    );
 
     private MilinkHooks() {
     }
@@ -69,7 +86,75 @@ public final class MilinkHooks {
         hookNativeNotifications(backend, cl);
     }
 
+    static boolean isClipboardPanelPasteUri(String uriString) {
+        if (uriString == null || uriString.isEmpty()) {
+            return false;
+        }
+        int q = uriString.indexOf('?');
+        if (q < 0 || q + 1 >= uriString.length()) {
+            return false;
+        }
+        String query = uriString.substring(q + 1);
+        for (String param : query.split("&")) {
+            if ("isTemp=1".equals(param)) {
+                return true;
+            }
+            if (param.startsWith("fileName=") && param.length() > "fileName=".length()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static boolean shouldAllowUniversalClipboardAccess(String pkg, boolean isIme, String uriString) {
+        if (pkg == null || pkg.isEmpty()) {
+            return false;
+        }
+        if (DENIED_BACKGROUND_CLIP_PACKAGES.contains(pkg)) {
+            return false;
+        }
+        if (isIme) {
+            // 仅放行来自 MIUI 剪贴板面板真实粘贴动作的带参 URI（fileName=/isTemp=1），
+            // 拦截输入法后台监听器读取裸 ClipboardManager URI 导致图片被自动下载进相册
+            return isClipboardPanelPasteUri(uriString);
+        }
+        return true;
+    }
+
     private static void hookUniversalClipboardUnlock(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> providerCls = cl.loadClass(
+                    "com.xiaomi.dist.universalclipboardservice.UniversalClipboardProvider");
+            MethodHookCallback uriTrackCallback = new MethodHookCallback() {
+                @Override
+                public void before(HookParam param) {
+                    Object arg0 = param.getArg(0);
+                    if (arg0 instanceof Uri) {
+                        sActiveUniversalClipUri.set((Uri) arg0);
+                    } else {
+                        sActiveUniversalClipUri.remove();
+                    }
+                }
+
+                @Override
+                public void after(HookParam param) {
+                    sActiveUniversalClipUri.remove();
+                }
+            };
+            for (Method m : providerCls.getDeclaredMethods()) {
+                String name = m.getName();
+                Class<?>[] params = m.getParameterTypes();
+                if (("openTypedAssetFile".equals(name) || "query".equals(name))
+                        && params.length > 0
+                        && params[0] == Uri.class) {
+                    backend.hookMethod(m, uriTrackCallback);
+                }
+            }
+            backend.log("Hooked UniversalClipboardProvider URI tracking");
+        } catch (Throwable t) {
+            backend.log("Failed to hook UniversalClipboardProvider URI tracking: " + t.getMessage());
+        }
+
         try {
             Class<?> helperCls = cl.loadClass(
                     "com.xiaomi.dist.universalclipboardservice.identity.AppHelper");
@@ -79,12 +164,24 @@ public final class MilinkHooks {
                 if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)) {
                     return;
                 }
-                Object arg1 = param.getArg(1);
-                if (arg1 instanceof String && !((String) arg1).isEmpty()) {
+                Object ctxObj = param.getArg(0);
+                Object pkgObj = param.getArg(1);
+                if (!(pkgObj instanceof String)) {
+                    return;
+                }
+                String pkg = (String) pkgObj;
+                if (pkg.isEmpty()) {
+                    return;
+                }
+                Context ctx = ctxObj instanceof Context ? (Context) ctxObj : null;
+                boolean isIme = PhraseHooks.isInputMethodPackage(ctx, pkg);
+                Uri uri = sActiveUniversalClipUri.get();
+                String uriStr = uri != null ? uri.toString() : null;
+                if (shouldAllowUniversalClipboardAccess(pkg, isIme, uriStr)) {
                     param.setResult(true);
                 }
             }));
-            backend.log("Hooked AppHelper.isAvailableApplication (unlock super clipboard)");
+            backend.log("Hooked AppHelper.isAvailableApplication (unlock super clipboard, filtered)");
         } catch (Throwable t) {
             backend.log("Failed to hook AppHelper.isAvailableApplication: " + t.getMessage());
         }

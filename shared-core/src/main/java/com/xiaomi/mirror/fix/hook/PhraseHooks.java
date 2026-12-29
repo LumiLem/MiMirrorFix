@@ -98,9 +98,10 @@ public final class PhraseHooks {
             }
 
             if (!pkgListWrapped) {
-                backend.log("InputProvider package allowlist field not wrapped; installing fallback method hook");
-                hookAllowlistMethodFallback(backend, providerCls);
+                backend.log("InputProvider package allowlist field not wrapped");
             }
+            // 双保险：无论静态 final 字段是否成功替换，均挂载无参 boolean 白名单校验方法兜底
+            hookAllowlistMethodFallback(backend, providerCls);
             if (!sigListWrapped) {
                 backend.log("InputProvider signature allowlist field was not found or could not be wrapped");
             }
@@ -272,7 +273,7 @@ public final class PhraseHooks {
         return false;
     }
 
-    static boolean isInputMethodPackage(Context ctx, String pkg) {
+    public static boolean isInputMethodPackage(Context ctx, String pkg) {
         if (ctx == null || pkg == null || pkg.isEmpty()) {
             return false;
         }

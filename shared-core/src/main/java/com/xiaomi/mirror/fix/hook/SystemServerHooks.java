@@ -10,6 +10,7 @@ import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Locale;
 
 /**
  * 系统框架 (android / system_server) 统一 Hook 安装器。
@@ -137,8 +138,15 @@ public final class SystemServerHooks {
     }
 
     /**
-     * 4. 阻止 MiuiEmbeddingWindow 在应用从主屏切入投屏虚拟屏时强杀进程（保留会话不重载）
-     * 拦截 com.android.server.wm.MiuiEmbeddingWindowService$InstanceManagerStubImpl.handleDisplaySwitchIfNeeded(ActivityStarter$Request)。
+     * 4. 阻止 MiuiEmbeddingWindow 在应用从主屏切入/切出投屏虚拟屏时强杀进程或强制重建（保留会话不重载）
+     * 覆盖 HyperOS 4.0 的全部 6 条强杀/重建路径：
+     * - InstanceManagerStubImpl.handleDisplaySwitchIfNeeded(ActivityStarter$Request)
+     * - InstanceManagerStubImpl.isForceKillWhenSwitchDisplay(String)
+     * - MiuiEmbeddingWindowService.isForceKillWhenSwitch(String)
+     * - MiuiEmbeddingWindowService.killTaskProcessesIfNeeded(Task)
+     * - MiuiEmbeddingWindowService.forceKillAPP(String, String)
+     * - MiuiEmbeddingWindowService.isForceRelaunchActivity(ActivityRecord)
+     * - MiuiOrientationImpl.isForceKillAppWhenSwitchDisplay(int, int, boolean, String)
      */
     private static void hookNoKillOnProjectionSwitch(HookBackend backend, ClassLoader cl) {
         try {
@@ -155,13 +163,89 @@ public final class SystemServerHooks {
                     }));
                     backend.log("Hooked InstanceManagerStubImpl." + m.getName() + " (no-kill on projection switch)");
                     hooked++;
+                } else if ("isForceKillWhenSwitchDisplay".equals(m.getName())
+                        && m.getParameterTypes().length == 1
+                        && m.getReturnType() == boolean.class) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(false);
+                        }
+                    }));
+                    backend.log("Hooked InstanceManagerStubImpl." + m.getName() + " -> false");
+                    hooked++;
                 }
             }
             if (hooked == 0) {
-                backend.log("handleDisplaySwitchIfNeeded not found on InstanceManagerStubImpl");
+                backend.log("No InstanceManagerStubImpl switch-kill methods found");
             }
         } catch (Throwable t) {
-            backend.log("Failed to hook handleDisplaySwitchIfNeeded: " + t.getMessage());
+            backend.log("Failed to hook InstanceManagerStubImpl no-kill methods: " + t.getMessage());
+        }
+
+        try {
+            Class<?> svcCls = cl.loadClass("com.android.server.wm.MiuiEmbeddingWindowService");
+            for (Method m : svcCls.getDeclaredMethods()) {
+                String name = m.getName();
+                int paramCount = m.getParameterTypes().length;
+                if ("isForceKillWhenSwitch".equals(name)
+                        && paramCount == 1
+                        && m.getReturnType() == boolean.class) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(false);
+                        }
+                    }));
+                    backend.log("Hooked MiuiEmbeddingWindowService.isForceKillWhenSwitch -> false");
+                } else if ("killTaskProcessesIfNeeded".equals(name) && paramCount == 1) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(null);
+                        }
+                    }));
+                    backend.log("Hooked MiuiEmbeddingWindowService.killTaskProcessesIfNeeded -> skip");
+                } else if ("forceKillAPP".equals(name) && paramCount == 2) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (!FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            return;
+                        }
+                        Object reasonObj = param.getArg(1);
+                        String reason = reasonObj instanceof String ? ((String) reasonObj).toLowerCase(Locale.ROOT) : null;
+                        if (reason == null || reason.contains("projection") || reason.contains("switch")) {
+                            param.setResult(null);
+                        }
+                    }));
+                    backend.log("Hooked MiuiEmbeddingWindowService.forceKillAPP (skip projection/switch reasons)");
+                } else if ("isForceRelaunchActivity".equals(name)
+                        && paramCount == 1
+                        && m.getReturnType() == boolean.class) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(false);
+                        }
+                    }));
+                    backend.log("Hooked MiuiEmbeddingWindowService.isForceRelaunchActivity -> false");
+                }
+            }
+        } catch (Throwable t) {
+            backend.log("Failed to hook MiuiEmbeddingWindowService no-kill methods: " + t.getMessage());
+        }
+
+        try {
+            Class<?> oriCls = cl.loadClass("com.android.server.wm.MiuiOrientationImpl");
+            for (Method m : oriCls.getDeclaredMethods()) {
+                if ("isForceKillAppWhenSwitchDisplay".equals(m.getName())
+                        && m.getParameterTypes().length == 4
+                        && m.getReturnType() == boolean.class) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(false);
+                        }
+                    }));
+                    backend.log("Hooked MiuiOrientationImpl.isForceKillAppWhenSwitchDisplay -> false");
+                }
+            }
+        } catch (Throwable t) {
+            backend.log("Failed to hook MiuiOrientationImpl.isForceKillAppWhenSwitchDisplay: " + t.getMessage());
         }
     }
 
@@ -212,6 +296,11 @@ public final class SystemServerHooks {
                     return;
                 }
                 ApplicationInfo orig = (ApplicationInfo) res;
+                // 仅在输入法进程查询自身 ApplicationInfo 时注入元数据，
+                // 防止 com.milink.crossdeviceservice 的 AppHelper.isAvailableApplication 误放行后台偷读
+                if (Binder.getCallingUid() != orig.uid) {
+                    return;
+                }
                 if (orig.metaData != null && orig.metaData.getBoolean("is_support_miui_super_clipboard", false)) {
                     return;
                 }
