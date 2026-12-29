@@ -53,6 +53,7 @@ public final class FeatureConfig {
 
     // 跨设备超级剪贴板增强 (android / com.milink.service / com.miui.phrase)
     public static final String KEY_UNLOCK_SUPER_CLIPBOARD = "unlock_super_clipboard";
+    public static final String KEY_UNLOCK_IME_BOTTOM_BAR = "unlock_ime_bottom_bar";
 
     // 跨设备通知方案状态 (UI 同步给宿主用于动态适配设备互联入口)
     public static final String KEY_SOLUTION_VOICEASSIST_ENABLED = "solution_voiceassist_enabled";
@@ -84,6 +85,7 @@ public final class FeatureConfig {
             KEY_FORWARD_FOCUS_ISLAND,
             KEY_FOCUS_SYSTEMUI_ENHANCED,
             KEY_UNLOCK_SUPER_CLIPBOARD,
+            KEY_UNLOCK_IME_BOTTOM_BAR,
             KEY_SOLUTION_VOICEASSIST_ENABLED,
             KEY_SOLUTION_NATIVE_ENABLED,
             KEY_THROTTLE_BURST_PROGRESS

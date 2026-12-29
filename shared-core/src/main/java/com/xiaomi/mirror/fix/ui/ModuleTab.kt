@@ -60,6 +60,7 @@ fun ModuleTab(
     milinkInstalled: Boolean,
     mirrorInstalled: Boolean,
     phraseInstalled: Boolean,
+    enabledThirdPartyImes: List<String> = emptyList(),
     launcherVisible: Boolean,
     featureStates: Map<String, Boolean>,
     isInitializing: Boolean,
@@ -113,6 +114,8 @@ fun ModuleTab(
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)
     val unlockSuperClipboardEnabled = featureStates[FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD]
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)
+    val unlockImeBottomBarEnabled = featureStates[FeatureConfig.KEY_UNLOCK_IME_BOTTOM_BAR]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_IME_BOTTOM_BAR)
     val lowVersionMirrorFixEnabled = listOf(
         FeatureConfig.KEY_FIX_LOCK_PASSWORD,
         FeatureConfig.KEY_FIX_TRANSITION_READY,
@@ -181,6 +184,13 @@ fun ModuleTab(
             }
             if ((noKillOnProjectionSwitchEnabled || unlockSuperClipboardEnabled) && "android" !in grantedScopes) {
                 add("android" to "系统框架")
+            }
+            if (unlockImeBottomBarEnabled) {
+                enabledThirdPartyImes.forEach { imePkg ->
+                    if (imePkg !in grantedScopes) {
+                        add(imePkg to imePkg)
+                    }
+                }
             }
         }
         val stalePackages = buildList {
@@ -340,6 +350,12 @@ fun ModuleTab(
                     summary = "允许第三方输入法（如微信输入法、Gboard 等）显示、保留并粘贴跨设备图片/文件，同时解除设备互联仅放行微信/QQ/邮箱的剪贴板文件白名单（需勾选系统框架、设备互联、常用语/剪贴板）",
                     checked = unlockSuperClipboardEnabled,
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD, it) }
+                )
+                SwitchPreference(
+                    title = "解锁第三方输入法小米底部栏（全面屏键盘优化）",
+                    summary = "为未安装 WeType_UI_Enhanced 等模块的第三方输入法解锁小米底部栏与剪贴板入口、补全切换输入法列表并自动同步底栏深浅色（需勾选目标输入法并保持系统「全面屏键盘优化」开启；已用其他底栏美化模块时请关闭）",
+                    checked = unlockImeBottomBarEnabled,
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_UNLOCK_IME_BOTTOM_BAR, it) }
                 )
             }
         }
@@ -531,6 +547,42 @@ fun ModuleTab(
                         }
                     }
                 )
+
+                if (unlockImeBottomBarEnabled || enabledThirdPartyImes.isNotEmpty()) {
+                    if (enabledThirdPartyImes.isEmpty()) {
+                        BasicComponent(
+                            title = "第三方输入法（按需勾选）",
+                            summary = "未检测到已启用的第三方输入法，请在 LSPosed 中手动勾选目标输入法并强行停止生效"
+                        )
+                    } else {
+                        enabledThirdPartyImes.forEach { imePkg ->
+                            val imeGranted = scopeManagementSupported && imePkg in grantedScopes
+                            val imeMissing = scopeManagementSupported && !imeGranted
+                            ArrowPreference(
+                                title = "$imePkg (第三方输入法 · 按需勾选)",
+                                summary = when {
+                                    imeMissing && unlockImeBottomBarEnabled ->
+                                        "未勾选作用域 · 已开启底部栏解锁，点击向 LSPosed 申请"
+                                    imeMissing ->
+                                        "未勾选（按需）· 仅开启「解锁第三方输入法小米底部栏」时需要"
+                                    imeGranted && unlockImeBottomBarEnabled ->
+                                        "已勾选 · 已开启底部栏解锁 · 点击打开应用详情重启"
+                                    imeGranted ->
+                                        "已勾选 · 底部栏解锁未开启 · 点击打开应用详情"
+                                    else ->
+                                        "如需免 WeType_UI_Enhanced 显示底部栏，请在 LSPosed 勾选并强行停止重启"
+                                },
+                                onClick = {
+                                    if (imeMissing) {
+                                        onRequestScope(listOf(imePkg))
+                                    } else {
+                                        onOpenAppDetails(imePkg)
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
 
                 val systemUiGranted = scopeManagementSupported && BridgeProtocol.SYSTEMUI_PACKAGE in grantedScopes
                 val systemUiMissing = scopeManagementSupported && !systemUiGranted

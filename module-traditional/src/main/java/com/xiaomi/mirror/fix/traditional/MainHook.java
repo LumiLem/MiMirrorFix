@@ -4,6 +4,7 @@ import android.os.SystemClock;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.hook.HookBackend;
+import com.xiaomi.mirror.fix.hook.ImeBottomHooks;
 import com.xiaomi.mirror.fix.hook.MilinkHooks;
 import com.xiaomi.mirror.fix.hook.MirrorHooks;
 import com.xiaomi.mirror.fix.hook.PhraseHooks;
@@ -70,6 +71,11 @@ public class MainHook implements IXposedHookLoadPackage {
         } else if (BridgeProtocol.PHRASE_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
             PhraseHooks.hook(sBackend, lpparam.classLoader);
+        } else if (!"android".equals(lpparam.packageName)
+                && !BridgeProtocol.PKG_LIBXPOSED.equals(lpparam.packageName)
+                && !BridgeProtocol.PKG_TRADITIONAL.equals(lpparam.packageName)) {
+            XposedBridge.log(TAG + "Potential third-party IME loaded: " + lpparam.packageName);
+            ImeBottomHooks.hook(sBackend, lpparam.classLoader, lpparam.packageName);
         }
     }
 }

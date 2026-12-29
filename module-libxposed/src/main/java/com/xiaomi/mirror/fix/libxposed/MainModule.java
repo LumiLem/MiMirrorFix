@@ -7,6 +7,7 @@ import android.util.Log;
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.hook.HookBackend;
+import com.xiaomi.mirror.fix.hook.ImeBottomHooks;
 import com.xiaomi.mirror.fix.hook.MilinkHooks;
 import com.xiaomi.mirror.fix.hook.MirrorHooks;
 import com.xiaomi.mirror.fix.hook.PhraseHooks;
@@ -133,6 +134,11 @@ public class MainModule extends XposedModule {
         } else if (BridgeProtocol.PHRASE_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
             PhraseHooks.hook(backend, classLoader);
+        } else if (!"android".equals(packageName)
+                && !BridgeProtocol.PKG_LIBXPOSED.equals(packageName)
+                && !BridgeProtocol.PKG_TRADITIONAL.equals(packageName)) {
+            log("Potential third-party IME loaded: " + packageName);
+            ImeBottomHooks.hook(backend, classLoader, packageName);
         }
     }
 

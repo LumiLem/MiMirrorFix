@@ -3,6 +3,7 @@ package com.xiaomi.mirror.fix.ui
 import android.app.Activity
 import android.content.Context
 import android.os.Build
+import android.view.inputmethod.InputMethodManager
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -11,6 +12,7 @@ import androidx.lifecycle.ViewModelProvider
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol
 import com.xiaomi.mirror.fix.bridge.FeatureConfig
 import com.xiaomi.mirror.fix.bridge.MilinkNotificationHelper
+import com.xiaomi.mirror.fix.hook.ImeBottomHooks
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_CUSTOM_SEED_ARGB
 import com.xiaomi.mirror.fix.ui.theme.DEFAULT_DENSITY_SCALE
 import com.xiaomi.mirror.fix.ui.theme.KEY_PREDICTIVE_BACK_ENABLED
@@ -71,6 +73,9 @@ class ControlCenterViewModel(
     val milinkInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.MILINK_PACKAGE)
     val mirrorInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.MIRROR_PACKAGE)
     val phraseInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.PHRASE_PACKAGE)
+
+    var enabledThirdPartyImes by mutableStateOf(detectEnabledThirdPartyImePackages())
+        private set
 
     var appearance by mutableStateOf(loadInitialAppearance())
         private set
@@ -267,6 +272,7 @@ class ControlCenterViewModel(
             isRefreshing = true
             try {
                 syncUiStoreState()
+                enabledThirdPartyImes = detectEnabledThirdPartyImePackages()
                 mirrorStatus = client.fetchMirrorStatus()
                 milinkStatus = client.fetchMilinkSnapshot()
                 val fetchedNative = client.fetchNativeNotifyState()
@@ -398,7 +404,45 @@ class ControlCenterViewModel(
         }
     }
 
+    fun detectEnabledThirdPartyImePackages(): List<String> {
+        return try {
+            val imm = appContext.getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
+                ?: return emptyList()
+            imm.enabledInputMethodList
+                .mapNotNull { it.packageName }
+                .filter { it.isNotBlank() && !ImeBottomHooks.isMiuiBuiltinIme(it) }
+                .distinct()
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
     fun toggleFeature(key: String, enabled: Boolean, onApplied: () -> Unit = {}) {
+        if (key == FeatureConfig.KEY_UNLOCK_IME_BOTTOM_BAR && enabled) {
+            val thirdPartyImes = detectEnabledThirdPartyImePackages()
+            enabledThirdPartyImes = thirdPartyImes
+            if (scopeManagementSupported) {
+                val missingImes = thirdPartyImes.filter { it !in grantedScopes }
+                if (missingImes.isNotEmpty()) {
+                    requestScopes(missingImes) {
+                        FeatureConfig.uiPutBoolean(appContext, key, true)
+                        featureStates = featureStates + (key to true)
+                        onApplied()
+                    }
+                    return
+                }
+            }
+            FeatureConfig.uiPutBoolean(appContext, key, true)
+            featureStates = featureStates + (key to true)
+            if (thirdPartyImes.isEmpty() || !scopeManagementSupported) {
+                showStatus(
+                    "已开启；请在 LSPosed 中手动勾选目标第三方输入法并强行停止该输入法后生效",
+                    longDuration = true
+                )
+            }
+            onApplied()
+            return
+        }
         val requiredPkgs = if (enabled) {
             FeatureConfig.getRequiredScopesForFeature(key).filter { pkg ->
                 when (pkg) {

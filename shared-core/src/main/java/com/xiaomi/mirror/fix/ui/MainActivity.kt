@@ -610,6 +610,7 @@ private fun ControlCenterApp(
                     milinkInstalled = viewModel.milinkInstalled,
                     mirrorInstalled = viewModel.mirrorInstalled,
                     phraseInstalled = viewModel.phraseInstalled,
+                    enabledThirdPartyImes = viewModel.enabledThirdPartyImes,
                     launcherVisible = viewModel.launcherVisible,
                     featureStates = featureStates,
                     isInitializing = viewModel.serviceBindingPending || !viewModel.initialProbeDone,
