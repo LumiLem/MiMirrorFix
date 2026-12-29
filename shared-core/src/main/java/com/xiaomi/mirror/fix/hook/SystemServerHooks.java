@@ -26,6 +26,11 @@ public final class SystemServerHooks {
                     hookIsCallerAllowedToLaunchOnDisplay(backend, cl);
                 }
         );
+        backend.runOrObserve(
+                "SystemServer.noKillOnProjectionSwitch",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH),
+                () -> hookNoKillOnProjectionSwitch(backend, cl)
+        );
     }
 
     /**
@@ -119,6 +124,35 @@ public final class SystemServerHooks {
             }
         } catch (Throwable t) {
             backend.log("Failed to hook isCallerAllowedToLaunchOnDisplay: " + t.getMessage());
+        }
+    }
+
+    /**
+     * 4. 阻止 MiuiEmbeddingWindow 在应用从主屏切入投屏虚拟屏时强杀进程（保留会话不重载）
+     * 拦截 com.android.server.wm.MiuiEmbeddingWindowService$InstanceManagerStubImpl.handleDisplaySwitchIfNeeded(ActivityStarter$Request)。
+     */
+    private static void hookNoKillOnProjectionSwitch(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> stubCls = cl.loadClass(
+                    "com.android.server.wm.MiuiEmbeddingWindowService$InstanceManagerStubImpl");
+            int hooked = 0;
+            for (Method m : stubCls.getDeclaredMethods()) {
+                if ("handleDisplaySwitchIfNeeded".equals(m.getName())
+                        && m.getParameterTypes().length == 1) {
+                    backend.hookMethod(m, MethodHookCallback.before(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)) {
+                            param.setResult(null);
+                        }
+                    }));
+                    backend.log("Hooked InstanceManagerStubImpl." + m.getName() + " (no-kill on projection switch)");
+                    hooked++;
+                }
+            }
+            if (hooked == 0) {
+                backend.log("handleDisplaySwitchIfNeeded not found on InstanceManagerStubImpl");
+            }
+        } catch (Throwable t) {
+            backend.log("Failed to hook handleDisplaySwitchIfNeeded: " + t.getMessage());
         }
     }
 }

@@ -166,12 +166,34 @@ public final class ObfuscatedClassResolver {
             Class<?> returnType,
             Class<?>... paramTypes
     ) {
+        return resolveMethodByString(
+                cl, hostPkg, slotKey, targetClass, knownNames, stringNeedle, true, returnType, paramTypes);
+    }
+
+    /**
+     * 基于字符串常量引用的方法（支持静态与实例/虚方法）动态解析与版本缓存：
+     * 1. Fast-path 优先尝试已知方法名；
+     * 2. 读取与宿主 versionCode 绑定的缓存；
+     * 3. 扫描宿主 APK DEX 中目标类的方法字节码（const-string / const-string/jumbo）
+     *    定位引用指定字符串常量的方法并持久化缓存。
+     */
+    public static Method resolveMethodByString(
+            ClassLoader cl,
+            String hostPkg,
+            String slotKey,
+            Class<?> targetClass,
+            String[] knownNames,
+            String stringNeedle,
+            boolean requireStatic,
+            Class<?> returnType,
+            Class<?>... paramTypes
+    ) {
         if (targetClass == null || returnType == null) return null;
 
         // 1. Fast-path：已知方法名
         if (knownNames != null) {
             for (String candidate : knownNames) {
-                Method m = tryDeclaredStaticMethod(targetClass, candidate, returnType, paramTypes);
+                Method m = tryDeclaredMethod(targetClass, candidate, requireStatic, returnType, paramTypes);
                 if (m != null) {
                     if (!isEmpty(hostPkg) && !isEmpty(slotKey)) {
                         remember(hostPkg, slotKey, m.getName());
@@ -188,14 +210,14 @@ public final class ObfuscatedClassResolver {
             synchronized (sMemoryClassCache) {
                 memCached = sMemoryClassCache.get(memKey);
             }
-            Method m = tryDeclaredStaticMethod(targetClass, memCached, returnType, paramTypes);
+            Method m = tryDeclaredMethod(targetClass, memCached, requireStatic, returnType, paramTypes);
             if (m != null) {
                 return m;
             }
             Context ctx = sAppContext;
             if (ctx != null) {
                 String persisted = loadFromPrefs(ctx, hostPkg, slotKey);
-                m = tryDeclaredStaticMethod(targetClass, persisted, returnType, paramTypes);
+                m = tryDeclaredMethod(targetClass, persisted, requireStatic, returnType, paramTypes);
                 if (m != null) {
                     synchronized (sMemoryClassCache) {
                         sMemoryClassCache.put(memKey, m.getName());
@@ -207,10 +229,10 @@ public final class ObfuscatedClassResolver {
 
         if (cl == null || isEmpty(stringNeedle)) return null;
 
-        // 3. 收集目标类中所有匹配签名的静态方法名并扫描 APK DEX
+        // 3. 收集目标类中所有匹配签名的方法名并扫描 APK DEX
         Set<String> candidateNames = new HashSet<>();
         for (Method dm : targetClass.getDeclaredMethods()) {
-            if (Modifier.isStatic(dm.getModifiers())
+            if (Modifier.isStatic(dm.getModifiers()) == requireStatic
                     && dm.getReturnType() == returnType
                     && java.util.Arrays.equals(dm.getParameterTypes(), paramTypes)) {
                 candidateNames.add(dm.getName());
@@ -225,6 +247,7 @@ public final class ObfuscatedClassResolver {
             return null;
         }
         String targetClassName = targetClass.getName();
+        boolean includeVirtual = !requireStatic;
         byte[] buf = new byte[8192];
         for (String apkPath : apkPaths) {
             File file = new File(apkPath);
@@ -247,9 +270,10 @@ public final class ObfuscatedClassResolver {
                             baos.write(buf, 0, read);
                         }
                         String matchedName = extractMethodNameReferencingStringFromDex(
-                                baos.toByteArray(), targetClassName, stringNeedle, candidateNames);
+                                baos.toByteArray(), targetClassName, stringNeedle, candidateNames, includeVirtual);
                         if (matchedName != null) {
-                            Method matched = tryDeclaredStaticMethod(targetClass, matchedName, returnType, paramTypes);
+                            Method matched = tryDeclaredMethod(
+                                    targetClass, matchedName, requireStatic, returnType, paramTypes);
                             if (matched != null) {
                                 if (!isEmpty(hostPkg) && !isEmpty(slotKey)) {
                                     remember(hostPkg, slotKey, matched.getName());
@@ -266,12 +290,12 @@ public final class ObfuscatedClassResolver {
         return null;
     }
 
-    private static Method tryDeclaredStaticMethod(
-            Class<?> targetClass, String methodName, Class<?> returnType, Class<?>... paramTypes) {
+    private static Method tryDeclaredMethod(
+            Class<?> targetClass, String methodName, boolean requireStatic, Class<?> returnType, Class<?>... paramTypes) {
         if (isEmpty(methodName)) return null;
         try {
             Method m = targetClass.getDeclaredMethod(methodName, paramTypes);
-            if (Modifier.isStatic(m.getModifiers()) && m.getReturnType() == returnType) {
+            if (Modifier.isStatic(m.getModifiers()) == requireStatic && m.getReturnType() == returnType) {
                 return m;
             }
         } catch (Throwable ignored) {
@@ -284,6 +308,17 @@ public final class ObfuscatedClassResolver {
             String targetClassName,
             String stringNeedle,
             Set<String> candidateMethodNames
+    ) {
+        return extractMethodNameReferencingStringFromDex(
+                dexBytes, targetClassName, stringNeedle, candidateMethodNames, false);
+    }
+
+    static String extractMethodNameReferencingStringFromDex(
+            byte[] dexBytes,
+            String targetClassName,
+            String stringNeedle,
+            Set<String> candidateMethodNames,
+            boolean includeVirtualMethods
     ) {
         if (dexBytes == null || dexBytes.length < DEX_HEADER_MIN_LEN
                 || isEmpty(targetClassName) || isEmpty(stringNeedle)) {
@@ -343,8 +378,8 @@ public final class ObfuscatedClassResolver {
         int staticFieldsSize = readUleb128(dexBytes, cursor);
         int instanceFieldsSize = readUleb128(dexBytes, cursor);
         int directMethodsSize = readUleb128(dexBytes, cursor);
-        readUleb128(dexBytes, cursor); // virtualMethodsSize (unused)
-        if (staticFieldsSize < 0 || instanceFieldsSize < 0 || directMethodsSize < 0) {
+        int virtualMethodsSize = readUleb128(dexBytes, cursor);
+        if (staticFieldsSize < 0 || instanceFieldsSize < 0 || directMethodsSize < 0 || virtualMethodsSize < 0) {
             return null;
         }
 
@@ -356,8 +391,36 @@ public final class ObfuscatedClassResolver {
             }
         }
 
+        String directMatch = scanMethodListReferencingString(
+                dexBytes, cursor, directMethodsSize,
+                stringIdsSize, stringIdsOff, methodIdsSize, methodIdsOff,
+                matchedStringIds, candidateMethodNames);
+        if (directMatch != null) {
+            return directMatch;
+        }
+        if (includeVirtualMethods && virtualMethodsSize > 0) {
+            // DEX encoded_method.method_idx_diff resets to 0 for virtual_methods
+            return scanMethodListReferencingString(
+                    dexBytes, cursor, virtualMethodsSize,
+                    stringIdsSize, stringIdsOff, methodIdsSize, methodIdsOff,
+                    matchedStringIds, candidateMethodNames);
+        }
+        return null;
+    }
+
+    private static String scanMethodListReferencingString(
+            byte[] dexBytes,
+            int[] cursor,
+            int methodCount,
+            int stringIdsSize,
+            int stringIdsOff,
+            int methodIdsSize,
+            int methodIdsOff,
+            Set<Integer> matchedStringIds,
+            Set<String> candidateMethodNames
+    ) {
         int methodIdx = 0;
-        for (int m = 0; m < directMethodsSize; m++) {
+        for (int m = 0; m < methodCount; m++) {
             int diff = readUleb128(dexBytes, cursor);
             int accessFlags = readUleb128(dexBytes, cursor);
             int codeOff = readUleb128(dexBytes, cursor);

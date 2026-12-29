@@ -101,12 +101,18 @@ fun ModuleTab(
     val mirrorPcEnhancementEnabled = listOf(
         FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC,
         FeatureConfig.KEY_PC_LOCKSCREEN_SUBSCREEN,
-        FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT
+        FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT,
+        FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT,
+        FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING,
+        FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT,
+        FeatureConfig.KEY_PC_BYPASS_APPLOCK,
+        FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK
     ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
+    val noKillOnProjectionSwitchEnabled = featureStates[FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)
     val lowVersionMirrorFixEnabled = listOf(
         FeatureConfig.KEY_FIX_LOCK_PASSWORD,
         FeatureConfig.KEY_FIX_TRANSITION_READY,
-        FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT,
         FeatureConfig.KEY_FIX_FOREGROUND_COMPAT
     ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
     val systemServerFixEnabled = featureStates[FeatureConfig.KEY_FIX_SYSTEM_SERVER_TASK]
@@ -159,6 +165,9 @@ fun ModuleTab(
                 BridgeProtocol.MIRROR_PACKAGE !in grantedScopes
             ) {
                 add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
+            }
+            if (noKillOnProjectionSwitchEnabled && "android" !in grantedScopes) {
+                add("android" to "系统框架")
             }
         }
         val stalePackages = buildList {
@@ -272,6 +281,47 @@ fun ModuleTab(
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT, it) }
                 )
+                SwitchPreference(
+                    title = "解除副屏应用白名单限制",
+                    summary = "允许所有应用（含未列入白名单的三方应用）通过独立副屏窗口打开到电脑或平板（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
+                )
+                SwitchPreference(
+                    title = "禁止投屏自动开启平行视界/全屏嵌入",
+                    summary = "跳过跨屏协同连接时向系统上报 onProjectionConnected，避免强制启用投屏平行视界布局（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING, it) }
+                )
+                SwitchPreference(
+                    title = "切换投屏时不强杀应用（保留会话不重载）",
+                    summary = "阻止系统在小红书、微信、QQ 等嵌入规则应用切入投屏副屏时杀进程重载（需勾选系统框架 android 并重启手机生效）",
+                    checked = noKillOnProjectionSwitchEnabled,
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH, it) }
+                )
+                SwitchPreference(
+                    title = "解除并发副屏数量上限",
+                    summary = "将默认 2–3 个并发独立应用副屏限制放宽至 8 个（需勾选跨屏协同，重启跨屏协同后生效）",
+                    checked = featureStates[FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT, it) }
+                )
+                SwitchPreference(
+                    title = "绕过独立副屏应用锁检查",
+                    summary = "打开已加应用锁的应用到电脑独立窗口时不再触发手机端应用锁拦截（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_PC_BYPASS_APPLOCK]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_BYPASS_APPLOCK),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_BYPASS_APPLOCK, it) }
+                )
+                SwitchPreference(
+                    title = "解除隐私页拦截与黑屏提示",
+                    summary = "警告：将解除密码/隐私页面的键鼠输入拦截与投屏安全黑屏通知，仅在可信个人电脑环境按需开启（需勾选跨屏协同）",
+                    checked = featureStates[FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK),
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK, it) }
+                )
             }
         }
 
@@ -314,13 +364,6 @@ fun ModuleTab(
                         checked = featureStates[FeatureConfig.KEY_FIX_TRANSITION_READY]
                             ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_TRANSITION_READY),
                         onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_TRANSITION_READY, it) }
-                    )
-                    SwitchPreference(
-                        title = "解除小窗镜像应用限制",
-                        summary = "允许所有应用从小窗直接投屏到电脑或平板继续使用",
-                        checked = featureStates[FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT]
-                            ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT),
-                        onCheckedChange = { onToggleFeature(FeatureConfig.KEY_FIX_SUBSCREEN_SUPPORT, it) }
                     )
                     SwitchPreference(
                         title = "Android 13 前台窗口兼容",
@@ -426,10 +469,10 @@ fun ModuleTab(
                 if (androidMissing) {
                     ArrowPreference(
                         title = "android (系统框架 · 按需勾选)",
-                        summary = if (systemServerFixEnabled) {
-                            "未勾选 · 已开启系统窗口迁移修复，点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行（需重启设备生效）"
+                        summary = if (systemServerFixEnabled || noKillOnProjectionSwitchEnabled) {
+                            "未勾选 · 已开启系统框架相关功能，点击向 LSPosed 申请\n用于投屏切换不强杀应用及低版本跨屏窗口迁移（需重启设备生效）"
                         } else {
-                            "未勾选（仅低版本兼容用）· 点击向 LSPosed 申请\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                            "未勾选（仅低版本兼容或投屏不强杀应用用）· 点击向 LSPosed 申请\n用于投屏切换不强杀应用及低版本跨屏窗口迁移"
                         },
                         onClick = { onRequestScope(listOf("android")) }
                     )

@@ -21,6 +21,8 @@ public final class MirrorDeviceCompatHelper {
     public static final int CONNECT_MEDIUM_WIFI_P2P = 0x20;
     public static final int CONNECT_MEDIUM_WIFI_LAN = 0x80;
 
+    public static final int UNLIMITED_MAX_SCREEN_COUNT = 8;
+
     private static final ConcurrentHashMap<String, Object> sOnlineTrustedDevices = new ConcurrentHashMap<>();
 
     private MirrorDeviceCompatHelper() {
@@ -90,6 +92,20 @@ public final class MirrorDeviceCompatHelper {
             return VIRTUAL_DISPLAY_FLAG_UNLOCKED_GROUP;
         }
         return origFlags;
+    }
+
+    /**
+     * 解除副屏数量上限：开启时将最大并发副屏数至少提升至 {@link #UNLIMITED_MAX_SCREEN_COUNT}。
+     */
+    public static int computeMaxScreenCount(int originalMax, boolean unlimited) {
+        return unlimited ? Math.max(originalMax, UNLIMITED_MAX_SCREEN_COUNT) : originalMax;
+    }
+
+    /**
+     * 判断当前副屏数在解除上限模式下是否允许继续打开新副屏。
+     */
+    public static boolean shouldAllowSubscreenCount(int currentCount, boolean unlimited) {
+        return unlimited && currentCount < UNLIMITED_MAX_SCREEN_COUNT;
     }
 
     /**

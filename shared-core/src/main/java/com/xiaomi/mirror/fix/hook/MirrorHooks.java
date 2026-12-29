@@ -7,11 +7,13 @@ import android.content.DialogInterface;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.IBinder;
+import android.view.Display;
 
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.MirrorBridgeHandler;
 
+import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
@@ -56,6 +58,26 @@ public final class MirrorHooks {
                 "Mirror.pcMirrorWlanConnect",
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_MIRROR_WLAN_CONNECT),
                 () -> hookPcMirrorWlanConnect(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.disableProjectionEmbedding",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING),
+                () -> hookDisableProjectionEmbedding(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.unlimitScreenCount",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT),
+                () -> hookUnlimitScreenCount(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.bypassAppLock",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_APPLOCK),
+                () -> hookBypassAppLock(backend, cl)
+        );
+        backend.runOrObserve(
+                "Mirror.bypassPrivacyBlock",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK),
+                () -> hookBypassPrivacyBlock(backend, cl)
         );
         hookForegroundInfoCompat(backend, cl);
     }
@@ -1016,6 +1038,262 @@ public final class MirrorHooks {
             }
         }
         return hooked;
+    }
+
+    /**
+     * 8. 禁用投屏平行视界 / 嵌入连接上报（跳过 IMiuiEmbeddingWindow.onProjectionConnected）。
+     */
+    private static void hookDisableProjectionEmbedding(HookBackend backend, ClassLoader cl) {
+        Class<?> helperCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "embedding_projection_notifier",
+                new String[]{"s4.C0"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, void.class) != null
+                        && findStaticMethod(cls, void.class, boolean.class) != null
+                        && findStaticMethod(cls, int.class, int.class) != null
+        );
+        if (helperCls == null) {
+            backend.log("disableProjectionEmbedding: notifier class not resolved");
+            return;
+        }
+        Method notifyMethod = ObfuscatedClassResolver.resolveStaticMethodByString(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "embedding_on_projection_connected",
+                helperCls,
+                new String[]{"c"},
+                "onProjectionConnected",
+                void.class
+        );
+        if (notifyMethod == null) {
+            backend.log("disableProjectionEmbedding: method not found on " + helperCls.getName());
+            return;
+        }
+        backend.hookMethod(notifyMethod, MethodHookCallback.before(param -> {
+            if (FeatureConfig.isEnabled(FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING)) {
+                param.setResult(null);
+            }
+        }));
+        backend.log("Hooked embedding onProjectionConnected: "
+                + helperCls.getName() + "." + notifyMethod.getName());
+    }
+
+    /**
+     * 9. 解除并发副屏数量上限（将默认 2–3 路提升至 UNLIMITED_MAX_SCREEN_COUNT = 8）。
+     */
+    private static void hookUnlimitScreenCount(HookBackend backend, ClassLoader cl) {
+        int hooked = 0;
+
+        Class<?> dragDropCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "drag_drop_screen_limit",
+                new String[]{"s4.l"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, boolean.class, int.class, int.class) != null
+                        && findStaticMethod(cls, boolean.class) != null
+                        && countStaticMethods(cls, boolean.class, String.class) >= 2
+        );
+        if (dragDropCls != null) {
+            Method checkLimit = ObfuscatedClassResolver.resolveStaticMethodByString(
+                    cl,
+                    BridgeProtocol.MIRROR_PACKAGE,
+                    "drag_drop_screen_limit_method",
+                    dragDropCls,
+                    new String[]{"d"},
+                    "remoteProduceName ",
+                    boolean.class,
+                    int.class,
+                    int.class
+            );
+            if (checkLimit != null) {
+                backend.hookMethod(checkLimit, MethodHookCallback.before(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT)) {
+                        return;
+                    }
+                    int currentCount = param.getArg(0) instanceof Integer ? (Integer) param.getArg(0) : 0;
+                    if (MirrorDeviceCompatHelper.shouldAllowSubscreenCount(currentCount, true)) {
+                        param.setResult(true);
+                    }
+                }));
+                backend.log("Hooked subscreen limit check: "
+                        + dragDropCls.getName() + "." + checkLimit.getName());
+                hooked++;
+            }
+        }
+
+        Class<?> screenConfigCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "subscreen_max_count_config",
+                new String[]{"s4.k"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, int.class) != null
+                        && findStaticMethod(cls, String.class) != null
+                        && findStaticMethod(cls, boolean.class, String.class, int.class) != null
+                        && findStaticMethod(cls, boolean.class) != null
+        );
+        if (screenConfigCls != null) {
+            Method maxCountMethod = findStaticMethod(screenConfigCls, int.class);
+            if (maxCountMethod != null) {
+                backend.hookMethod(maxCountMethod, MethodHookCallback.after(param -> {
+                    if (!FeatureConfig.isEnabled(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT)) {
+                        return;
+                    }
+                    int orig = param.getResult() instanceof Integer ? (Integer) param.getResult() : 2;
+                    int updated = MirrorDeviceCompatHelper.computeMaxScreenCount(orig, true);
+                    if (updated != orig) {
+                        param.setResult(updated);
+                    }
+                }));
+                backend.log("Hooked subscreen max count: "
+                        + screenConfigCls.getName() + "." + maxCountMethod.getName());
+                hooked++;
+            }
+        }
+
+        Class<?> screenMgrCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "screen_manager_limits",
+                new String[]{"u3.X"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> {
+                    try {
+                        cls.getDeclaredConstructor(Context.class);
+                    } catch (Throwable ignored) {
+                        return false;
+                    }
+                    return hasInstanceMethod(cls, void.class, android.hardware.display.VirtualDisplay.class)
+                            && hasInstanceMethod(cls, void.class, int.class, android.hardware.display.VirtualDisplay.class);
+                }
+        );
+        if (screenMgrCls != null && FeatureConfig.isEnabled(FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT)) {
+            int targetMax = MirrorDeviceCompatHelper.UNLIMITED_MAX_SCREEN_COUNT;
+            int targetSoftMax = targetMax + 2;
+            for (String fieldName : new String[]{"M", "N"}) {
+                try {
+                    Field f = screenMgrCls.getDeclaredField(fieldName);
+                    if (Modifier.isStatic(f.getModifiers())
+                            && !Modifier.isFinal(f.getModifiers())
+                            && f.getType() == int.class) {
+                        f.setAccessible(true);
+                        int cur = f.getInt(null);
+                        int target = "M".equals(fieldName) ? targetMax : targetSoftMax;
+                        if (cur >= 2 && cur <= 5 && cur < target) {
+                            f.setInt(null, target);
+                            backend.log("Raised " + screenMgrCls.getName() + "." + fieldName
+                                    + " from " + cur + " to " + target);
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        if (hooked == 0) {
+            backend.log("unlimitScreenCount: no limit methods resolved");
+        }
+    }
+
+    /**
+     * 10. 绕过独立副屏打开应用时的应用锁检查（access_control_lock_enabled）。
+     */
+    private static void hookBypassAppLock(HookBackend backend, ClassLoader cl) {
+        Class<?> utilCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "applock_check_util",
+                new String[]{"s4.j"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> findStaticMethod(cls, boolean.class, String.class) != null
+                        && findStaticMethod(cls, int.class, Display.class) != null
+        );
+        if (utilCls == null) {
+            backend.log("bypassAppLock: util class not resolved");
+            return;
+        }
+        Method checkLockMethod = ObfuscatedClassResolver.resolveStaticMethodByString(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "applock_check_method",
+                utilCls,
+                new String[]{"H"},
+                "access_control_lock_enabled",
+                boolean.class,
+                String.class
+        );
+        if (checkLockMethod == null) {
+            backend.log("bypassAppLock: method not found on " + utilCls.getName());
+            return;
+        }
+        backend.hookMethod(checkLockMethod, MethodHookCallback.before(param -> {
+            if (FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_APPLOCK)) {
+                param.setResult(false);
+            }
+        }));
+        backend.log("Hooked app lock check: " + utilCls.getName() + "." + checkLockMethod.getName());
+    }
+
+    /**
+     * 11. 解除隐私页键鼠拦截与主屏安全黑屏通知（仅按需开启，注意隐私风险）。
+     */
+    private static void hookBypassPrivacyBlock(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> handlerCls = cl.loadClass("com.xiaomi.mirror.synergy.CommonMessageHandler");
+            Method ignoreMethod = handlerCls.getDeclaredMethod("isNeedIgnoreMsg", String.class);
+            backend.hookMethod(ignoreMethod, MethodHookCallback.before(param -> {
+                if (FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK)) {
+                    param.setResult(false);
+                }
+            }));
+            backend.log("Hooked CommonMessageHandler.isNeedIgnoreMsg");
+        } catch (Throwable t) {
+            backend.log("bypassPrivacyBlock: failed to hook isNeedIgnoreMsg: " + t.getMessage());
+        }
+
+        Class<?> statusMgrCls = ObfuscatedClassResolver.resolveClass(
+                cl,
+                BridgeProtocol.MIRROR_PACKAGE,
+                "device_status_security_mgr",
+                new String[]{"t3.q"},
+                ObfuscatedClassResolver::isShortObfuscatedClassName,
+                cls -> {
+                    try {
+                        cls.getDeclaredConstructor(Context.class);
+                    } catch (Throwable ignored) {
+                        return false;
+                    }
+                    return countStaticMethods(cls, void.class, Context.class, String.class, String.class) >= 2;
+                }
+        );
+        if (statusMgrCls != null) {
+            Method sendSecurityMethod = ObfuscatedClassResolver.resolveMethodByString(
+                    cl,
+                    BridgeProtocol.MIRROR_PACKAGE,
+                    "device_status_send_security_msg",
+                    statusMgrCls,
+                    new String[]{"E"},
+                    "checkSendMainSecurityMsg mVirtualMainScreenIsSecure:",
+                    false,
+                    void.class
+            );
+            if (sendSecurityMethod != null) {
+                backend.hookMethod(sendSecurityMethod, MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK)) {
+                        param.setResult(null);
+                    }
+                }));
+                backend.log("Hooked privacy security notify: "
+                        + statusMgrCls.getName() + "." + sendSecurityMethod.getName());
+            } else {
+                backend.log("bypassPrivacyBlock: security notify method not found on " + statusMgrCls.getName());
+            }
+        } else {
+            backend.log("bypassPrivacyBlock: DeviceStatusManager class not resolved");
+        }
     }
 
     private static boolean isRemoteDevicePcClass(

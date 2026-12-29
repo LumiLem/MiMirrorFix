@@ -113,4 +113,35 @@ public class MirrorDeviceCompatHelperTest {
         assertFalse(MirrorDeviceCompatHelper.applyPcWlanMediumOverride(bleOpts));
         assertEquals(0x02, bleOpts.getConnectMediumType());
     }
+
+    @Test
+    public void projectionControlSwitchesAndScreenCountHelpers() {
+        String[] mirrorKeys = new String[]{
+                FeatureConfig.KEY_PC_DISABLE_PROJECTION_EMBEDDING,
+                FeatureConfig.KEY_PC_UNLIMIT_SCREEN_COUNT,
+                FeatureConfig.KEY_PC_BYPASS_APPLOCK,
+                FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK
+        };
+        for (String key : mirrorKeys) {
+            assertTrue("missing key " + key, Arrays.asList(FeatureConfig.ALL_KEYS).contains(key));
+            assertFalse("default must be false for " + key, FeatureConfig.getDefaultValue(key));
+            assertEquals(BridgeProtocol.MIRROR_PACKAGE, FeatureConfig.getRequiredScopeForFeature(key));
+        }
+
+        assertTrue(Arrays.asList(FeatureConfig.ALL_KEYS)
+                .contains(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH));
+        assertFalse(FeatureConfig.getDefaultValue(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH));
+        assertEquals("android",
+                FeatureConfig.getRequiredScopeForFeature(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH));
+
+        assertEquals(3, MirrorDeviceCompatHelper.computeMaxScreenCount(3, false));
+        assertEquals(8, MirrorDeviceCompatHelper.computeMaxScreenCount(2, true));
+        assertEquals(8, MirrorDeviceCompatHelper.computeMaxScreenCount(3, true));
+        assertEquals(12, MirrorDeviceCompatHelper.computeMaxScreenCount(12, true));
+
+        assertFalse(MirrorDeviceCompatHelper.shouldAllowSubscreenCount(0, false));
+        assertTrue(MirrorDeviceCompatHelper.shouldAllowSubscreenCount(2, true));
+        assertTrue(MirrorDeviceCompatHelper.shouldAllowSubscreenCount(7, true));
+        assertFalse(MirrorDeviceCompatHelper.shouldAllowSubscreenCount(8, true));
+    }
 }

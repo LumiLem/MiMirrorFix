@@ -28,6 +28,11 @@ public final class FeatureConfig {
     public static final String KEY_FUSION_CENTER_MAC_COMMON_PC = "fusion_center_mac_common_pc";
     public static final String KEY_PC_LOCKSCREEN_SUBSCREEN = "pc_lockscreen_subscreen";
     public static final String KEY_PC_MIRROR_WLAN_CONNECT = "pc_mirror_wlan_connect";
+    public static final String KEY_PC_DISABLE_PROJECTION_EMBEDDING = "pc_disable_projection_embedding";
+    public static final String KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH = "system_no_kill_on_projection_switch";
+    public static final String KEY_PC_UNLIMIT_SCREEN_COUNT = "pc_unlimit_screen_count";
+    public static final String KEY_PC_BYPASS_APPLOCK = "pc_bypass_applock";
+    public static final String KEY_PC_BYPASS_PRIVACY_BLOCK = "pc_bypass_privacy_block";
 
     // 设备互联 (com.milink.service)
     public static final String KEY_FIX_MILINK_DELETE_DEVICE = "fix_milink_delete_device";
@@ -59,6 +64,11 @@ public final class FeatureConfig {
             KEY_FUSION_CENTER_MAC_COMMON_PC,
             KEY_PC_LOCKSCREEN_SUBSCREEN,
             KEY_PC_MIRROR_WLAN_CONNECT,
+            KEY_PC_DISABLE_PROJECTION_EMBEDDING,
+            KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH,
+            KEY_PC_UNLIMIT_SCREEN_COUNT,
+            KEY_PC_BYPASS_APPLOCK,
+            KEY_PC_BYPASS_PRIVACY_BLOCK,
             KEY_FIX_MILINK_DELETE_DEVICE,
             KEY_INJECT_MILINK_SETTINGS,
             KEY_UNLOCK_PAD_NATIVE_NOTIFY,
@@ -214,8 +224,13 @@ public final class FeatureConfig {
             case KEY_FUSION_CENTER_MAC_COMMON_PC:
             case KEY_PC_LOCKSCREEN_SUBSCREEN:
             case KEY_PC_MIRROR_WLAN_CONNECT:
+            case KEY_PC_DISABLE_PROJECTION_EMBEDDING:
+            case KEY_PC_UNLIMIT_SCREEN_COUNT:
+            case KEY_PC_BYPASS_APPLOCK:
+            case KEY_PC_BYPASS_PRIVACY_BLOCK:
                 return BridgeProtocol.MIRROR_PACKAGE;
             case KEY_FIX_SYSTEM_SERVER_TASK:
+            case KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH:
                 return "android";
             case KEY_FIX_MILINK_DELETE_DEVICE:
             case KEY_INJECT_MILINK_SETTINGS:
