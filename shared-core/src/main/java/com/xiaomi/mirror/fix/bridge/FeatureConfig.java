@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Set;
@@ -50,6 +51,9 @@ public final class FeatureConfig {
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
     public static final String KEY_FOCUS_SYSTEMUI_ENHANCED = "focus_systemui_enhanced";
 
+    // 跨设备超级剪贴板增强 (android / com.milink.service / com.miui.phrase)
+    public static final String KEY_UNLOCK_SUPER_CLIPBOARD = "unlock_super_clipboard";
+
     // 跨设备通知方案状态 (UI 同步给宿主用于动态适配设备互联入口)
     public static final String KEY_SOLUTION_VOICEASSIST_ENABLED = "solution_voiceassist_enabled";
     public static final String KEY_SOLUTION_NATIVE_ENABLED = "solution_native_enabled";
@@ -79,6 +83,7 @@ public final class FeatureConfig {
             KEY_BYPASS_VA_LOCKSCREEN_FOCUS,
             KEY_FORWARD_FOCUS_ISLAND,
             KEY_FOCUS_SYSTEMUI_ENHANCED,
+            KEY_UNLOCK_SUPER_CLIPBOARD,
             KEY_SOLUTION_VOICEASSIST_ENABLED,
             KEY_SOLUTION_NATIVE_ENABLED,
             KEY_THROTTLE_BURST_PROGRESS
@@ -245,9 +250,26 @@ public final class FeatureConfig {
                 return BridgeProtocol.VOICEASSIST_PACKAGE;
             case KEY_FOCUS_SYSTEMUI_ENHANCED:
                 return BridgeProtocol.SYSTEMUI_PACKAGE;
+            case KEY_UNLOCK_SUPER_CLIPBOARD:
+                return BridgeProtocol.PHRASE_PACKAGE;
             default:
                 return null;
         }
+    }
+
+    public static List<String> getRequiredScopesForFeature(String key) {
+        if (KEY_UNLOCK_SUPER_CLIPBOARD.equals(key)) {
+            return Collections.unmodifiableList(Arrays.asList(
+                    "android",
+                    BridgeProtocol.MILINK_PACKAGE,
+                    BridgeProtocol.PHRASE_PACKAGE
+            ));
+        }
+        String single = getRequiredScopeForFeature(key);
+        if (single != null) {
+            return Collections.singletonList(single);
+        }
+        return Collections.emptyList();
     }
 
     public static boolean uiGetBoolean(Context context, String key, boolean defaultValue) {

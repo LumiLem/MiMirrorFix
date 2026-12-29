@@ -6,6 +6,7 @@ import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.hook.HookBackend;
 import com.xiaomi.mirror.fix.hook.MilinkHooks;
 import com.xiaomi.mirror.fix.hook.MirrorHooks;
+import com.xiaomi.mirror.fix.hook.PhraseHooks;
 import com.xiaomi.mirror.fix.hook.SystemServerHooks;
 import com.xiaomi.mirror.fix.hook.SystemUIHooks;
 import com.xiaomi.mirror.fix.hook.VoiceAssistHooks;
@@ -66,6 +67,9 @@ public class MainHook implements IXposedHookLoadPackage {
         } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(lpparam.packageName)) {
             XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
             SystemUIHooks.hook(sBackend, lpparam.classLoader);
+        } else if (BridgeProtocol.PHRASE_PACKAGE.equals(lpparam.packageName)) {
+            XposedBridge.log(TAG + "Target loaded: " + lpparam.packageName);
+            PhraseHooks.hook(sBackend, lpparam.classLoader);
         }
     }
 }

@@ -59,6 +59,7 @@ fun ModuleTab(
     vaInstalled: Boolean,
     milinkInstalled: Boolean,
     mirrorInstalled: Boolean,
+    phraseInstalled: Boolean,
     launcherVisible: Boolean,
     featureStates: Map<String, Boolean>,
     isInitializing: Boolean,
@@ -110,6 +111,8 @@ fun ModuleTab(
     ).any { featureStates[it] ?: FeatureConfig.getDefaultValue(it) }
     val noKillOnProjectionSwitchEnabled = featureStates[FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH]
         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH)
+    val unlockSuperClipboardEnabled = featureStates[FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD]
+        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)
     val lowVersionMirrorFixEnabled = listOf(
         FeatureConfig.KEY_FIX_LOCK_PASSWORD,
         FeatureConfig.KEY_FIX_TRANSITION_READY,
@@ -166,7 +169,17 @@ fun ModuleTab(
             ) {
                 add(BridgeProtocol.MIRROR_PACKAGE to "跨屏协同")
             }
-            if (noKillOnProjectionSwitchEnabled && "android" !in grantedScopes) {
+            if (unlockSuperClipboardEnabled && milinkInstalled &&
+                BridgeProtocol.MILINK_PACKAGE !in grantedScopes
+            ) {
+                add(BridgeProtocol.MILINK_PACKAGE to "设备互联")
+            }
+            if (unlockSuperClipboardEnabled && phraseInstalled &&
+                BridgeProtocol.PHRASE_PACKAGE !in grantedScopes
+            ) {
+                add(BridgeProtocol.PHRASE_PACKAGE to "常用语/剪贴板")
+            }
+            if ((noKillOnProjectionSwitchEnabled || unlockSuperClipboardEnabled) && "android" !in grantedScopes) {
                 add("android" to "系统框架")
             }
         }
@@ -322,6 +335,12 @@ fun ModuleTab(
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK),
                     onCheckedChange = { onToggleFeature(FeatureConfig.KEY_PC_BYPASS_PRIVACY_BLOCK, it) }
                 )
+                SwitchPreference(
+                    title = "第三方输入法与全应用跨设备超级剪贴板",
+                    summary = "允许第三方输入法（如微信输入法、Gboard 等）显示、保留并粘贴跨设备图片/文件，同时解除设备互联仅放行微信/QQ/邮箱的剪贴板文件白名单（需勾选系统框架、设备互联、常用语/剪贴板）",
+                    checked = unlockSuperClipboardEnabled,
+                    onCheckedChange = { onToggleFeature(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD, it) }
+                )
             }
         }
 
@@ -469,10 +488,10 @@ fun ModuleTab(
                 if (androidMissing) {
                     ArrowPreference(
                         title = "android (系统框架 · 按需勾选)",
-                        summary = if (systemServerFixEnabled || noKillOnProjectionSwitchEnabled) {
-                            "未勾选 · 已开启系统框架相关功能，点击向 LSPosed 申请\n用于投屏切换不强杀应用及低版本跨屏窗口迁移（需重启设备生效）"
+                        summary = if (systemServerFixEnabled || noKillOnProjectionSwitchEnabled || unlockSuperClipboardEnabled) {
+                            "未勾选 · 已开启系统框架相关功能，点击向 LSPosed 申请\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移（需重启设备生效）"
                         } else {
-                            "未勾选（仅低版本兼容或投屏不强杀应用用）· 点击向 LSPosed 申请\n用于投屏切换不强杀应用及低版本跨屏窗口迁移"
+                            "未勾选（仅低版本兼容、投屏不强杀应用或第三方输入法超级剪贴板用）· 点击向 LSPosed 申请\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移"
                         },
                         onClick = { onRequestScope(listOf("android")) }
                     )
@@ -480,12 +499,38 @@ fun ModuleTab(
                     BasicComponent(
                         title = "android (系统框架 · 按需勾选)",
                         summary = if (androidGranted) {
-                            "已勾选 · 修改跨屏迁移开关后建议重启系统生效\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                            "已勾选 · 修改开关后建议重启系统生效\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移"
                         } else {
-                            "非必选（仅低版本兼容用）\n低版本 HyperOS 装新版互联后用于跨屏窗口迁移与权限放行"
+                            "非必选（按需勾选）\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移"
                         }
                     )
                 }
+
+                val phraseGranted = scopeManagementSupported && BridgeProtocol.PHRASE_PACKAGE in grantedScopes
+                val phraseMissing = scopeManagementSupported && phraseInstalled && !phraseGranted
+                ArrowPreference(
+                    title = "${BridgeProtocol.PHRASE_PACKAGE} (常用语/剪贴板 · 按需勾选)",
+                    summary = when {
+                        !phraseInstalled -> "未安装（按需）"
+                        phraseMissing && unlockSuperClipboardEnabled ->
+                            "未勾选作用域 · 已开启超级剪贴板增强，点击向 LSPosed 申请"
+                        phraseMissing ->
+                            "未勾选（按需）· 仅开启「第三方输入法超级剪贴板」时需要"
+                        phraseGranted && unlockSuperClipboardEnabled ->
+                            "已勾选 · 已开启超级剪贴板增强 · 点击打开应用详情"
+                        phraseGranted ->
+                            "已勾选 · 超级剪贴板增强未开启 · 点击打开应用详情"
+                        else ->
+                            "默认无需勾选 · 仅开启「第三方输入法超级剪贴板」时需要"
+                    },
+                    onClick = {
+                        if (phraseMissing) {
+                            onRequestScope(listOf(BridgeProtocol.PHRASE_PACKAGE))
+                        } else {
+                            onOpenAppDetails(BridgeProtocol.PHRASE_PACKAGE)
+                        }
+                    }
+                )
 
                 val systemUiGranted = scopeManagementSupported && BridgeProtocol.SYSTEMUI_PACKAGE in grantedScopes
                 val systemUiMissing = scopeManagementSupported && !systemUiGranted

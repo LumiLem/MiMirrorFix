@@ -70,6 +70,7 @@ class ControlCenterViewModel(
     val vaInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.VOICEASSIST_PACKAGE)
     val milinkInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.MILINK_PACKAGE)
     val mirrorInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.MIRROR_PACKAGE)
+    val phraseInstalled: Boolean = client.isPackageInstalled(BridgeProtocol.PHRASE_PACKAGE)
 
     var appearance by mutableStateOf(loadInitialAppearance())
         private set
@@ -355,6 +356,7 @@ class ControlCenterViewModel(
         BridgeProtocol.VOICEASSIST_PACKAGE -> "超级小爱"
         BridgeProtocol.MIRROR_PACKAGE -> "跨屏协同"
         BridgeProtocol.SYSTEMUI_PACKAGE -> "系统界面"
+        BridgeProtocol.PHRASE_PACKAGE -> "常用语/剪贴板"
         "android" -> "系统框架"
         else -> pkg
     }
@@ -397,26 +399,49 @@ class ControlCenterViewModel(
     }
 
     fun toggleFeature(key: String, enabled: Boolean, onApplied: () -> Unit = {}) {
-        val requiredPkg = if (enabled) FeatureConfig.getRequiredScopeForFeature(key) else null
-        if (requiredPkg != null && scopeManagementSupported && requiredPkg !in grantedScopes) {
-            requestScopes(listOf(requiredPkg)) {
-                FeatureConfig.uiPutBoolean(appContext, key, true)
-                featureStates = featureStates + (key to true)
-                onApplied()
+        val requiredPkgs = if (enabled) {
+            FeatureConfig.getRequiredScopesForFeature(key).filter { pkg ->
+                when (pkg) {
+                    BridgeProtocol.MILINK_PACKAGE -> milinkInstalled
+                    BridgeProtocol.PHRASE_PACKAGE -> phraseInstalled
+                    BridgeProtocol.MIRROR_PACKAGE -> mirrorInstalled
+                    BridgeProtocol.VOICEASSIST_PACKAGE -> vaInstalled
+                    else -> true
+                }
             }
-            return
+        } else {
+            emptyList()
+        }
+        if (requiredPkgs.isNotEmpty() && scopeManagementSupported) {
+            val missing = requiredPkgs.filter { it !in grantedScopes }
+            if (missing.isNotEmpty()) {
+                requestScopes(missing) {
+                    FeatureConfig.uiPutBoolean(appContext, key, true)
+                    featureStates = featureStates + (key to true)
+                    onApplied()
+                }
+                return
+            }
         }
         FeatureConfig.uiPutBoolean(appContext, key, enabled)
         featureStates = featureStates + (key to enabled)
-        if (enabled && requiredPkg != null && !scopeManagementSupported) {
-            val runtimeOffline = when (requiredPkg) {
-                BridgeProtocol.MILINK_PACKAGE -> !milinkStatus.alive
-                BridgeProtocol.VOICEASSIST_PACKAGE -> !vaStatus.alive
-                BridgeProtocol.MIRROR_PACKAGE -> !mirrorStatus.alive
-                else -> false
-            }
-            if (runtimeOffline) {
-                showStatus("已保存开关；请确认已在 LSPosed 勾选「${scopeDisplayName(requiredPkg)}」并重启生效", longDuration = true)
+        if (enabled && requiredPkgs.isNotEmpty() && !scopeManagementSupported) {
+            if (key == FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD) {
+                showStatus(
+                    "已保存开关；请确认已在 LSPosed 勾选「系统框架、设备互联、常用语/剪贴板」并重启生效",
+                    longDuration = true
+                )
+            } else {
+                val requiredPkg = requiredPkgs.first()
+                val runtimeOffline = when (requiredPkg) {
+                    BridgeProtocol.MILINK_PACKAGE -> !milinkStatus.alive
+                    BridgeProtocol.VOICEASSIST_PACKAGE -> !vaStatus.alive
+                    BridgeProtocol.MIRROR_PACKAGE -> !mirrorStatus.alive
+                    else -> false
+                }
+                if (runtimeOffline) {
+                    showStatus("已保存开关；请确认已在 LSPosed 勾选「${scopeDisplayName(requiredPkg)}」并重启生效", longDuration = true)
+                }
             }
         }
         onApplied()

@@ -1,11 +1,15 @@
 package com.xiaomi.mirror.fix.hook;
 
+import android.content.pm.ApplicationInfo;
+import android.content.pm.PackageManager;
 import android.os.Binder;
+import android.os.Bundle;
 
 import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.List;
 
 /**
  * 系统框架 (android / system_server) 统一 Hook 安装器。
@@ -30,6 +34,11 @@ public final class SystemServerHooks {
                 "SystemServer.noKillOnProjectionSwitch",
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_SYSTEM_NO_KILL_ON_PROJECTION_SWITCH),
                 () -> hookNoKillOnProjectionSwitch(backend, cl)
+        );
+        backend.runOrObserve(
+                "SystemServer.unlockSuperClipboard",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD),
+                () -> hookUnlockSuperClipboardMetaData(backend, cl)
         );
     }
 
@@ -154,5 +163,120 @@ public final class SystemServerHooks {
         } catch (Throwable t) {
             backend.log("Failed to hook handleDisplaySwitchIfNeeded: " + t.getMessage());
         }
+    }
+
+    /**
+     * 5. 为所有输入法包在 GET_META_DATA 查询时注入 is_support_miui_super_clipboard = true
+     * 仅使用 ComputerEngine 当前快照的 getPackage() 无锁内存读取，不持有 ImfLock、不触发 IPC，并始终克隆返回对象。
+     */
+    private static void hookUnlockSuperClipboardMetaData(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> computerEngineCls = cl.loadClass("com.android.server.pm.ComputerEngine");
+            Method targetMethod;
+            try {
+                targetMethod = computerEngineCls.getDeclaredMethod(
+                        "getApplicationInfoInternal",
+                        String.class, long.class, int.class, int.class
+                );
+            } catch (NoSuchMethodException ignored) {
+                targetMethod = computerEngineCls.getDeclaredMethod(
+                        "getApplicationInfo",
+                        String.class, long.class, int.class
+                );
+            }
+            Method getPackageMethod = computerEngineCls.getDeclaredMethod("getPackage", String.class);
+            getPackageMethod.setAccessible(true);
+
+            Method cachedGetServices = resolveMethodOrNull(
+                    cl, "com.android.server.pm.parsing.pkg.AndroidPackage", "getServices");
+            Method cachedGetPermission = resolveMethodOrNull(
+                    cl, "com.android.server.pm.pkg.component.ParsedService", "getPermission");
+
+            final Method[] dynamicGetServices = new Method[]{cachedGetServices};
+            final Method[] dynamicGetPermission = new Method[]{cachedGetPermission};
+
+            backend.hookMethod(targetMethod, MethodHookCallback.after(param -> {
+                if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)) {
+                    return;
+                }
+                Object flagsObj = param.getArg(1);
+                if (!(flagsObj instanceof Number)) {
+                    return;
+                }
+                long flags = ((Number) flagsObj).longValue();
+                if ((flags & PackageManager.GET_META_DATA) == 0L) {
+                    return;
+                }
+                Object res = param.getResult();
+                if (!(res instanceof ApplicationInfo)) {
+                    return;
+                }
+                ApplicationInfo orig = (ApplicationInfo) res;
+                if (orig.metaData != null && orig.metaData.getBoolean("is_support_miui_super_clipboard", false)) {
+                    return;
+                }
+                Object pkgObjArg = param.getArg(0);
+                if (!(pkgObjArg instanceof String)) {
+                    return;
+                }
+                String pkgName = (String) pkgObjArg;
+                if (pkgName.isEmpty()) {
+                    return;
+                }
+                try {
+                    Object androidPkg = getPackageMethod.invoke(param.getThisObject(), pkgName);
+                    if (androidPkg == null) {
+                        return;
+                    }
+                    Method getServices = dynamicGetServices[0];
+                    if (getServices == null) {
+                        getServices = androidPkg.getClass().getMethod("getServices");
+                        getServices.setAccessible(true);
+                        dynamicGetServices[0] = getServices;
+                    }
+                    Object servicesObj = getServices.invoke(androidPkg);
+                    if (!(servicesObj instanceof List<?>)) {
+                        return;
+                    }
+                    for (Object svc : (List<?>) servicesObj) {
+                        if (svc == null) continue;
+                        Method getPerm = dynamicGetPermission[0];
+                        if (getPerm == null) {
+                            getPerm = svc.getClass().getMethod("getPermission");
+                            getPerm.setAccessible(true);
+                            dynamicGetPermission[0] = getPerm;
+                        }
+                        Object perm = getPerm.invoke(svc);
+                        if ("android.permission.BIND_INPUT_METHOD".equals(perm)) {
+                            param.setResult(cloneWithSuperClipboardMetaData(orig));
+                            return;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }));
+            backend.log("Hooked ComputerEngine." + targetMethod.getName() + " (unlock super clipboard metadata)");
+        } catch (Throwable t) {
+            backend.log("Failed to hook ComputerEngine for super clipboard metadata: " + t.getMessage());
+        }
+    }
+
+    private static Method resolveMethodOrNull(ClassLoader cl, String className, String methodName) {
+        try {
+            Class<?> cls = cl.loadClass(className);
+            Method m = cls.getMethod(methodName);
+            m.setAccessible(true);
+            return m;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    static ApplicationInfo cloneWithSuperClipboardMetaData(ApplicationInfo orig) {
+        ApplicationInfo copy = new ApplicationInfo(orig);
+        Bundle meta = orig.metaData != null ? new Bundle(orig.metaData) : new Bundle();
+        meta.putBoolean("is_support_miui_super_clipboard", true);
+        copy.metaData = meta;
+        return copy;
     }
 }

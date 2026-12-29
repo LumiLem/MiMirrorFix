@@ -6,5 +6,6 @@
         <item>com.milink.service</item>
         <item>com.miui.voiceassist</item>
         <item>com.android.systemui</item>
+        <item>com.miui.phrase</item>
     </string-array>
 </resources>

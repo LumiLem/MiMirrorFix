@@ -609,6 +609,7 @@ private fun ControlCenterApp(
                     vaInstalled = viewModel.vaInstalled,
                     milinkInstalled = viewModel.milinkInstalled,
                     mirrorInstalled = viewModel.mirrorInstalled,
+                    phraseInstalled = viewModel.phraseInstalled,
                     launcherVisible = viewModel.launcherVisible,
                     featureStates = featureStates,
                     isInitializing = viewModel.serviceBindingPending || !viewModel.initialProbeDone,

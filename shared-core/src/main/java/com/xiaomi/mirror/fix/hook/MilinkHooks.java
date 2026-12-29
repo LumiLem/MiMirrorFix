@@ -61,7 +61,33 @@ public final class MilinkHooks {
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_FUSION_CENTER_MAC_COMMON_PC),
                 () -> hookFusionCenterMacValid(backend, cl)
         );
+        backend.runOrObserve(
+                "Milink.unlockSuperClipboard",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD),
+                () -> hookUniversalClipboardUnlock(backend, cl)
+        );
         hookNativeNotifications(backend, cl);
+    }
+
+    private static void hookUniversalClipboardUnlock(HookBackend backend, ClassLoader cl) {
+        try {
+            Class<?> helperCls = cl.loadClass(
+                    "com.xiaomi.dist.universalclipboardservice.identity.AppHelper");
+            Method isAvailable = helperCls.getDeclaredMethod(
+                    "isAvailableApplication", Context.class, String.class);
+            backend.hookMethod(isAvailable, MethodHookCallback.before(param -> {
+                if (!FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)) {
+                    return;
+                }
+                Object arg1 = param.getArg(1);
+                if (arg1 instanceof String && !((String) arg1).isEmpty()) {
+                    param.setResult(true);
+                }
+            }));
+            backend.log("Hooked AppHelper.isAvailableApplication (unlock super clipboard)");
+        } catch (Throwable t) {
+            backend.log("Failed to hook AppHelper.isAvailableApplication: " + t.getMessage());
+        }
     }
 
     private static void hookNativeNotifications(HookBackend backend, ClassLoader cl) {

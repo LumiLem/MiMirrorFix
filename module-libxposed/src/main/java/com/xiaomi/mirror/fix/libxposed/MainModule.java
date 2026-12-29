@@ -9,6 +9,7 @@ import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.hook.HookBackend;
 import com.xiaomi.mirror.fix.hook.MilinkHooks;
 import com.xiaomi.mirror.fix.hook.MirrorHooks;
+import com.xiaomi.mirror.fix.hook.PhraseHooks;
 import com.xiaomi.mirror.fix.hook.SystemServerHooks;
 import com.xiaomi.mirror.fix.hook.SystemUIHooks;
 import com.xiaomi.mirror.fix.hook.VoiceAssistHooks;
@@ -129,6 +130,9 @@ public class MainModule extends XposedModule {
         } else if (BridgeProtocol.SYSTEMUI_PACKAGE.equals(packageName)) {
             log("Target loaded: " + packageName);
             SystemUIHooks.hook(backend, classLoader);
+        } else if (BridgeProtocol.PHRASE_PACKAGE.equals(packageName)) {
+            log("Target loaded: " + packageName);
+            PhraseHooks.hook(backend, classLoader);
         }
     }
 
