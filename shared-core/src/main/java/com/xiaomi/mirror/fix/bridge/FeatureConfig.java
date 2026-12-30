@@ -4,8 +4,10 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.Build;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArraySet;
@@ -19,6 +21,9 @@ import java.util.concurrent.CopyOnWriteArraySet;
 public final class FeatureConfig {
 
     public static final String PREFS_NAME = "mimirror_config";
+
+    public static final String SCOPE_SYSTEM_TRADITIONAL = "android";
+    public static final String SCOPE_SYSTEM_LIBXPOSED = "system";
 
     // 跨屏协同服务 / 系统框架 (com.xiaomi.mirror & android)
     public static final String KEY_FIX_LOCK_PASSWORD = "fix_lock_password";
@@ -219,6 +224,75 @@ public final class FeatureConfig {
             } catch (Throwable ignored) {
             }
         }
+    }
+
+    public static Set<String> normalizeLibXposedGrantedScopes(List<String> rawScopes) {
+        if (rawScopes == null || rawScopes.isEmpty()) {
+            return Collections.emptySet();
+        }
+        Set<String> normalized = new LinkedHashSet<>();
+        boolean hasSystemScope = false;
+        for (String raw : rawScopes) {
+            if (raw == null) continue;
+            String pkg = raw.trim();
+            if (pkg.isEmpty()) continue;
+            if (SCOPE_SYSTEM_LIBXPOSED.equals(pkg)) {
+                hasSystemScope = true;
+            } else if (SCOPE_SYSTEM_TRADITIONAL.equals(pkg)) {
+                // LibXposed API 102 中旧版 "android" 条目不会注入 system_server，
+                // 跳过它以防遮蔽缺失的 "system" 作用域
+                continue;
+            } else {
+                normalized.add(pkg);
+            }
+        }
+        if (hasSystemScope) {
+            normalized.add(SCOPE_SYSTEM_TRADITIONAL);
+        }
+        return normalized.isEmpty() ? Collections.emptySet() : Collections.unmodifiableSet(normalized);
+    }
+
+    public static List<String> translateLibXposedRequestedScopes(
+            List<String> logicalPackages,
+            Set<String> grantedLogicalScopes
+    ) {
+        if (logicalPackages == null || logicalPackages.isEmpty()) {
+            return Collections.emptyList();
+        }
+        Set<String> granted = grantedLogicalScopes != null ? grantedLogicalScopes : Collections.emptySet();
+        List<String> result = new ArrayList<>();
+        for (String raw : logicalPackages) {
+            if (raw == null) continue;
+            String pkg = raw.trim();
+            if (pkg.isEmpty()) continue;
+            boolean isSystem = SCOPE_SYSTEM_TRADITIONAL.equals(pkg) || SCOPE_SYSTEM_LIBXPOSED.equals(pkg);
+            if (isSystem) {
+                if (!granted.contains(SCOPE_SYSTEM_TRADITIONAL)
+                        && !result.contains(SCOPE_SYSTEM_LIBXPOSED)) {
+                    result.add(SCOPE_SYSTEM_LIBXPOSED);
+                }
+            } else if (!granted.contains(pkg) && !result.contains(pkg)) {
+                result.add(pkg);
+            }
+        }
+        return result;
+    }
+
+    public static List<String> normalizeLibXposedApprovedScopes(List<String> approved) {
+        if (approved == null || approved.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<String> result = new ArrayList<>();
+        for (String raw : approved) {
+            if (raw == null) continue;
+            String pkg = raw.trim();
+            if (pkg.isEmpty()) continue;
+            String mapped = SCOPE_SYSTEM_LIBXPOSED.equals(pkg) ? SCOPE_SYSTEM_TRADITIONAL : pkg;
+            if (!result.contains(mapped)) {
+                result.add(mapped);
+            }
+        }
+        return result;
     }
 
     public static String getRequiredScopeForFeature(String key) {

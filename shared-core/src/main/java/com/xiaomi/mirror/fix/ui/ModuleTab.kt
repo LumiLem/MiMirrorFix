@@ -503,7 +503,7 @@ fun ModuleTab(
                 val androidMissing = scopeManagementSupported && !androidGranted
                 if (androidMissing) {
                     ArrowPreference(
-                        title = "android (系统框架 · 按需勾选)",
+                        title = "系统框架 (system / android · 按需勾选)",
                         summary = if (systemServerFixEnabled || noKillOnProjectionSwitchEnabled || unlockSuperClipboardEnabled) {
                             "未勾选 · 已开启系统框架相关功能，点击向 LSPosed 申请\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移（需重启设备生效）"
                         } else {
@@ -513,7 +513,7 @@ fun ModuleTab(
                     )
                 } else {
                     BasicComponent(
-                        title = "android (系统框架 · 按需勾选)",
+                        title = "系统框架 (system / android · 按需勾选)",
                         summary = if (androidGranted) {
                             "已勾选 · 修改开关后建议重启系统生效\n用于第三方输入法超级剪贴板、投屏切换不强杀应用及低版本跨屏窗口迁移"
                         } else {

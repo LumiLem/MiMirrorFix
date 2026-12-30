@@ -118,9 +118,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
     private Set<String> readScopes(XposedService svc) {
         if (svc == null) return Collections.emptySet();
         try {
-            List<String> scope = svc.getScope();
-            if (scope == null || scope.isEmpty()) return Collections.emptySet();
-            return Collections.unmodifiableSet(new LinkedHashSet<>(scope));
+            return FeatureConfig.normalizeLibXposedGrantedScopes(svc.getScope());
         } catch (Throwable t) {
             Log.w(TAG, "getScope failed: " + t.getMessage());
             return Collections.emptySet();
@@ -134,16 +132,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
             return;
         }
         Set<String> granted = readScopes(svc);
-        List<String> missing = new ArrayList<>();
-        if (packages != null) {
-            for (String raw : packages) {
-                if (raw == null) continue;
-                String pkg = raw.trim();
-                if (!pkg.isEmpty() && !granted.contains(pkg) && !missing.contains(pkg)) {
-                    missing.add(pkg);
-                }
-            }
-        }
+        List<String> missing = FeatureConfig.translateLibXposedRequestedScopes(packages, granted);
         if (missing.isEmpty()) {
             postScopeResult(callback, true, new ArrayList<>(granted), null);
             return;
@@ -152,14 +141,7 @@ public class LibXposedConfigApp extends Application implements XposedServiceHelp
             svc.requestScope(missing, new XposedService.OnScopeEventListener() {
                 @Override
                 public void onScopeRequestApproved(List<String> approved) {
-                    List<String> list = new ArrayList<>();
-                    if (approved != null) {
-                        for (String item : approved) {
-                            if (item != null && !item.trim().isEmpty()) {
-                                list.add(item);
-                            }
-                        }
-                    }
+                    List<String> list = FeatureConfig.normalizeLibXposedApprovedScopes(approved);
                     syncAllToRemote(svc);
                     mainHandler.post(FeatureConfig::notifyUiStateChanged);
                     postScopeResult(callback, true, list, null);

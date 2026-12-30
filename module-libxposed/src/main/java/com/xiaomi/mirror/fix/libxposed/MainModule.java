@@ -101,8 +101,8 @@ public class MainModule extends XposedModule {
     public void onSystemServerStarting(SystemServerStartingParam param) {
         super.onSystemServerStarting(param);
         initConfigReader();
-        if (sHookedTargets.add("android")) {
-            log("SystemServer starting: android (system_server)");
+        if (sHookedTargets.add("system")) {
+            log("SystemServer starting: system (system_server)");
             SystemServerHooks.hook(new LibXposedHookBackend(this), param.getClassLoader());
         }
     }
@@ -138,6 +138,7 @@ public class MainModule extends XposedModule {
             log("Target loaded: " + packageName);
             PhraseHooks.hook(backend, classLoader);
         } else if (!"android".equals(packageName)
+                && !"system".equals(packageName)
                 && !BridgeProtocol.PKG_LIBXPOSED.equals(packageName)
                 && !BridgeProtocol.PKG_TRADITIONAL.equals(packageName)) {
             log("Potential third-party IME loaded: " + packageName);

@@ -3,11 +3,19 @@ package com.xiaomi.mirror.fix.hook;
 import android.content.pm.ApplicationInfo;
 import android.os.Bundle;
 
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
+
 import org.junit.Test;
 
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNotSame;
@@ -87,5 +95,42 @@ public class SystemServerHooksTest {
         assertFalse(SystemServerHooks.shouldSkipForceKillReason("user-request"));
         assertFalse(SystemServerHooks.shouldSkipForceKillReason("force-stop"));
         assertFalse(SystemServerHooks.shouldSkipForceKillReason("crash"));
+    }
+
+    @Test
+    public void libXposedScopeMapping_rejectsStaleAndroidAndMapsSystem() {
+        // Stale "android" entry on LibXposed must NOT masquerade as granted "system"
+        Set<String> stale = FeatureConfig.normalizeLibXposedGrantedScopes(
+                Arrays.asList("android", "com.xiaomi.mirror")
+        );
+        assertFalse(stale.contains("android"));
+        assertTrue(stale.contains("com.xiaomi.mirror"));
+
+        // Granted "system" maps to logical "android" used by shared UI/FeatureConfig
+        Set<String> granted = FeatureConfig.normalizeLibXposedGrantedScopes(
+                Arrays.asList("system", "com.xiaomi.mirror")
+        );
+        assertTrue(granted.contains("android"));
+        assertTrue(granted.contains("com.xiaomi.mirror"));
+        assertFalse(granted.contains("system"));
+
+        // Request translation maps logical "android" -> "system"
+        List<String> req1 = FeatureConfig.translateLibXposedRequestedScopes(
+                Arrays.asList("android", "com.miui.phrase"),
+                Collections.singleton("com.miui.phrase")
+        );
+        assertEquals(Collections.singletonList("system"), req1);
+
+        List<String> req2 = FeatureConfig.translateLibXposedRequestedScopes(
+                Collections.singletonList("android"),
+                new HashSet<>(Collections.singletonList("android"))
+        );
+        assertTrue(req2.isEmpty());
+
+        // Approved translation maps "system" -> logical "android"
+        List<String> approved = FeatureConfig.normalizeLibXposedApprovedScopes(
+                Arrays.asList("system", "com.miui.phrase")
+        );
+        assertEquals(Arrays.asList("android", "com.miui.phrase"), approved);
     }
 }
