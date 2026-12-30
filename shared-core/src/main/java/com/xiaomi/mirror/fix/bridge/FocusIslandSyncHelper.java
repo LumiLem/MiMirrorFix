@@ -99,6 +99,7 @@ public final class FocusIslandSyncHelper {
         String title = FocusIslandCodec.charSeqToString(extras.getCharSequence("android.title"));
         String content = FocusIslandCodec.charSeqToString(extras.getCharSequence("android.text"));
 
+        Boolean origEnableFloat = FocusIslandCodec.extractOrigEnableFloat(rawParam);
         String cleanedParam = sanitizeFocusParamJson(rawParam, pkg);
         boolean fallbackIsland = cleanedParam == null;
         Map<String, String> picsBase64 = new LinkedHashMap<>();
@@ -134,7 +135,8 @@ public final class FocusIslandSyncHelper {
                 picsBase64,
                 fallbackSubText,
                 fallbackProgress,
-                fallbackProgressMax
+                fallbackProgressMax,
+                origEnableFloat
         );
 
         synchronized (sOutgoingCache) {
@@ -681,6 +683,10 @@ public final class FocusIslandSyncHelper {
         return FocusIslandCodec.sanitizeFocusParamJson(rawParam, sourcePkg);
     }
 
+    static Boolean extractOrigEnableFloat(String rawParam) {
+        return FocusIslandCodec.extractOrigEnableFloat(rawParam);
+    }
+
     static boolean trimPicsToFit(JSONObject focusJson, int maxJsonChars) {
         return FocusIslandCodec.trimPicsToFit(focusJson, maxJsonChars);
     }
@@ -726,6 +732,7 @@ public final class FocusIslandSyncHelper {
         final String fallbackSubText;
         final int fallbackProgress;
         final int fallbackProgressMax;
+        final Boolean origEnableFloat;
 
         CachedFocusPayload(
                 long createdAtMs,
@@ -737,7 +744,8 @@ public final class FocusIslandSyncHelper {
                 Map<String, String> picsBase64,
                 String fallbackSubText,
                 int fallbackProgress,
-                int fallbackProgressMax
+                int fallbackProgressMax,
+                Boolean origEnableFloat
         ) {
             this.createdAtMs = createdAtMs;
             this.paramJson = paramJson;
@@ -749,11 +757,15 @@ public final class FocusIslandSyncHelper {
             this.fallbackSubText = fallbackSubText != null ? fallbackSubText : "";
             this.fallbackProgress = fallbackProgress;
             this.fallbackProgressMax = fallbackProgressMax;
+            this.origEnableFloat = origEnableFloat;
         }
 
         JSONObject toJson() throws Exception {
             JSONObject obj = new JSONObject();
             obj.put("fallback", fallbackIsland);
+            if (origEnableFloat != null) {
+                obj.put("origEnableFloat", origEnableFloat.booleanValue());
+            }
             if (paramJson != null) {
                 obj.put("param", paramJson);
             }
@@ -791,6 +803,9 @@ public final class FocusIslandSyncHelper {
                     if (!v.isEmpty()) pics.put(k, v);
                 }
             }
+            Boolean origEnableFloat = obj.has("origEnableFloat")
+                    ? obj.optBoolean("origEnableFloat")
+                    : null;
             return new CachedFocusPayload(
                     System.currentTimeMillis(),
                     param,
@@ -801,7 +816,8 @@ public final class FocusIslandSyncHelper {
                     pics,
                     obj.optString("subText", ""),
                     obj.optInt("progress", -1),
-                    obj.optInt("progressMax", 0)
+                    obj.optInt("progressMax", 0),
+                    origEnableFloat
             );
         }
     }

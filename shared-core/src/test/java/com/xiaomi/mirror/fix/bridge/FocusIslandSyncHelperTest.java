@@ -146,4 +146,28 @@ public class FocusIslandSyncHelperTest {
         assertEquals("fallback(oversize)[pics=0]",
                 FocusIslandSyncHelper.summarizeFocusStyle(v2Json, 0, false, true, true));
     }
+
+    @Test
+    public void extractOrigEnableFloat_readsV2VoipRootAndHandlesAbsentOrMalformed() throws Exception {
+        String v2Wins = new JSONObject()
+                .put("enableFloat", true)
+                .put("param_v2", new JSONObject().put("enableFloat", false))
+                .toString();
+        assertEquals(Boolean.FALSE, FocusIslandSyncHelper.extractOrigEnableFloat(v2Wins));
+
+        String voipJson = new JSONObject()
+                .put("param_voip_v2", new JSONObject().put("enableFloat", true))
+                .toString();
+        assertEquals(Boolean.TRUE, FocusIslandSyncHelper.extractOrigEnableFloat(voipJson));
+
+        String rootOnly = new JSONObject()
+                .put("enableFloat", false)
+                .toString();
+        assertEquals(Boolean.FALSE, FocusIslandSyncHelper.extractOrigEnableFloat(rootOnly));
+
+        assertNull(FocusIslandSyncHelper.extractOrigEnableFloat("{\"param_v2\":{\"business\":\"stopwatch\"}}"));
+        assertNull(FocusIslandSyncHelper.extractOrigEnableFloat("{not-json"));
+        assertNull(FocusIslandSyncHelper.extractOrigEnableFloat(""));
+        assertNull(FocusIslandSyncHelper.extractOrigEnableFloat(null));
+    }
 }

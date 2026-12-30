@@ -134,8 +134,53 @@ public final class VoiceAssistHooks {
             );
             hookForwardOnNotificationPosted(backend, listenerCls);
             hookForwardOnNotificationRemoved(backend, listenerCls);
+            hookForwardEnableFloatForFocus(backend, listenerCls);
         } catch (Throwable t) {
             backend.log("Failed to hook NotificationForwardListener: " + t.getMessage());
+        }
+    }
+
+    private static void hookForwardEnableFloatForFocus(HookBackend backend, Class<?> listenerCls) {
+        try {
+            Method target = null;
+            try {
+                target = listenerCls.getDeclaredMethod(
+                        "resolveNotificationEnableFloat$im_release",
+                        Boolean.class,
+                        boolean.class,
+                        String.class
+                );
+            } catch (NoSuchMethodException ignored) {
+                for (Method m : listenerCls.getDeclaredMethods()) {
+                    String name = m.getName();
+                    if (!"resolveNotificationEnableFloat".equals(name)
+                            && !name.startsWith("resolveNotificationEnableFloat$")) {
+                        continue;
+                    }
+                    Class<?>[] params = m.getParameterTypes();
+                    if (params.length == 3
+                            && params[0] == Boolean.class
+                            && params[1] == boolean.class
+                            && params[2] == String.class) {
+                        target = m;
+                        break;
+                    }
+                }
+            }
+            if (target == null) {
+                backend.log("NotificationForwardListener.resolveNotificationEnableFloat not found");
+                return;
+            }
+            final String methodName = target.getName();
+            backend.hookMethod(target, MethodHookCallback.after(param -> {
+                if (FocusIslandSyncHelper.isEnabled() && Boolean.TRUE.equals(param.getArg(1))) {
+                    param.setResult(Boolean.TRUE);
+                }
+            }));
+            backend.log("Hooked NotificationForwardListener." + methodName
+                    + " for focus island PC/Mac live updates");
+        } catch (Throwable t) {
+            backend.log("Failed to hook resolveNotificationEnableFloat: " + t.getMessage());
         }
     }
 

@@ -73,6 +73,28 @@ final class FocusIslandCodec {
         return "";
     }
 
+    static Boolean extractOrigEnableFloat(String rawParam) {
+        if (rawParam == null || rawParam.isEmpty() || !rawParam.contains("enableFloat")) {
+            return null;
+        }
+        try {
+            JSONObject root = new JSONObject(rawParam);
+            JSONObject v2 = root.optJSONObject("param_v2");
+            if (v2 != null && v2.has("enableFloat")) {
+                return v2.optBoolean("enableFloat");
+            }
+            JSONObject voip = root.optJSONObject("param_voip_v2");
+            if (voip != null && voip.has("enableFloat")) {
+                return voip.optBoolean("enableFloat");
+            }
+            if (root.has("enableFloat")) {
+                return root.optBoolean("enableFloat");
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     /** 与超级小爱接收端 NotifForwardRpcHandler.h() 完全一致的 tag 计算公式。 */
     static String computeVoiceAssistForwardTag(String sourceDeviceId, String pkg, String srcTag) {
         try {
