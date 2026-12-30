@@ -11,6 +11,7 @@ import android.os.Bundle;
 import android.service.notification.StatusBarNotification;
 
 import com.xiaomi.mirror.fix.bridge.BridgeProtocol;
+import com.xiaomi.mirror.fix.bridge.FeatureConfig;
 import com.xiaomi.mirror.fix.bridge.FocusIslandSyncHelper;
 import com.xiaomi.mirror.fix.bridge.VoiceAssistBridgeHandler;
 
@@ -134,13 +135,86 @@ public final class VoiceAssistHooks {
             );
             hookForwardOnNotificationPosted(backend, listenerCls);
             hookForwardOnNotificationRemoved(backend, listenerCls);
-            hookForwardEnableFloatForFocus(backend, listenerCls);
+            boolean primaryDesktopHooked = hookDesktopTargetFilter(backend, cl, listenerCls);
+            hookForwardEnableFloatForFocus(backend, listenerCls, primaryDesktopHooked);
         } catch (Throwable t) {
             backend.log("Failed to hook NotificationForwardListener: " + t.getMessage());
         }
     }
 
-    private static void hookForwardEnableFloatForFocus(HookBackend backend, Class<?> listenerCls) {
+    private static boolean hookDesktopTargetFilter(HookBackend backend, ClassLoader cl, Class<?> listenerCls) {
+        boolean primaryHooked = false;
+        try {
+            Class<?> filterCls = cl.loadClass("gl.m");
+            Method targetSkipReason = filterCls.getDeclaredMethod(
+                    "targetSkipReason",
+                    String.class,
+                    Integer.class,
+                    Boolean.class
+            );
+            if (targetSkipReason.getReturnType() == String.class) {
+                backend.hookMethod(targetSkipReason, MethodHookCallback.before(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER, false)) {
+                        param.setResult(null);
+                    }
+                }));
+                primaryHooked = true;
+                backend.log("Hooked gl.m.targetSkipReason for standalone PC/Mac notification filter toggle");
+            }
+        } catch (Throwable t) {
+            backend.log("gl.m.targetSkipReason not found, will fall back to importance resolver: " + t.getMessage());
+        }
+
+        if (!primaryHooked) {
+            try {
+                Method importanceMethod = null;
+                try {
+                    importanceMethod = listenerCls.getDeclaredMethod(
+                            "resolveNotificationChannelImportance$im_release",
+                            Integer.class,
+                            boolean.class
+                    );
+                } catch (NoSuchMethodException ignored) {
+                    for (Method m : listenerCls.getDeclaredMethods()) {
+                        String name = m.getName();
+                        if (!"resolveNotificationChannelImportance".equals(name)
+                                && !name.startsWith("resolveNotificationChannelImportance$")) {
+                            continue;
+                        }
+                        Class<?>[] params = m.getParameterTypes();
+                        if (params.length == 2
+                                && params[0] == Integer.class
+                                && params[1] == boolean.class) {
+                            importanceMethod = m;
+                            break;
+                        }
+                    }
+                }
+                if (importanceMethod != null) {
+                    final String methodName = importanceMethod.getName();
+                    backend.hookMethod(importanceMethod, MethodHookCallback.after(param -> {
+                        if (FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER, false)) {
+                            Object res = param.getResult();
+                            if (!(res instanceof Integer) || (Integer) res < 4) {
+                                param.setResult(4);
+                            }
+                        }
+                    }));
+                    backend.log("Hooked NotificationForwardListener." + methodName
+                            + " as fallback for PC/Mac notification filter toggle");
+                }
+            } catch (Throwable t) {
+                backend.log("Failed to hook resolveNotificationChannelImportance fallback: " + t.getMessage());
+            }
+        }
+        return primaryHooked;
+    }
+
+    private static void hookForwardEnableFloatForFocus(
+            HookBackend backend,
+            Class<?> listenerCls,
+            boolean primaryDesktopHooked
+    ) {
         try {
             Method target = null;
             try {
@@ -173,7 +247,11 @@ public final class VoiceAssistHooks {
             }
             final String methodName = target.getName();
             backend.hookMethod(target, MethodHookCallback.after(param -> {
-                if (FocusIslandSyncHelper.isEnabled() && Boolean.TRUE.equals(param.getArg(1))) {
+                boolean isIsland = Boolean.TRUE.equals(param.getArg(1));
+                boolean allowIsland = FocusIslandSyncHelper.isEnabled() && isIsland;
+                boolean allowDesktopFallback = !primaryDesktopHooked
+                        && FeatureConfig.isEnabled(FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER, false);
+                if (allowIsland || allowDesktopFallback) {
                     param.setResult(Boolean.TRUE);
                 }
             }));

@@ -54,6 +54,7 @@ public final class FeatureConfig {
     public static final String KEY_BYPASS_VA_LOCKSCREEN = "bypass_va_lockscreen_restriction";
     public static final String KEY_BYPASS_VA_LOCKSCREEN_FOCUS = "bypass_va_lockscreen_focus";
     public static final String KEY_FORWARD_FOCUS_ISLAND = "forward_focus_island";
+    public static final String KEY_BYPASS_VA_DESKTOP_FILTER = "bypass_va_desktop_filter";
     public static final String KEY_FOCUS_SYSTEMUI_ENHANCED = "focus_systemui_enhanced";
 
     // 跨设备超级剪贴板增强 (android / com.milink.service / com.miui.phrase)
@@ -88,6 +89,7 @@ public final class FeatureConfig {
             KEY_BYPASS_VA_LOCKSCREEN,
             KEY_BYPASS_VA_LOCKSCREEN_FOCUS,
             KEY_FORWARD_FOCUS_ISLAND,
+            KEY_BYPASS_VA_DESKTOP_FILTER,
             KEY_FOCUS_SYSTEMUI_ENHANCED,
             KEY_UNLOCK_SUPER_CLIPBOARD,
             KEY_UNLOCK_IME_BOTTOM_BAR,
@@ -323,6 +325,7 @@ public final class FeatureConfig {
             case KEY_BYPASS_VA_LOCKSCREEN:
             case KEY_BYPASS_VA_LOCKSCREEN_FOCUS:
             case KEY_FORWARD_FOCUS_ISLAND:
+            case KEY_BYPASS_VA_DESKTOP_FILTER:
                 return BridgeProtocol.VOICEASSIST_PACKAGE;
             case KEY_FOCUS_SYSTEMUI_ENHANCED:
                 return BridgeProtocol.SYSTEMUI_PACKAGE;

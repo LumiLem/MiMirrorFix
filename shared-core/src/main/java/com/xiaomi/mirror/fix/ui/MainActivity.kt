@@ -500,6 +500,11 @@ private fun ControlCenterApp(
                     onToggleSyncFocusIsland = { enabled ->
                         viewModel.toggleFeature(FeatureConfig.KEY_FORWARD_FOCUS_ISLAND, enabled)
                     },
+                    bypassDesktopFilter = featureStates[FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER]
+                        ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER),
+                    onToggleBypassDesktopFilter = { enabled ->
+                        viewModel.toggleFeature(FeatureConfig.KEY_BYPASS_VA_DESKTOP_FILTER, enabled)
+                    },
                     focusSystemUiEnhanced = featureStates[FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED]
                         ?: FeatureConfig.getDefaultValue(FeatureConfig.KEY_FOCUS_SYSTEMUI_ENHANCED),
                     onToggleFocusSystemUiEnhanced = { enabled ->

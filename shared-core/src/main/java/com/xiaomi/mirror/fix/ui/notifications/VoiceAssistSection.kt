@@ -184,12 +184,14 @@ internal fun LazyListScope.voiceAssistCoreItems(
     bypassLockScreen: Boolean,
     bypassLockScreenFocus: Boolean,
     syncFocusIsland: Boolean,
+    bypassDesktopFilter: Boolean = false,
     focusSystemUiEnhanced: Boolean,
     showTabletVaRulesExpanded: Boolean,
     onToggleTabletVaRulesExpanded: (Boolean) -> Unit,
     onToggleBypassLockScreen: (Boolean) -> Unit,
     onToggleBypassLockScreenFocus: (Boolean) -> Unit,
     onToggleSyncFocusIsland: (Boolean) -> Unit,
+    onToggleBypassDesktopFilter: (Boolean) -> Unit = {},
     onToggleFocusSystemUiEnhanced: (Boolean) -> Unit,
     onEditIncomingBlockedApps: () -> Unit,
     onRequestVaScope: () -> Unit,
@@ -373,6 +375,16 @@ internal fun LazyListScope.voiceAssistCoreItems(
                     onCheckedChange = onToggleBypassLockScreenFocus
                 )
             }
+            SwitchPreference(
+                title = "电脑端通知与平板一致",
+                summary = if (bypassDesktopFilter) {
+                    "已开启 · 解除电脑端重要度与悬浮拦截，按规则完整转发普通与焦点通知"
+                } else {
+                    "已关闭 · 电脑端沿用官方过滤（超级岛更新仍自动放行，普通默认重要度通知可能被跳过）"
+                },
+                checked = bypassDesktopFilter,
+                onCheckedChange = onToggleBypassDesktopFilter
+            )
             MirrorDeepLinkScopePreference(
                 mirrorInstalled = mirrorInstalled,
                 mirrorStatus = mirrorStatus,

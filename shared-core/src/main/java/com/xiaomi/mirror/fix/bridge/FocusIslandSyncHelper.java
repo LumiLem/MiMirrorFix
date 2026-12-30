@@ -125,6 +125,18 @@ public final class FocusIslandSyncHelper {
             }
         }
 
+        if (!picsBase64.containsKey(KEY_FALLBACK_PIC)
+                && (picsBase64.isEmpty()
+                || (cleanedParam != null && cleanedParam.contains(KEY_FALLBACK_PIC)))) {
+            Icon appIcon = FocusIslandCodec.extractAppIconFromNotification(context, pkg, extras, n);
+            if (appIcon != null) {
+                String b64 = FocusIslandCodec.encodeIconOrBitmapBase64(context, pkg, appIcon);
+                if (b64 != null && !b64.isEmpty()) {
+                    picsBase64.put(KEY_FALLBACK_PIC, b64);
+                }
+            }
+        }
+
         CachedFocusPayload payload = new CachedFocusPayload(
                 System.currentTimeMillis(),
                 cleanedParam,
