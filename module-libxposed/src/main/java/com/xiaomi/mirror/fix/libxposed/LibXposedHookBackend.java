@@ -56,6 +56,16 @@ final class LibXposedHookBackend implements HookBackend {
                 .intercept(chain -> invokeIntercept(chain, callback));
     }
 
+    @Override
+    public boolean deoptimize(Method method) {
+        if (method == null) return false;
+        try {
+            return module.deoptimize(method);
+        } catch (Throwable t) {
+            return false;
+        }
+    }
+
     private static Object invokeIntercept(XposedInterface.Chain chain, MethodHookCallback callback) throws Throwable {
         LibXposedHookParam param = new LibXposedHookParam(chain);
         callback.before(param);

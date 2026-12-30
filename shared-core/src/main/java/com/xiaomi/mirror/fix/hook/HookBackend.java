@@ -17,6 +17,10 @@ public interface HookBackend {
 
     void hookConstructor(Constructor<?> constructor, MethodHookCallback callback);
 
+    default boolean deoptimize(Method method) {
+        return false;
+    }
+
     default void runOrObserve(String label, BooleanSupplier condition, Runnable installer) {
         if (installer != null) {
             installer.run();

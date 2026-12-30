@@ -70,21 +70,24 @@ public class MainModule extends XposedModule {
     private synchronized void initConfigReader() {
         sModule = this;
         if (configInitialized) return;
-        configInitialized = true;
         try {
             final SharedPreferences prefs = getRemotePreferences(FeatureConfig.PREFS_NAME);
+            if (prefs == null) {
+                log("RemotePreferences returned null; will retry on next lifecycle callback");
+                return;
+            }
             this.remotePrefs = prefs;
             FeatureConfig.setReader((key, defVal) -> {
-                if (prefs == null) return defVal;
                 try {
                     return prefs.getBoolean(key, defVal);
                 } catch (Throwable t) {
                     return defVal;
                 }
             });
+            configInitialized = true;
             log("Initialized RemotePreferences config reader");
         } catch (Throwable t) {
-            log("RemotePreferences unavailable, using defaults: " + t.getMessage());
+            log("RemotePreferences unavailable, using defaults (will retry): " + t.getMessage());
         }
     }
 

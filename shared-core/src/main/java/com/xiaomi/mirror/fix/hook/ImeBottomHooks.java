@@ -33,6 +33,7 @@ public final class ImeBottomHooks {
     private static final String CLS_INJECTOR = "android.inputmethodservice.InputMethodServiceInjector";
     private static final String CLS_MODULE_MGR = "android.inputmethodservice.InputMethodModuleManager";
     private static final String CLS_BOTTOM_MGR = "com.miui.inputmethod.InputMethodBottomManager";
+    private static final String CLS_CLIPBOARD_MGR = "com.miui.inputmethod.MiuiClipboardManager";
     private static final String CLS_PHONE_WINDOW = "com.android.internal.policy.PhoneWindow";
 
     private static final Set<String> MIUI_BUILTIN_IME_PACKAGES = Collections.unmodifiableSet(
@@ -48,6 +49,8 @@ public final class ImeBottomHooks {
 
     private static final AtomicBoolean sInstalled = new AtomicBoolean(false);
     private static final AtomicBoolean sBottomManagerHooked = new AtomicBoolean(false);
+    private static final AtomicBoolean sSuperClipboardLoadDexHooked = new AtomicBoolean(false);
+    private static final AtomicBoolean sSuperClipboardHooked = new AtomicBoolean(false);
     private static final ThreadLocal<Boolean> sApplyingAutoColor = new ThreadLocal<>();
 
     private static volatile boolean sExternalColorControl = false;
@@ -111,6 +114,74 @@ public final class ImeBottomHooks {
                 () -> FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_IME_BOTTOM_BAR),
                 () -> installHooks(backend, cl, packageName)
         );
+        backend.runOrObserve(
+                "ImeClipboard.superClipboard",
+                () -> FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD),
+                () -> hookSuperClipboardInIme(backend, cl, packageName)
+        );
+    }
+
+    private static void hookSuperClipboardInIme(HookBackend backend, ClassLoader cl, String packageName) {
+        if (isMiuiBuiltinIme(packageName)) {
+            return;
+        }
+        if (!sSuperClipboardLoadDexHooked.compareAndSet(false, true)) {
+            return;
+        }
+        final Class<?> injectorCls;
+        try {
+            injectorCls = cl.loadClass(CLS_INJECTOR);
+        } catch (Throwable ignored) {
+            return;
+        }
+        final Field injectorClassLoaderField = findFieldOrNull(injectorCls, "sClassLoader");
+        ClassLoader existingDynCl = readClassLoaderStaticField(injectorClassLoaderField);
+        if (existingDynCl != null) {
+            hookMiuiClipboardInitIfNeeded(backend, existingDynCl, packageName);
+        }
+        try {
+            Class<?> moduleMgrCls = cl.loadClass(CLS_MODULE_MGR);
+            Method loadDex = findDeclaredMethodOrNull(moduleMgrCls, "loadDex", ClassLoader.class, String.class);
+            if (loadDex != null) {
+                backend.hookMethod(loadDex, MethodHookCallback.after(param -> {
+                    Object arg0 = param.getArg(0);
+                    if (arg0 instanceof ClassLoader) {
+                        hookMiuiClipboardInitIfNeeded(backend, (ClassLoader) arg0, packageName);
+                    }
+                }));
+                backend.log("Hooked InputMethodModuleManager.loadDex (super clipboard IME fallback) for " + packageName);
+            }
+        } catch (Throwable t) {
+            backend.log("Failed hooking InputMethodModuleManager.loadDex for super clipboard: " + t.getMessage());
+        }
+    }
+
+    private static void hookMiuiClipboardInitIfNeeded(HookBackend backend, ClassLoader dynCl, String packageName) {
+        if (dynCl == null || !sSuperClipboardHooked.compareAndSet(false, true)) {
+            return;
+        }
+        try {
+            Class<?> clipMgrCls = Class.forName(CLS_CLIPBOARD_MGR, true, dynCl);
+            Field superFlagField = findFieldOrNull(clipMgrCls, "sIsCurrentImeSupportSuperClipboard");
+            if (superFlagField == null) {
+                backend.log("MiuiClipboardManager.sIsCurrentImeSupportSuperClipboard not found for " + packageName);
+                return;
+            }
+            if (FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)) {
+                setBooleanStaticField(superFlagField, true);
+            }
+            Method initMethod = findDeclaredMethodOrNull(clipMgrCls, "init");
+            if (initMethod != null) {
+                backend.hookMethod(initMethod, MethodHookCallback.after(param -> {
+                    if (FeatureConfig.isEnabled(FeatureConfig.KEY_UNLOCK_SUPER_CLIPBOARD)) {
+                        setBooleanStaticField(superFlagField, true);
+                    }
+                }));
+                backend.log("Hooked MiuiClipboardManager.init -> sIsCurrentImeSupportSuperClipboard=true for " + packageName);
+            }
+        } catch (Throwable t) {
+            backend.log("Failed hooking MiuiClipboardManager.init: " + t.getMessage());
+        }
     }
 
     private static void installHooks(HookBackend backend, ClassLoader cl, String packageName) {
@@ -399,6 +470,14 @@ public final class ImeBottomHooks {
         if (field == null) return;
         try {
             field.setInt(null, value);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static void setBooleanStaticField(Field field, boolean value) {
+        if (field == null) return;
+        try {
+            field.setBoolean(null, value);
         } catch (Throwable ignored) {
         }
     }
